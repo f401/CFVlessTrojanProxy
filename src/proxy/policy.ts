@@ -12,7 +12,7 @@ import { cnt } from "../core/counter";
 import { St } from "../core/enums";
 import { FACT_ALL } from "../facts/factflags";
 import { DEAD } from "../facts/deadfacts";
-import { factMul } from "../facts/factmul";
+import { factMul } from "../facts/fact-registry";
 import { RELPERF } from "../facts/relperf";
 import { EG } from "../facts/egfacts";
 import { cfHttpCode } from "./cfverdict";

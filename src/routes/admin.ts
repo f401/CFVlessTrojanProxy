@@ -6,7 +6,7 @@ import { SC } from "../core/const";
 import { readStats } from "../store/index";
 import { escapeHtml, fmtBytes, renderTemplate } from "../views/panel";
 import { html } from "../edge/respond";
-import type { RouteCtx } from "../edge/types";
+import type { RouteCtx } from "../edge/respond";
 import adminTpl from "../views/html/admin.html";
 import loginTpl from "../views/html/login.html";
 import adminHintTpl from "../views/html/admin-hint.html";

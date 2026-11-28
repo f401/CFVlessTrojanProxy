@@ -16,7 +16,7 @@ import { geoLabel, probeSni } from "../px/probe";
 import { html } from "../edge/respond";
 import { splitRelay, relayIpOf } from "../core/relay-addr";
 import { CONNECT_MS } from "../core/util";
-import type { UserCtx } from "../edge/types";
+import type { UserCtx } from "../edge/respond";
 import { renderRegionsPage, levelBadge, kindLabel, ccTag } from "../views/regions";
 import type { RegionNodeRow } from "../views/regions";
 import { regionConfigList, saveUsers } from "../proxy/protocol";

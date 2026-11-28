@@ -13,7 +13,7 @@ import { SEL } from "../px/selector";
 import { CRON_LOCK } from "../core/lock";
 import { adminOnly } from "../edge/auth";
 
-import type { RouteCtx } from "../edge/types";
+import type { RouteCtx } from "../edge/respond";
 
 type UserCtx = RouteCtx & { id: string };
 

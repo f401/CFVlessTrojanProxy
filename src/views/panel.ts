@@ -1,6 +1,6 @@
 import { loadNodes, pickProtos, COLO_CITY } from "./sub-common";
 import { P_T, VERSION } from "../core/util";
-import { effectiveQuota } from "../core/quota";
+import { effectiveQuota } from "../core/lock";
 import panelTpl from "./html/panel.html";
 import statsTpl from "./html/stats.html";
 

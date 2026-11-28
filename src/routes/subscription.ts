@@ -6,14 +6,14 @@ import { P_T, shadowRate } from "../core/util";
 import { dwellOf } from "../px/selector";
 import { SC } from "../core/const";
 import { renderHtml, renderStatsHtml, fmtBytes } from "../views/panel";
-import { effectiveQuota, subHeaders } from "../core/quota";
+import { effectiveQuota, subHeaders } from "../core/lock";
 import { SubscriptionView, trojanPasswordOf } from "../views/sub";
 import type { SubKind } from "../views/sub";
 import { readStats, mergeNodeSnap, nodeSnapGet } from "../store/index";
 import { statsNodeRows } from "../nodes/stats-rows";
 import { aliveList, nsOf } from "../px/pool";
 import { CSP_STATIC, html, json, text } from "../edge/respond";
-import type { UserCtx } from "../edge/types";
+import type { UserCtx } from "../edge/respond";
 
 /**
  * 用户可见的页面与订阅的入口。

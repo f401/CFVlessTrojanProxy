@@ -1,6 +1,6 @@
 import { VERSION } from "../core/util";
 import { json, forbidden } from "../edge/respond";
-import type { RouteCtx } from "../edge/types";
+import type { RouteCtx } from "../edge/respond";
 import { healthRows, logsRows } from "../route/ops-rows";
 
 /**

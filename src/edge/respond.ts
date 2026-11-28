@@ -1,4 +1,5 @@
-/** 统一响应构造：所有 content-type / 安全头只在这里出现一次 */
+import type { BudgetedIO } from "../core/budgeted-io";
+// 统一响应构造：所有 content-type / 安全头只在这里出现一次
 
 /** 所有响应共用的安全头：JSON / 文本也要 nosniff，避免被当 HTML 嗅探 */
 const SAFE_HEADERS: Record<string, string> = {
@@ -48,5 +49,33 @@ export function html(body: string, status = 200, extra?: Record<string, string>)
 /** 需要登录态的面板页：先给 403 文本 */
 export function forbidden(): Response {
   return new Response("Forbidden", { status: 403, headers: SAFE_HEADERS });
+}
+
+
+/** 单个请求的上下文：路由函数只认这个对象，不再各自从 fetch 里抓变量 */
+
+export interface RouteCtx {
+  request: Request;
+  env: Env;
+  ctx: ExecutionContext;
+  url: URL;
+  host: string;
+  seg: string[];
+  first: string;
+  auth: Auth;
+  pageKey: string;
+  keyOk: boolean;
+  cf: CfMeta;
+  /** 本次请求的额度账本（connect / 子请求 / DO），交给拨号器与探测使用 */
+  budget: BudgetedIO;
+}
+
+/** 已通过 UUID 校验的上下文 */
+export interface UserCtx extends RouteCtx {
+  id: string;
+  /** RTT 学习表：订阅排序用 */
+  learned: Record<string, RttEntry>;
+  /** 地区列表 */
+  regions: string[];
 }
 

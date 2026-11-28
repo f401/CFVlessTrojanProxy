@@ -4217,7 +4217,7 @@ export async function case222({ fs, eq, ok, W }) {
       "三个渲染入口",
     );
     const files311 = fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length;
-    ok("文件数降到 124 以内", files311 <= 124, `实际 ${files311}`);
+    ok("文件数降到 118 以内", files311 <= 118, `实际 ${files311}`);
     ok(
       "三个观测单例都还在",
       W.FO instanceof W.FirstObs && W.LAT instanceof W.LatObs && typeof W.spdSnapshot === "function",
@@ -4295,7 +4295,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("计量探测的规格表是六个只读端点", W.DEBUG.probes.specs.length, 6);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
-  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 124, "");
+  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 118, "");
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -7263,7 +7263,7 @@ export async function case289({ W, ok, eq, fs }) {
 export async function case290({ fs, ok, W, eq }) {
     const G = 388;
     const egSrc = fs.readFileSync("src/facts/egfacts.ts", "utf8");
-    const fmSrc = fs.readFileSync("src/facts/factmul.ts", "utf8");
+    const fmSrc = fs.readFileSync("src/facts/fact-registry.ts", "utf8");
     const jdSrc = fs.readFileSync("src/facts/judge.ts", "utf8");
     ok([`[${G}] egfacts 有 biasFor`], egSrc.includes("biasFor(host: string"));
     ok([`[${G}] egfacts 有 FamFacts 类`], egSrc.includes("export class FamFacts"));

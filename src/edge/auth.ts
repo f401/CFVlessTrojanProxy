@@ -1,5 +1,5 @@
 import { enc, toHex } from "../core/util";
-import type { RouteCtx } from "./types";
+import type { RouteCtx } from "./respond";
 
 /* 面板鉴权：cookie / 挑战-应答会话 / 登录限流 */
 

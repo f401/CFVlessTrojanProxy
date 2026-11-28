@@ -29,7 +29,7 @@ export { MeterState } from "./store/meter-state";
 export { MeterEndpoints } from "./store/meter";
 export { FirstFrame, parseVLESS, parseTrojan, loadUsers, saveUsers, regionConfigList, normAtyp, readAddr, UserIndex, UserCache, USERS } from "./proxy/protocol";
 export { DOH_ENDPOINTS, DNS as DNS_CACHE, DnsCache, checkTarget, isPrivateHost, isV4Literal, nat64FromV4 } from "./proxy/dial";
-export { isPxHost, pxHostList } from "./core/hosts";
+export { isPxHost, pxHostList } from "./core/hostmem";
 export { isCfIp } from "./core/net";
 export { httpProbe, isCfHost } from "./proxy/dial";
 export {
@@ -50,7 +50,7 @@ export { SubscriptionView } from "./views/sub";
 export { RouteTable } from "./routes/table";
 export { loadRtt, rttLearn, rttMark } from "./nodes/metrics";
 export { HOSTS, HostProfile, siteKey } from "./nodes/metrics";
-export { subHeaders, effectiveQuota } from "./core/quota";
+export { subHeaders, effectiveQuota } from "./core/lock";
 export { ISOLATE, IsolateContext } from "./core/state";
 export { NODE_MEMORY, NodeMemory } from "./core/node-memory";
 export { ENTRY_MEMORY, EntryMemory, ERROR_MEMORY, ErrorMemory } from "./core/client-memory";
@@ -184,7 +184,7 @@ export { EG, EG_BIG, EG_TINY, EG_TTL, EgFacts, egCounts, egDerive, FamFacts, FAM
 export { CAP, CAP_MAX, CAP_TTL, CapFacts } from "./facts/capfacts";
 export { ALIVE_TARGET } from "./core/const";
 export { FACT_ALL, factList, factOn, factParse } from "./facts/factflags";
-export { factMul } from "./facts/factmul";
+export { factMul } from "./facts/fact-registry";
 export { PS, PS_BATCH, PS_TTL, PsFacts, psPrior } from "./facts/psfacts";
 export { DEAD, DEAD_N, DeadFacts } from "./facts/deadfacts";
 export { FO, FirstObs, FO_GRAY, FO_LIMIT, FO_PAGE, LAT, LatObs, spdSnapshot } from "./core/obs";

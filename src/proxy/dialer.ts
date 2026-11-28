@@ -5,7 +5,7 @@ import { SC } from "../core/const";
 import { DEAD } from "../facts/deadfacts";
 import { vtWin } from "../facts/verdict";
 import { vtLoad } from "../store/verdictsync";
-import { isPxHost } from "../core/hosts";
+import { isPxHost } from "../core/hostmem";
 import { isCfIp } from "../core/net";
 import { cnt } from "../core/counter";
 import { CONNECT_MS, closeQuietly, withTimeout } from "../core/util";

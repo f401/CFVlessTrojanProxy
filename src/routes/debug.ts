@@ -5,7 +5,7 @@ import { vtAck, vtDelta, vtLoad, vtNack } from "../store/verdictsync";
 import { doFetch, restoreUsage } from "../store/index";
 import { DebugNets } from "./debug-nets";
 import { DebugTables } from "../route/read-models";
-import type { RouteCtx } from "../edge/types";
+import type { RouteCtx } from "../edge/respond";
 import { json } from "../edge/respond";
 import { VT_SYNC } from "../facts/verdict";
 import { errMsg, withTimeout } from "../core/util";

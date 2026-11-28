@@ -1,4 +1,4 @@
-import type { RouteCtx } from "../edge/types";
+import type { RouteCtx } from "../edge/respond";
 import { errMsg, withTimeout } from "../core/util";
 import { json } from "../edge/respond";
 import { St } from "../core/enums";

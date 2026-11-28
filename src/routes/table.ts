@@ -1,4 +1,4 @@
-import type { UserCtx } from "../edge/types";
+import type { UserCtx } from "../edge/respond";
 import { logs } from "./health";
 import { subscription } from "./subscription";
 import { debug } from "./debug";
