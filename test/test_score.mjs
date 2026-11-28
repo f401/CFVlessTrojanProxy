@@ -3421,6 +3421,14 @@ await views.case320({ readView, ok });
   const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   ok("钉节点分支写 cf 事实", fb.includes("stamp(o.conn, { cf: true })"));
   ok("attacher 的 v6 兜底走 stamp", fs.readFileSync("src/proxy/attacher.ts", "utf8").includes('stamp(conn, { via: "v6" })'));
+
+  // 陈旧结论必须能被挑出来复验：从页面尺寸反推的族可能写错，错标（v6 标成 v4）会按 ×1 优先，
+  // 比「未知」更伤 —— 未知只是按 ×2 探索。用一个独立实例，避免污染全局事实表。
+  const famTable = new W.EgFacts();
+  famTable.note("1.1.1.1", 4, 1000);
+  famTable.note("2.2.2.2", 6, 5000);
+  eq("陈旧结论按年龄挑出", famTable.staleList(3000, 6000).join(","), "1.1.1.1");
+  eq("新鲜结论不复验", famTable.staleList(3000, 6000).includes("2.2.2.2"), false);
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

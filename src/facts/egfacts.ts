@@ -186,6 +186,29 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
   }
 
   /**
+   * 功能：列出「结论已经陈旧」的出口，供直接探测复验。
+   *
+   * 为什么需要它：`famOf` 只回答「这条出口有没有结论」，不回答结论从哪来。从页面尺寸反推的
+   * 结论可能是错的（中继换了线路、或整页其实来自非 CF 站点），而错标会一直留到 TTL 到期，
+   * 期间选路把它当成 v4 优先 —— 实测 `91.215.154.80`、`185.253.117.147` 就是这样被标成 v4、
+   * 实际出口是 v6（`icanhazip.com` 回 `2001:67c:…` / `2a01:8640:…`），打 x.com 全 403。
+   * @param olderMs 结论年龄超过这个值才算陈旧
+   * @param now 当前时间
+   * @returns ip 列表（按结论时间从旧到新，越旧越该先复验）
+   */
+  staleList(olderMs: number, now = Date.now()): string[] {
+    const out: Array<{ ip: string; at: number }> = [];
+    for (const [ip, row] of this.entries(now)) {
+      // 只挑「已经确定过族」的行：未知族由调用方按自己的优先级处理
+      if (row.f !== 4 && row.f !== 6) continue;
+      if (now - row.at < olderMs) continue;
+      out.push({ ip, at: row.at });
+    }
+    out.sort((a, b) => a.at - b.at);
+    return out.map((x) => x.ip);
+  }
+
+  /**
    * 功能：导出当前有效的 `eg` 行（供 `/health` 与调试口展示）。
    * @returns {EgRow[]} 出口族事实行（最近的 64 条，最新的在前）
    */

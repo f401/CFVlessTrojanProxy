@@ -21,6 +21,8 @@ const FAM_MS = 6000;
 const FAM_BATCH = 6;
 /** 并发 2：这个探测只是「补事实」，不该和探活/站点判定抢并发 */
 const FAM_CONC = 2;
+/** 结论年龄超过这个值就复验：反推出来的族可能是错的，错标会一直骗选路到 TTL 到期 */
+const FAM_REVERIFY = 90 * 60_000;
 
 /** 只认纯地址字面量：中继把回包换成了错误页时宁可留「未知」，也不要写错族 */
 const V4_RE = /^\d{1,3}(?:\.\d{1,3}){3}\s*$/;
@@ -41,18 +43,36 @@ export function familyOfText(text: string): number {
  */
 export class RelayFamilyProbe {
     /**
-     * 功能：一轮补事实 —— 挑最多 6 条「族未知」的存活中继，逐条问一次。
+     * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param gate 额度闸门（这一次 `connect()` 也占免费计划的并发名额）
      * @returns 无
      */
     async round(gate: BudgetedIO): Promise<void> {
-        const todo: string[] = [];
+        // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
+        const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
             const ip = splitRelay(key, 443)[0];
+            if (ip) alive.set(ip, key);
+        }
+        const todo: string[] = [];
+        for (const [ip, key] of alive) {
             // 已知族的跳过：事实有 6 小时 TTL，重复探只会白烧 connect 名额
-            if (!ip || EG.famOf(ip) !== 0) continue;
+            if (EG.famOf(ip) !== 0) continue;
             todo.push(key);
             if (todo.length >= FAM_BATCH) break;
+        }
+        // 名额还有剩就复验陈旧结论：反推的族写错过（v6 出口被标成 v4），错标比未知更伤 ——
+        // 未知只是按 ×2 探索，错标会按 ×1 优先，于是每几次请求就撞一次 403。
+        if (todo.length < FAM_BATCH) {
+            const picked = new Set(todo.map((key) => splitRelay(key, 443)[0]));
+            for (const ip of EG.staleList(FAM_REVERIFY)) {
+                if (picked.has(ip)) continue;
+                const key = alive.get(ip);
+                // 已经不在存活表里的不探：为一条连不上的中继烧 connect 名额是纯亏
+                if (!key) continue;
+                todo.push(key);
+                if (todo.length >= FAM_BATCH) break;
+            }
         }
         if (!todo.length) return;
         cnt("famProbe", todo.length);
