@@ -12,7 +12,6 @@ export const readView = file => expandHtml(file);
  * 这里把新文件一并读进来 —— 源码锁该锁「行为在哪」，不该锁「必须写在哪个文件」。
  */
 export const regionsSource = () => [
-  'src/routes/tools.ts',
   'src/routes/region-panel.ts',
   // 数据装配在 route 层读模型里，源码锁要跟着看
   'src/route/read-models.ts',

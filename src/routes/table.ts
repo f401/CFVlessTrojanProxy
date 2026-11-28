@@ -1,7 +1,9 @@
 import type { UserCtx } from "../edge/types";
 import { logs } from "./health";
 import { subscription } from "./subscription";
-import { debug, proxyip, regions } from "./tools";
+import { debug } from "./debug";
+import { proxyip } from "./proxyip";
+import { regions } from "./region-panel";
 
 /** 用户级路由定义：谁匹配、处理前要准备什么、交给谁 */
 interface SubRoute {

@@ -269,3 +269,12 @@ export class RegionsView {
     return this.htmlView(decoratePanelRows(rows.slice((page - 1) * size, page * size), target), target, page, pages, rows.length);
   }
 }
+
+/**
+ * 功能：`/<uuid>/regions` 的路由入口 —— 装配在 `RegionsView`，这里只 new 一次并跑。
+ * @param {UserCtx} c 用户上下文（url 取站点参数、auth 取当前用户配置）
+ * @returns {Promise<Response>} 面板 HTML 或 JSON
+ */
+export function regions(c: UserCtx): Promise<Response> {
+  return new RegionsView(c).run();
+}

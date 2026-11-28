@@ -15,7 +15,7 @@ export async function case070({ eq, W, ok, fs }) {
     if (scanN === scanN2) clamped += 1;
   }
   eq("五种子请求配额下加码都被夹回原值", clamped, 5);
-  const hsrc = fs.readFileSync("src/routes/health.ts", "utf8");
+  const hsrc = ["src/routes/health.ts", "src/route/ops-rows.ts"].map((f) => fs.readFileSync(f, "utf8")).join("\n");
   ok("/health 的 relays 给出目标规模与「不够」标记", hsrc.includes("target: ALIVE_TARGET") && hsrc.includes("short: ips.length < ALIVE_TARGET"));
   // 注释里可以留历史说明，只禁「调用」——因此按 `alivePlan(` 判，而不是按名字
   ok("cron 不再调用加码函数", !/alivePlan\s*\(/.test(fs.readFileSync("src/routes/cron.ts", "utf8")));
@@ -1233,7 +1233,7 @@ export async function case142({ W, eq, fs, ok, metricsAll }) {
   ok("旧键迁移也走严格读", srcMetrics.includes("kvGetStrict<Record<string, RttEntry>>(env, `rtt:${id}`)"), "");
   ok("metrics 不再引 kvGet", srcMetrics.includes('import { getSnap, kvGet }') === false, "");
 
-  const srcLogs = fs.readFileSync("src/routes/health.ts", "utf8");
+  const srcLogs = ["src/routes/health.ts", "src/route/ops-rows.ts"].map((f) => fs.readFileSync(f, "utf8")).join("\n");
   ok("日志路径的快照读失败会留痕", srcLogs.includes('logErr("logs snap read failed", "kv")'), "");
 }
 

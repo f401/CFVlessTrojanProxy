@@ -135,7 +135,8 @@ export { ProxyipView, proxyip } from "./routes/proxyip";
 export { AdminView, admin } from "./routes/admin";
 export { SubscriptionRoutes, subscription } from "./routes/subscription";
 export { debug, DEBUG, DebugActions, DebugMeterProbes, DebugSuite } from "./routes/debug";
-export { regions, RegionsView, levelBadge, kindLabel, familyLabel, flagLabel, egLabel, psLabel, dnsLabel, groupRows, nodeCheckConclusion, countryOf, ccTag } from "./routes/tools";
+export { regions, RegionsView, nodeCheckConclusion, countryOf } from "./routes/region-panel";
+export { levelBadge, kindLabel, familyLabel, ccTag, flagLabel, egLabel, psLabel, dnsLabel, groupRows } from "./views/regions";
 export {
   DebugBench,
   DebugDiag,
