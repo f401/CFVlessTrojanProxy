@@ -3424,11 +3424,73 @@ await views.case320({ readView, ok });
 
   // 陈旧结论必须能被挑出来复验：从页面尺寸反推的族可能写错，错标（v6 标成 v4）会按 ×1 优先，
   // 比「未知」更伤 —— 未知只是按 ×2 探索。用一个独立实例，避免污染全局事实表。
+  // 7.447 起口径改成「按 pt（最后探测时间）算年龄」：只靠 `note` 写下的行从来没有被直接探过，
+  // 一律视为最需要复验 —— 这正是 7.446 复验失效的修法（那时用 `at` 算，流量不停刷新 `at`，永远挑不到）。
   const famTable = new W.EgFacts();
   famTable.note("1.1.1.1", 4, 1000);
   famTable.note("2.2.2.2", 6, 5000);
-  eq("陈旧结论按年龄挑出", famTable.staleList(3000, 6000).join(","), "1.1.1.1");
-  eq("新鲜结论不复验", famTable.staleList(3000, 6000).includes("2.2.2.2"), false);
+  eq("从未探过的行一定复验", famTable.staleList(3000, 6000).join(","), "1.1.1.1,2.2.2.2");
+  // 直接探过且很新的行不重复烧子请求
+  famTable.observe("3.3.3.3", 4, {}, 5900);
+  eq("刚探过的不复验", famTable.staleList(3000, 6000).includes("3.3.3.3"), false);
+}
+
+// ---- [420] 出口明细（族/国家/网络类型）+ 冷启动 KV 快照（7.447）----
+{
+  // 质量倍率必须**保守**：机房 ×1.6 是唯一可能改变排序的档位，其余只在平局时起作用。
+  // 用户确认的取值（m82530）写在 facts/egfacts.ts 的 qualityMul 文档里，这条锁防止有人顺手调到 5 倍。
+  eq("住宅档不惩罚", W.qualityMul(0), 1);
+  eq("移动档 ×1.1", W.qualityMul(1), 1.1);
+  eq("商业档 ×1.2", W.qualityMul(2), 1.2);
+  eq("机房档 ×1.6", W.qualityMul(3), 1.6);
+  eq("没有明细就是 1 倍", W.qualityMul(undefined), 1);
+
+  // 存储编码与 IpKind 的下标必须一一对应：面板按 EG_KINDS[q] 反查类型，
+  // 一旦两处顺序不一致，面板会把机房显示成住宅（7.447 之前正是这种「有数据没意义」的状态）。
+  eq("住宅是 0 号", W.qualityCode("residential"), 0);
+  eq("机房是 3 号", W.qualityCode("hosting"), 3);
+  eq("未知按住宅档", W.qualityCode("unknown"), 0);
+  eq("EG_KINDS 长度为 4", W.EG_KINDS.length, 4);
+
+  // ISP 名推断：只在词面明确时给结论。认不出来必须返回 null（调用方据此不写 q），
+  // 否则「探到明细的中继」会系统性地比没探过的更差，等于惩罚探测路径。
+  eq("机房关键词", W.kindOfIsp("Hetzner Online GmbH"), "hosting");
+  eq("移动关键词", W.kindOfIsp("China Mobile Cellular"), "mobile");
+  eq("普通 ISP 不猜", W.kindOfIsp("China Telecom Backbone"), null);
+  eq("空串不猜", W.kindOfIsp(""), null);
+
+  // 复验年龄必须按 pt 算：这条是 7.446 复验失效的根因锁。
+  // 场景：t=5000 直接探到 v6（权威），t=9000 又来一条流量反推 —— 此时 at 是新的、pt 还是 5000。
+  // staleList(3000, 9000) 必须仍然挑出它，否则「越常用的中继越不复验」，错标永生。
+  const stale = new W.EgFacts();
+  stale.observe("9.9.9.9", 6, { cc: "DE", q: 3 }, 5000);
+  stale.note("9.9.9.9", 6, 9000);
+  eq("探测年龄按 pt 算", stale.staleList(3000, 9000).join(","), "9.9.9.9");
+  eq("反推不改权威族", stale.famOf("9.9.9.9", 9000), 6);
+  eq("明细随行保存", JSON.stringify(stale.qualityOf("9.9.9.9", 9000)), JSON.stringify({ q: 3, cc: "DE" }));
+
+  // 反过来：刚探过的行不重复复验（避免每次 cron 都把同一条探一遍，烧子请求预算）
+  const fresh = new W.EgFacts();
+  fresh.observe("8.8.8.8", 4, {}, 9000);
+  eq("刚探过不复验", fresh.staleList(3000, 9000).length, 0);
+
+  // 权威行不许被流量反推改写：实测两条 v6 中继被反推成 v4 后按 ×1 优先，比「未知」更伤。
+  const auth = new W.EgFacts();
+  auth.observe("7.7.7.7", 6, {}, 1000);
+  auth.note("7.7.7.7", 4, 200_000);
+  eq("注记不能推翻探测结论", auth.famOf("7.7.7.7", 200_000), 6);
+
+  // 冷启动快照的源码锁：只灌权威行（p===1），且必须走 observe 而不是 note
+  // —— 从 KV 复述反推结论等于把别处的推测当事实，正是「错标永生」那个缺陷的翻版。
+  const qs = fs.readFileSync("src/store/qual-snap.ts", "utf8");
+  ok("快照只灌探测权威行", qs.includes("if (r.p !== 1) continue;"));
+  ok("快照灌入走 observe", qs.includes("EG.observe(r.i, r.f, det"));
+  ok("快照写空表不覆盖", qs.includes("if (!rows.length) return;"));
+  // 族探测必须把明细一起落库（族与明细来自同一次探测，分开存就有两个 TTL）
+  ok("探测写明细", fs.readFileSync("src/px/relay-family.ts", "utf8").includes("EG.observe(ip, fam, det)"));
+  // 质量倍率只能当最后一级：它乘在 factMul 的末尾，不能被提到族偏置之前
+  const fm = fs.readFileSync("src/facts/fact-registry.ts", "utf8");
+  ok("质量是最后一级", fm.lastIndexOf("qualityMul(") > fm.lastIndexOf('pick(on, "blk"'));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

@@ -12,23 +12,76 @@
 // 一份 `pend`/`sent` + `delta`/`ack`/`nack`，与 `ps`/`blk`/`dead`/`dns` 一字不差 —— 抄四遍就会
 // 修两遍（7.143、7.177）。现在子类只回答「行长什么样」和「三个刻度是多少」。
 import { cnt } from "../core/counter";
+import { IpKind } from "../core/enums";
 import { FACT_TTL, PAGE_ABS } from "../core/facts";
 import { BoundedMap } from "../core/table";
 import { FactTable } from "./fact-table";
 
-/** 一条出口族事实的线格式：`i` 中继 IP，`f` 族（4 或 6），`at` 观测时间 */
+/**
+ * 一条出口族事实的线格式。
+ *
+ * 为什么一行里要放这么多东西（7.447）：这些字段全部来自**同一次探测**（`icanhazip` 给出口地址，
+ * `ip-api` 按该地址给国家与网络类型），分两处存就会有两个 TTL、两份合并规则、两处可能漂移；
+ * 而它们回答的是同一个问题——「这条中继出网时，对面看到的是谁」。
+ */
 export interface EgRow {
+  /** 中继 IP（表的键，也是我们拨号用的地址） */
   i: string;
+  /** 出口族：4 或 6 */
   f: number;
+  /** 最后一次观测时间（流量与探测都会刷新它，只看「事实还新鲜吗」） */
   at: number;
+  /** 最后一次**探测**时间：复验按它算年龄，与 `at` 分开，否则流量每次刷新会让错标永久留任 */
+  pt?: number;
+  /** 1 = 这条族来自直接探测（权威）；缺省/0 = 从页面尺寸反推 |
+   *   为什么权威标记必须随行上云：反推会错（实测两条 v6 中继被标成 v4），错了就一直按 ×1 优先 */
+  p?: number;
+  /** 出口 IP（探测到的真实出网地址，可能与本行键不同：v4 入口 / v6 出口是常见的） */
+  x?: string;
+  /** 网络类型（`IpKind` 的档位：住宅/移动/企业/机房），供排序最后一级使用 */
+  q?: number;
+  /** 代理位：第三方源判定这个出口是代理/VPN（1 = 是） */
+  xp?: number;
+  /** 出口国家码（ISO-3166，两字母），面板与 ?rg= 用 */
+  cc?: string;
 }
 
 /** 表内一行：键已经是 IP，所以行里只留族与时间 */
 interface EgEntry {
   /** 出口族：4 或 6 */
   f: number;
-  /** 最后一次观测时间 */
+  /** 最后一次观测时间（新鲜度） */
   at: number;
+  /** 最后一次探测时间（复验年龄；缺省表示从未直接探过） */
+  pt?: number;
+  /** 1 = 探测结论（权威），0/缺省 = 反推 */
+  p?: number;
+  /** 出口 IP */
+  x?: string;
+  /** 网络类型档位 */
+  q?: number;
+  /** 代理位 */
+  xp?: number;
+  /** 出口国家码 */
+  cc?: string;
+}
+
+/** 同一条行的重复观测合并窗口：窗口内只当「确认」，不重写、不上报 */
+const EG_TOUCH_MS = 60_000;
+
+/**
+ * 一次探测顺带得到的出口明细：全部可缺省（探测失败时只写族）。
+ * 字段语义与 `EgRow` 的 `x/q/xp/cc` 一一对应，单独一个类型是为了让调用方不必构造整行。
+ */
+export interface EgDetail {
+  /** 出口 IP */
+  x?: string;
+  /** 网络类型档位（`IpKind`） */
+  q?: number;
+  /** 代理位：1 = 第三方源判定为代理/VPN */
+  xp?: number;
+  /** 出口国家码（两字母） */
+  cc?: string;
 }
 
 /** 事实寿命：实测 1.5 小时后出口族仍一致，但中继会换线路，6 小时足够保守 */
@@ -67,7 +120,15 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
    * @returns {EgRow} 线格式
    */
   protected toWire(key: string, row: EgEntry): EgRow {
-    return { i: key, f: row.f, at: row.at };
+    // 可选字段只在有值时写出：老行（只有 i/f/at）上行时保持最小体积，不把 `undefined` 塞进 JSON
+    const out: EgRow = { i: key, f: row.f, at: row.at };
+    if (row.pt) out.pt = row.pt;
+    if (row.p) out.p = row.p;
+    if (row.x) out.x = row.x;
+    if (row.q !== undefined) out.q = row.q;
+    if (row.xp !== undefined) out.xp = row.xp;
+    if (row.cc) out.cc = row.cc;
+    return out;
   }
 
   /**
@@ -78,11 +139,21 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
   protected parseWire(wire: EgRow): { key: string; row: EgEntry } | null {
     if (!wire || typeof wire.i !== "string" || (wire.f !== 4 && wire.f !== 6)) return null;
     if (typeof wire.at !== "number") return null;
-    return { key: wire.i, row: { f: wire.f, at: wire.at } };
+    const row: EgEntry = { f: wire.f, at: wire.at };
+    // 逐字段验类型再收：远端可能来自老版本 isolate，缺字段是正常的，坏字段则整条不要
+    if (typeof wire.pt === "number" && wire.pt > 0) row.pt = wire.pt;
+    if (wire.p === 1) row.p = 1;
+    if (typeof wire.x === "string" && wire.x) row.x = wire.x;
+    if (typeof wire.q === "number") row.q = wire.q;
+    if (typeof wire.xp === "number") row.xp = wire.xp;
+    if (typeof wire.cc === "string" && wire.cc) row.cc = String(wire.cc).toUpperCase().slice(0, 2);
+    return { key: wire.i, row };
   }
 
   /**
-   * 功能：记一条出口族事实。
+   * 功能：记一条**从流量里反推**的出口族（`p=0`）。
+   * 规则（7.447）：探测结论（`p=1`）是权威的——同族只刷新新鲜度，异族一律不认并记一次分歧。
+   * 为什么：反推会错（实测算到两条 v6 中继被标成 v4），而错标按 ×1 优先，比「未知」还伤。
    * @param {string} ip 中继 IP（不带端口）
    * @param {number} fam 出口族：4 或 6，其他值直接忽略
    * @param {number} at 观测时间（毫秒时间戳），默认当前时间
@@ -90,19 +161,57 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
    */
   note(ip: string, fam: number, at = Date.now()): void {
     if (!ip || (fam !== 4 && fam !== 6)) return;
-    const cur = this.getNow(ip);
-    // 同族且不比已知的新：什么都不用做（避免每次请求都刷新 at，把过期时间无限推后）
+    const cur = this.getNow(ip, at);
+    // 同族且不比已知的新：本来就没有新信息（也避免每次连接都重写一行、把 delta 撑大）
     if (cur && cur.f === fam && cur.at >= at) return;
-    this.put(ip, { f: fam, at }, at);
+    // 一分钟内的**同族**重复观测只当「确认」；换族必须立刻覆盖（同族才谈得上「重复」）
+    const touch = !!cur && cur.f === fam && at - cur.at < EG_TOUCH_MS;
+    if (cur && cur.p === 1) {
+      // 权威行（直接探过）：族不许被反推改写，异族只记分歧
+      if (cur.f !== fam) {
+        cnt("egDisagree");
+        // 时间上没有更新也算不上新证据：连 `at` 都不动，避免「反推把探测年龄顶新」（7.446 的复验失效）
+        if (cur.at >= at || at - cur.at < EG_TOUCH_MS) return;
+        this.put(ip, { ...cur, at }, at);
+        return;
+      }
+      if (touch) return;
+      this.put(ip, { ...cur, at }, at);
+      return;
+    }
+    if (touch) return;
+    this.put(ip, { ...(cur || {}), f: fam, at }, at);
+  }
+
+  /**
+   * 功能：记一条**直接探测**到的出口事实（`p=1`，权威），可同时写入出口 IP / 网络类型 / 国家。
+   * 为什么单独一个方法：`note` 是流量热路径（每连接一次），这里是 cron 的慢路径（每轮 ≤6 条）；
+   * 两者对「能不能改族」的权限完全不同，写成同一个方法就得靠调用方传布尔开关，容易传错。
+   * @param {string} ip 中继 IP（不带端口）
+   * @param {number} fam 出口族：4 或 6
+   * @param {EgDetail} det 同一次探测顺带得到的出口明细（都可缺省）
+   * @param {number} at 探测时间（毫秒时间戳），默认当前时间
+   * @returns {void}
+   */
+  observe(ip: string, fam: number, det: EgDetail = {}, at = Date.now()): void {
+    if (!ip || (fam !== 4 && fam !== 6)) return;
+    const cur = this.getNow(ip, at) || ({} as EgEntry);
+    const row: EgEntry = { ...cur, f: fam, at, pt: at, p: 1 };
+    if (det.x) row.x = det.x;
+    if (det.q !== undefined) row.q = det.q;
+    if (det.xp !== undefined) row.xp = det.xp;
+    if (det.cc) row.cc = String(det.cc).toUpperCase().slice(0, 2);
+    this.put(ip, row, at);
   }
 
   /**
    * 功能：读本地那一行，不做过期删除之外的副作用（供 `note` 判「要不要重写」）。
    * @param {string} ip 中继 IP
+   * @param {number} now 当前时间（默认取真实时间；单测注入固定值时才跑得可重复）
    * @returns {EgEntry | null} 仍然有效的行
    */
-  private getNow(ip: string): EgEntry | null {
-    return this.get(ip, Date.now());
+  private getNow(ip: string, now = Date.now()): EgEntry | null {
+    return this.get(ip, now);
   }
 
   /**
@@ -201,11 +310,35 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
     for (const [ip, row] of this.entries(now)) {
       // 只挑「已经确定过族」的行：未知族由调用方按自己的优先级处理
       if (row.f !== 4 && row.f !== 6) continue;
-      if (now - row.at < olderMs) continue;
-      out.push({ ip, at: row.at });
+      // 年龄按**探测时间**算，不能按 `at`：`at` 会被流量不停刷新，用它算年龄等于「越常用的结论越不复验」，
+      // 而错标恰恰最可能出现在常用中继上（实测那两条 v6 中继就是历史上出过整页的反推结论）。
+      // 没有 `pt`（老行、纯反推）视为最旧，优先复验。
+      const probedAt = row.pt || 0;
+      if (now - probedAt < olderMs) continue;
+      out.push({ ip, at: probedAt || row.at });
     }
     out.sort((a, b) => a.at - b.at);
     return out.map((x) => x.ip);
+  }
+
+  /**
+   * 功能：取一条中继的出口明细（出口 IP / 网络类型 / 国家 / 代理位），供面板与选路回退使用。
+   * 为什么放在事实表里而不是另开一张：这些字段与族来自**同一次探测**，分开存就有两个 TTL 与两套合并规则；
+   * 分开之后最典型的坏结果是「族还在、国家过期了」，而两者描述的是同一个出口地址。
+   * @param {string} ip 中继 IP
+   * @param {number} now 当前时间（过期行返回 null）
+   * @returns {EgDetail | null} 明细（没有明细的行返回 null）
+   */
+  qualityOf(ip: string, now = Date.now()): EgDetail | null {
+    const row = this.getNow(ip, now);
+    if (!row) return null;
+    if (row.q === undefined && row.xp === undefined && !row.cc && !row.x) return null;
+    const out: EgDetail = {};
+    if (row.x) out.x = row.x;
+    if (row.q !== undefined) out.q = row.q;
+    if (row.xp !== undefined) out.xp = row.xp;
+    if (row.cc) out.cc = row.cc;
+    return out;
   }
 
   /**
@@ -213,7 +346,9 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
    * @returns {EgRow[]} 出口族事实行（最近的 64 条，最新的在前）
    */
   snap(): EgRow[] {
-    const rows = this.entries(Date.now()).map(([ip, row]) => ({ i: ip, f: row.f, at: row.at }));
+    // 走 `toWire` 而不是手写三个字段：面板要显示探测时间、出口 IP、网络类型、国家，
+    // 手写等于每次加字段都得再改一遍，漏改就静默少一列（上一版 `snap` 就是这么把新字段吃掉的）。
+    const rows = this.entries(Date.now()).map(([ip, row]) => this.toWire(ip, row));
     rows.sort((a, b) => b.at - a.at);
     return rows.slice(0, 64);
   }
@@ -301,6 +436,40 @@ export const EG_BIG = PAGE_ABS.big;
 
 /** `tiny` 上限：与 `commitfact` 的 `TINY_ABS` 同源，避免两处口径漂移 */
 export const EG_TINY = PAGE_ABS.tiny;
+
+/**
+ * 网络类型的存储编码：`EgRow.q` 存的就是这个数组的下标（0 住宅 / 1 移动 / 2 商业 / 3 机房）。
+ * 为什么用下标而不是字符串：一行要上云、要进 KV 快照，`"residential"` 这种字符串占 11 字节，
+ * 而族、国家、出口 IP 已经在同一行里了，能用 1 个数字表达的就不该再占一截带宽。
+ */
+export const EG_KINDS: readonly IpKind[] = [IpKind.Residential, IpKind.Mobile, IpKind.Business, IpKind.Hosting];
+
+/**
+ * 功能：把 `IpKind` 转成存储编码；未知或无法归类一律 0（住宅档，倍率最低、最保守）。
+ * @param {IpKind} kind 网络类型
+ * @returns {number} 0..3 的下标
+ */
+export function qualityCode(kind: IpKind): number {
+  const idx = EG_KINDS.indexOf(kind);
+  return idx < 0 ? 0 : idx;
+}
+
+/**
+ * 功能：网络类型的**保守**质量倍率（用户确认的取值）——机房 ×1.6、商业 ×1.2、移动 ×1.1、住宅 ×1.0。
+ *
+ * 为什么这么小：x.com 这类 CF 站点的 403 是**出口地址族**决定的（737 B `IPv6` 页），与网络类型无关；
+ * 网络类型只在「族相同、其他证据都打平」时才有意义。倍率给大了会把一条实测能用的机房中继压到
+ * 一条没量过的住宅中继后面，反而回到盲选。所以它只放在 `factMul` 的最后一级（最大 1.6，远小于
+ * 族偏置的 2–40）。
+ * @param {number} q 存储编码（`qualityCode` 的结果），可缺省
+ * @returns {number} 乘数（≥1）
+ */
+export function qualityMul(q?: number): number {
+  if (q === 3) return 1.6;
+  if (q === 2) return 1.2;
+  if (q === 1) return 1.1;
+  return 1;
+}
 
 /** 推导 `eg` 时可用的旁证：都是「数据面已经发生的事实」，不需要任何额外探测 */
 interface EgEv {

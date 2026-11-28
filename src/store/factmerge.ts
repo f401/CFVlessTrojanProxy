@@ -45,21 +45,43 @@ export class FactMerger {
   }
 
   /**
-   * 功能：出口族事实（搭便车：整页 ⇒ v4、有对照的小页 ⇒ v6）。
+   * 功能：出口族事实（两种来源：直接探测 `p=1`，或从页面尺寸反推 `p` 缺省）。
+   *
+   * 合并规则里有一条比 `at` 更高优先：**探测结论不被反推覆盖**。理由是实测出来的
+   * （7.446 线上）：两条 v6 出口的中继因为历史上出过整页被反推成 v4，之后每次流量都在刷新 `at`，
+   * 于是错标一直留任、还被按 ×1 优先选中，x.com 成功率卡在 30%。所以这里让 `p=1` 的行挡住
+   * 所有 `p≠1` 的写入，只允许反推把它的新鲜度（`at`）往前推。
    * @param t 本地事实表
-   * @param raw 远端行（形状 `{ i, f, at }`）
+   * @param raw 远端行（形状 `{ i, f, at, pt?, p?, x?, q?, xp?, cc? }`）
    * @returns {void}
    */
   private egRows(t: FactMergeTarget, raw: unknown): void {
     if (!Array.isArray(raw) || !raw.length) return;
-    for (const r of raw as Array<{ i?: unknown; f?: unknown; at?: unknown }>) {
+    for (const r of raw as Array<{ i?: unknown; f?: unknown; at?: unknown; pt?: unknown; p?: unknown; x?: unknown; q?: unknown; xp?: unknown; cc?: unknown }>) {
       // 地址、族号、时间三件事任一不成立就整条跳过：坏行会让 `famOf` 返回未知族
       if (!r || typeof r.i !== "string" || typeof r.at !== "number") continue;
       if (r.f !== 4 && r.f !== 6) continue;
       if (r.at <= Date.now() - FACT_TTL.eg) continue;
+      const probed = r.p === 1;
       const cur = t.eg[r.i];
-      if (cur && cur.at >= r.at) continue;
-      t.eg[r.i] = { f: r.f, at: r.at };
+      const curProbed = !!cur && cur.p === 1;
+      if (cur) {
+        // 反推不许改权威结论；只允许把「还新鲜吗」的时间推前
+        if (curProbed && !probed) {
+          if (r.at > cur.at) cur.at = r.at;
+          continue;
+        }
+        // 同等权威之间才比时间（同时刻以后到者为准，因为它在链路上更靠后）
+        if (curProbed === probed && cur.at >= r.at) continue;
+      }
+      const row: { f: number; at: number; pt?: number; p?: number; x?: string; q?: number; xp?: number; cc?: string } = { f: r.f, at: r.at };
+      if (typeof r.pt === "number" && r.pt > 0) row.pt = r.pt;
+      if (probed) row.p = 1;
+      if (typeof r.x === "string" && r.x) row.x = r.x;
+      if (typeof r.q === "number") row.q = r.q;
+      if (typeof r.xp === "number") row.xp = r.xp;
+      if (typeof r.cc === "string" && r.cc) row.cc = String(r.cc).toUpperCase().slice(0, 2);
+      t.eg[r.i] = row;
     }
     // 上限 512：按证据时间降序保留，旧的先丢（按插入序切会切掉最新那条）
     const ek = Object.keys(t.eg);

@@ -19,7 +19,7 @@ import { BLK } from "../facts/blkfacts";
 import { BLK_TTL } from "../facts/commitfact";
 import { DEAD } from "../facts/deadfacts";
 import { DNS } from "../facts/dnsfacts";
-import { EG } from "../facts/egfacts";
+import { EG, EG_KINDS } from "../facts/egfacts";
 import { FactsStore } from "../facts/factsstore";
 import { Prefs } from "../facts/prefs";
 import { PS } from "../facts/psfacts";
@@ -98,19 +98,27 @@ export function buildPanelRows(): RegionNodeRow[] {
     rows = keys.map((key) => {
       const [h, p] = splitRelay(key, 443), ip = h, seedCc = seeds.get(key) || "", live = liveByKey.get(key);
       const q = QUALITY.getFor(h, p, now), cov = COVERAGE.rows.get(key), isoCc = QUALITY.getIso(h);
+      // 质量列为空的回退：探测中继出口族时顺带拿到的国家/网络类型（7.447）。
+      // 为什么必须回退：`QUALITY`/`COVERAGE` 都是 isolate 内存，进程一换就全空，于是「已经探测过的节点」
+      // 过一会又显示「未探测」——而同一份信息的事实表版本存在 DO 里，跨 isolate 都在。
+      const det = EG.qualityOf(ip, now);
+      const detKind = det && det.q !== undefined ? EG_KINDS[det.q] : undefined;
+      // 质量等级口径与 `IpKind` 一致（住宅/移动/商业 = good，机房 = normal），不能把 `IpKind` 直接塞进 `level`
+      const detLevel = detKind === IpKind.Hosting ? "normal" : detKind ? "good" : undefined;
       return {
         key,
-        country: String(isoCc || live?.cc || seedCc || "").toUpperCase(),
+        country: String(isoCc || det?.cc || live?.cc || seedCc || "").toUpperCase(),
         family: familyOf(h),
         alive: !!live,
         source: live && seedCc ? "alive+seed" : live ? "alive" : "seed",
-        kind: q?.kind ?? IpKind.Unknown,
-        level: q?.level ?? "normal",
-        proxy: q?.proxy ?? false,
-        vpn: q?.vpn ?? false,
+        kind: q?.kind ?? detKind ?? IpKind.Unknown,
+        level: q?.level ?? detLevel ?? "normal",
+        proxy: q?.proxy ?? (det?.xp === 1),
+        vpn: q?.vpn ?? det?.xp === 1,
         org: q?.org || "",
         reach: 0,
-        probed: !!cov || !!q,
+        // 探测过 = 有本地质量样本，或事实表里已有一条「探过」的出口行（`famOf` 非 0 也算探过）
+        probed: !!cov || !!q || !!det || EG.famOf(ip, now) !== 0,
         rtt: null,
         egFamily: EG.famOf(ip, now),
         psOk: -1,

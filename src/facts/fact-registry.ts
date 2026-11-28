@@ -10,7 +10,7 @@
 
 import { VT } from "./verdict";
 import { BLK } from "./blkfacts";
-import { EG } from "./egfacts";
+import { EG, qualityMul } from "./egfacts";
 import { PS } from "./psfacts";
 import { DNS } from "./dnsfacts";
 import { CAP } from "./capfacts";
@@ -105,6 +105,9 @@ export function factMul(on: ReadonlySet<string>, host: string, ip: string, mode:
   m *= pick(on, "ps", PS.factor(host, ip));
   m *= pick(on, "cap", CAP.factor(ip, mode));
   m *= pick(on, "blk", BLK.penOf(host, ip));
+  // 最后一级才是网络类型：它只在这条中继的族与站点证据都打平时起作用，倍率上限 1.6，
+  // 永远压不过族偏置（2–40）。放前面就会把「没量过的住宅」排到「实测能用的机房」前面。
+  m *= qualityMul(EG.qualityOf(ip)?.q);
   return m;
 }
 

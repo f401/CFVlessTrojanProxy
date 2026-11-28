@@ -16,7 +16,7 @@ import { TFB } from "../facts/tfbbook";
 import { DNS } from "../facts/dnsfacts";
 import { probeFam } from "../proxy/dial";
 import { SEL } from "../px/selector";
-import { flushSnap, PEND, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
+import { flushSnap, PEND, qualSnapWrite, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
 import { loadUsers } from "../proxy/protocol";
 
 /**
@@ -110,6 +110,11 @@ async function cronOnce(env: Env): Promise<void> {
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }
+    // 探测刚更新完事实表：顺手把「族+国家+网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
+    // 放在这里而不是每个请求里，是因为它每天最多 24 次写（KV 免费额度 1000 写/天）。
+    try {
+      await qualSnapWrite(env);
+    } catch (e) {} 
     await tfbRound(env);
     await dnsRound(gate);
     SEL.afterScan(env);

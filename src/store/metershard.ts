@@ -30,8 +30,8 @@ export interface FactTables {
   vt: Record<string, number | { s: number; t: number }>;
   /** 中继存活度：ip → 好/坏/死计数 + 最后观测时间 */
   hl: Record<string, { o: number; b: number; d: number; t?: number }>;
-  /** 出口族：ip → `{ f: 4|6, at }` */
-  eg: Record<string, { f: number; at: number }>;
+  /** 出口族：ip → `{ f: 4|6, at, pt?, p?, x?, q?, xp?, cc? }`（探测明细与族同存一行，见 `EgRow`） */
+  eg: Record<string, { f: number; at: number; pt?: number; p?: number; x?: string; q?: number; xp?: number; cc?: string }>;
   /** 站点×中继成功率：`站点|ip` → `{ q, n, at, top? }` */
   ps: Record<string, { q: number; n: number; at: number; top?: number }>;
   /** 连不上：ip → `{ n, at }` */

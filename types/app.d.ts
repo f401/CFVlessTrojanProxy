@@ -452,8 +452,13 @@ interface MeterBody {
    * 缺省时按「刚刚」算——老版本 isolate 发上来的行没有这个字段。
    */
   hl?: Array<{ i: string; o: number; b: number; d: number; t?: number }>;
-  /** 出口族事实增量：中继 IP + 族（4/6）+ 观测时间（v8 §3 的 eg） */
-  eg?: Array<{ i: string; f: number; at: number }>;
+  /**
+   * 出口族事实增量：中继 IP + 族（4/6）+ 观测时间（v8 §3 的 eg）。
+   * 7.447 起同一行还带出口明细：`pt` 最后探测时间（复验年龄按它算）、`p=1` 探测权威、
+   * `x` 出口 IP、`q` 网络类型编码（0 住宅/1 移动/2 商业/3 机房）、`xp` 代理位、`cc` 出口国家码。
+   * 为什么都塞一行：它们来自同一次探测、同一个 TTL；拆表就会出现「族还在、国家过期」这种自相矛盾的行。
+   */
+  eg?: Array<{ i: string; f: number; at: number; pt?: number; p?: number; x?: string; q?: number; xp?: number; cc?: string }>;
   ps?: Array<{ k: string; q: number; n: number; at: number; top?: number }>;
   dead?: Array<{ i: string; n: number; at: number }>;
   blk2?: Array<{ k: string; n: number; at: number }>;

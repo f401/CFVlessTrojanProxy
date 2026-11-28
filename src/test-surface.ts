@@ -102,7 +102,7 @@ export { ALIVE_MAX, AliveBoard, ProbeCooldown, COOLDOWN, PoolScan, SEED_COLD_N, 
 export { ScanAlive, ScanHouse, ScanProbe, probeBatch, probeOne, RetestQueue, RETEST } from "./px/scan";
 export type { ProbeHit } from "./px/scan";
 export { DIALER, Dialer } from "./proxy/dialer";
-export { familyOfText, RELAY_FAMILY } from "./px/relay-family";
+export { familyOfText, RELAY_FAMILY, kindOfIsp } from "./px/relay-family";
 export { SOCKET_DIALER, SocketDialer } from "./proxy/socket-dialer";
 export { MeterDiagnostics } from "./store/meter-diagnostics";
 export { Attacher } from "./proxy/attacher";
@@ -182,7 +182,7 @@ export { TFB, TfbBook } from "./facts/tfbbook";
 export { RELPERF, REL_SAMPLE_TTL, RelPerfTable, relCostFor, relCostOf, relNote } from "./facts/relperf";
 export { Mode, St, IpKind, IpLevel, IpFamily } from "./core/enums";
 export { BoundedMap, TimedMarks } from "./core/table";
-export { EG, EG_BIG, EG_TINY, EG_TTL, EgFacts, egCounts, egDerive, FamFacts, FAM } from "./facts/egfacts";
+export { EG, EG_BIG, EG_TINY, EG_TTL, EgFacts, egCounts, egDerive, FamFacts, FAM, EG_KINDS, qualityCode, qualityMul } from "./facts/egfacts";
 export { CAP, CAP_MAX, CAP_TTL, CapFacts } from "./facts/capfacts";
 export { ALIVE_TARGET } from "./core/const";
 export { FACT_ALL, factList, factOn, factParse } from "./facts/factflags";
@@ -224,3 +224,4 @@ export { ProxySession, handleUpgrade } from "./proxy/session";
 
 export { CONNECT_MS, FIRST_BYTE_MS, FIRST_UP_MS, UP_STALL_MS } from "./core/util";
 export { safeSend } from "./core/util";
+export { QUAL_SNAP, QUAL_SNAP_KEY, QualSnapState, qualSnapGet, qualSnapWrite } from "./store/qual-snap";

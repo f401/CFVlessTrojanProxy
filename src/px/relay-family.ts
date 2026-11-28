@@ -11,7 +11,9 @@ import { NODE_MEMORY } from "../core/node-memory";
 import { splitRelay } from "../core/relay-addr";
 import { probeTf, TUNNEL_TRANSPORT } from "../core/transport";
 import { eachLimit } from "../core/util";
-import { EG } from "../facts/egfacts";
+import { EG, qualityCode } from "../facts/egfacts";
+import type { EgDetail } from "../facts/egfacts";
+import { IpKind } from "../core/enums";
 
 /** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
 const FAM_HOST = "icanhazip.com";
@@ -27,6 +29,39 @@ const FAM_REVERIFY = 90 * 60_000;
 /** 只认纯地址字面量：中继把回包换成了错误页时宁可留「未知」，也不要写错族 */
 const V4_RE = /^\d{1,3}(?:\.\d{1,3}){3}\s*$/;
 const V6_RE = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\s*$/i;
+
+/** 出口明细来源：`ipwho.is` 免费、无需密钥、走 HTTPS（`ip-api.com` 免费版只支持 HTTP，过不了这里的 TLS 中继） */
+const DETAIL_HOST = "ipwho.is";
+/** 明细预算比族探测再紧一点：拿不到国家不影响选路，不值得拖长一轮 */
+const DETAIL_MS = 5000;
+
+/**
+ * ISP/组织名里的机房关键词（小写匹配）。只收「看到就一定是机房」的词：
+ * 命中不了就留未知（倍率 1.0），绝不用「猜」的方式填 `q` —— 猜错会按 ×1.6 压后一条实测能用的中继。
+ */
+const HOSTING_WORDS = [
+  "cloudflare", "amazon", "aws", "google", "microsoft", "azure", "digitalocean", "linode",
+  "vultr", "hetzner", "ovh", "contabo", "leaseweb", "oracle", "alibaba", "tencent", "choopa",
+  "m247", "datacamp", "hostinger", "server", "data center", "datacenter", "hosting", "cloud",
+];
+
+/** 移动网络关键词：运营商名里带这些词的基本就是蜂窝出口 */
+const MOBILE_WORDS = ["mobile", "cellular", "wireless", "gsm", "lte"];
+
+/**
+ * 功能：从 ISP/组织名推断网络类型（只在词面明确时给结论）。
+ * @param text ISP 或组织名（来自 `ipwho.is` 的 `connection.isp` / `connection.org`）
+ * @returns {IpKind | null} 网络类型（认不出来返回 null，由调用方决定是否落库）
+ */
+export function kindOfIsp(text: string): IpKind | null {
+  const t = String(text || "").toLowerCase();
+  if (!t) return null;
+  for (const w of HOSTING_WORDS) if (t.includes(w)) return IpKind.Hosting;
+  for (const w of MOBILE_WORDS) if (t.includes(w)) return IpKind.Mobile;
+  // 认不出来就留「住宅/未知」（倍率 1.0）：这里**不能**默认成商业或住宅再给个非 1 的倍率，
+  // 否则「探到明细的中继」会系统性地比「没探过的中继」更差，等于惩罚认真探测的那条路径。
+  return null;
+}
 
 /**
  * 功能：把「我的出口地址」这段回包翻译成族号。
@@ -101,11 +136,59 @@ export class RelayFamilyProbe {
             cnt("famProbeFail");
             return 0;
         }
-        EG.note(ip, fam);
+        // 同一次拨号顺带把国家/网络类型取回来：多花一次请求，但只有一次 `connect()`，
+        // 而这两项恰好是面板「质量」列与 `?rg=` 现在唯一的可靠来源（isolate 内存那份进程一换就空）。
+        const det = await this.probeDetail(key, gate);
+        EG.observe(ip, fam, det);
         // 两个计数必须写成字面量调用：接线扫描只认 cnt("名字") 的写法，三元里的名字会被判成「登记了但没人写」
         if (fam === 6) cnt("famV6");
         else cnt("famV4");
         return fam;
+    }
+
+    /**
+     * 功能：经过同一条中继问一次「这个出口是谁」，取回国家与网络类型。
+     * 为什么国家与族要分两次请求：`icanhazip` 只回地址（族），`ipwho.is` 回 JSON（国家/ISP）；
+     * 两者都走 TLS 1.3 的 CF 友好站点，且都不需要密钥（免费计划里第三条约束是子请求预算）。
+     * 失败一律返回空对象：明细是**加分项**，拿不到不影响族事实落库。
+     * @param key 中继键 `host:port`
+     * @param gate 额度闸门
+     * @returns {EgDetail} 出口明细（可能为空对象）
+     */
+    private async probeDetail(key: string, gate: BudgetedIO): Promise<EgDetail> {
+        const empty: EgDetail = {};
+        const out = await probeTf(DETAIL_HOST, key, "/", TUNNEL_TRANSPORT, DETAIL_MS, gate);
+        if (!out.ok || out.status !== 200 || out.bytes <= 0) {
+            cnt("famDetailFail");
+            return empty;
+        }
+        // 回包可能带 BOM 或前导空白：跳过所有空白字符，从第一个非空白字符（也就是左花括号）开始解析
+        const body = String(out.head || "");
+        const at = body.search(/\S/);
+        if (at < 0) {
+            cnt("famDetailFail");
+            return empty;
+        }
+        let json: { success?: boolean; ip?: string; country_code?: string; connection?: { isp?: string; org?: string } };
+        try {
+            json = JSON.parse(body.slice(at)) as typeof json;
+        } catch {
+            // 回包被中继截断（预算 5 秒）时 JSON 不完整：这是常态，不是异常
+            cnt("famDetailFail");
+            return empty;
+        }
+        if (json.success === false) {
+            cnt("famDetailFail");
+            return empty;
+        }
+        const det: EgDetail = {};
+        if (json.ip) det.x = json.ip;
+        if (json.country_code) det.cc = String(json.country_code).toUpperCase().slice(0, 2);
+        // 只用 ISP/组织名里**明确**的机房/蜂窝关键词推断类型，认不出来就不写（倍率 1.0）
+        const kind = kindOfIsp(`${json.connection?.isp || ""} ${json.connection?.org || ""}`);
+        if (kind) det.q = qualityCode(kind);
+        cnt("famDetail");
+        return det;
     }
 }
 

@@ -5,6 +5,7 @@ import { SC } from "../core/const";
 import { DEAD } from "../facts/deadfacts";
 import { vtWin } from "../facts/verdict";
 import { vtLoad } from "../store/verdictsync";
+import { qualSnapGet } from "../store/qual-snap";
 import { isPxHost } from "../core/hostmem";
 import { isCfIp } from "../core/net";
 import { cnt } from "../core/counter";
@@ -163,6 +164,10 @@ export class Dialer {
     // needDoh：提前启动，与 DoH 并行；cfHost 已缓存但事实未加载：也启动（保持原等待语义）。
     // 非 CF 且无需 DoH：不启动，避免多余 DO 子请求。
     const factLoad = needDoh || cfHost ? vtLoad(env).catch(() => {}) : null;
+    // 冷 isolate 第一次遇到 CF 托管目标时，事实表还是空的（拉 vt 也要等往返）。
+    // 这里并行读一份 KV 快照（每小时最多读一次）：它有族/国家/网络类型，没有率统计，
+    // 所以即使 vt 还没回来，选路也不至于从「全部未知」开始盲挑。
+    if (cfHost || needDoh) void qualSnapGet(env).catch(() => 0);
     if (needDoh) cfHost = await this.dohCf(host, o.budget);
     if (cfHost && factLoad) {
       // DoH 判定期间事实已在后台加载，这里通常立即返回；200ms 只是兜底上限。

@@ -1334,7 +1334,7 @@ export async function case301({ regionsSource, fs, ok, W, eq }) {
   ok("[399] isoCc 表存在且有界", rg399.includes("readonly isoCc = new BoundedMap<"));
   ok("[399] noteIso/getIso 方法", rg399.includes("noteIso(host: string") && rg399.includes("getIso(host: string"));
   ok("[399] countryOf 优先 ISO", tl399.indexOf("QUALITY.getIso(host)") < tl399.indexOf("const exact = NODE_MEMORY.alive.get(relay)"));
-  ok("[399] rows 用 ISO 码", tl399.includes("isoCc || live?.cc || seedCc"));
+  ok("[399] rows 用 ISO 码", tl399.includes("isoCc || det?.cc || live?.cc || seedCc"));
   ok("[399] 排除文档 IP 查询", tl399.includes("function isDocIp") && tl399.includes("!isDocIp(h)"));
   ok("[399] 惰性补码只在缺失时查", tl399.includes("QUALITY.isoNeeded(h)"));
   // 行为：noteIso/getIso 隔离缓存，优先于机场码
