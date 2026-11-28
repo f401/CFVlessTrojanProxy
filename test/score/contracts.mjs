@@ -4597,7 +4597,7 @@ export async function case233({ fs, ok, eq, W }) {
   ok(
     "[322] 入口只做分派：判定 → 中转 → 直连",
     open322.includes("this.classify(o)") &&
-      open322.includes("this.viaRelay(o, route.cfHost)") &&
+      open322.includes("this.viaRelay(o, route.cfHost, dec.ip)") &&
       open322.includes("this.direct(o, host, port, route.cfHost)"),
     "open",
   );
@@ -7001,7 +7001,7 @@ export async function case284({ fs, ok, W, eq }) {
     pxhookSrc.includes("HARD_DECISION_WHY.has(out.why)") && !pxhookSrc.includes('out.why === "v6-cf"'));
   // 所有 policy 产生的 why 字面量都在 DECISION_WHY 里（tsc 已强制，这里再锁运行时集合）。
   const whyVals = Object.values(W.DECISION_WHY || {});
-  eq("[380] 决策理由共 14 个", whyVals.length, 14);
+  eq("[380] 决策理由共 15 个", whyVals.length, 15);
   const hardSet380 = W.HARD_DECISION_WHY || new Set();
   ok("[380] 硬规则理由全在封闭集合内",
     [...hardSet380].every((w) => whyVals.includes(w)) && hardSet380.size > 0);

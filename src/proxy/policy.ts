@@ -39,6 +39,8 @@ export interface Ctx {
   clientV6: boolean; // 客户端出口是 IPv6（cf-connecting-ip）
   relays: string[]; // 池里可用中继的 IP
   legacyWantsRelay: boolean; // 现状：session 的 wantPx
+  /** 本站点直连近期真的失败过（`RELAY_DEMAND` 学过）：737 B 页面类封锁只有这条证据 */
+  directBlocked?: boolean;
   /** 传输模式（`tput` / `lat`）；缺省按吞吐模式，测试可省略 */
   mode?: string;
   /** 启用的事实集合；缺省视为全开（测试与旧调用点不必改） */
@@ -72,6 +74,7 @@ export const DECISION_WHY = {
   EgPin: "eg-pin",
   Rehab: "rehab",
   DirectOk: "direct-ok",
+  LearnedRelay: "learned-relay",
   Direct: "direct",
 } as const;
 
@@ -96,6 +99,8 @@ export interface DecisionIn {
   legacyWantsRelay: boolean;
   mode?: string;
   facts?: ReadonlySet<string>;
+  /** 本站点直连近期真的失败过（可选；缺省视为没有这条证据） */
+  directBlocked?: boolean;
 }
 
 /** 一次决策的输出：走直连还是中继、用哪个中继、为什么。 */
@@ -134,13 +139,9 @@ export interface Ranked {
 /**
  * 功能：算出这一次请求的候选视图（**纯只读**，不再写任何判定/封锁表）。
  *
- * 7.363 之前本函数顺手做了三条写动作（比例兜底 setState / 全死 clearHost / BLK.sweep），
- * 于是「读候选」会有副作用、调用顺序一变就漏自愈。现在写动作统一由 decide() 在调用
- * 本函数**之前**显式执行 `FactRegistry.housekeep(...)`；本函数只读表来分类。
- *
- * 注意比例兜底与全死自愈都会改变「哪些中继算可用」，为了让 rankOf 保持纯函数，
- * 这里改为直接读表：housekeep 已经在本函数被调用前把该解除的都解除了，所以此刻读到的
- * 就是自愈后的结果，不需要在本函数里再改一次表。
+ * 7.363 之前本函数顺手做三条写动作（比例兜底 / 全死自愈 / `BLK.sweep`），于是「读候选」
+ * 有副作用、调用顺序一变就漏自愈。现在写动作由 `decide()` 在本函数**之前**显式执行
+ * `FactRegistry.housekeep(...)`；本函数只读表分类，读到的已经是自愈后的结果。
  * @param c 决策上下文
  * @returns 候选视图
  */
@@ -365,14 +366,10 @@ export class Policy implements PinSource {
   /**
    * 功能：给两张「按站点」的表设上限（`pin` 与 `seq`）。
    *
-   * 为什么要有（v7.140）：两者都在每次决策里 `set` 一次，条目只增不减 —— 长跑 isolate 里
-   * 见过的每个站点都会留一行，而站点名来自客户端请求的 ClientHello，不是有限集合。
-   * 裁剪规则：先清过期的 `pin`（`until <= now`），再把两张表压回 `HOST_MEM_MAX` 行；
-   * 压回时删 Map 里最前面的键，所以**顺序必须是最近使用序**。
-   * 注意：JavaScript 的 `Map.set` 对已存在的键只更新值、**不移动插入位置**，
-   * 所以「最近使用」不能在注释里假设，只能靠写入端先 `delete` 再 `set` 显式维持
-   * （见 `decide` 与 `pinFor`）。7.204 之前这里按首次插入序淘汰：最早见过的站点
-   * 往往正是最热的站点，于是它第一个被删、康复计数器反复归零，而真正陈旧的站点留着。
+   * 两者都在每次决策里 `set` 一次、只增不减，而站点名来自 ClientHello（不是有限集合）。
+   * 先清过期 `pin`，再压回 `HOST_MEM_MAX` 行；压回删 Map 最前面的键，所以顺序必须是
+   * 「最近使用序」—— 而 `Map.set` 对已有键**不移动插入位置**，只能靠写入端先 `delete` 再 `set`
+   * （见 `decide` 与 `pinFor`）。7.204 之前按首次插入序淘汰，结果把最热的站点先删掉。
    * @param now 当前时间
    * @returns {void}
    */
@@ -424,8 +421,8 @@ export class Policy implements PinSource {
   /**
    * 功能：取下一个轮换序号（吞吐模式冷启动时让前几条连接落在不同中继上）。
    *
-   * 为什么是游标而不是随机：容量差异要「尽快覆盖几条」，随机抽样在 16 条候选上
-   * 会重复命中同一条（生日问题），轮换保证 N 条请求就覆盖 N 条中继。
+   * 用游标而不是随机：随机抽样在 16 条候选上会重复命中同一条（生日问题），
+   * 轮换保证 N 条请求就覆盖 N 条中继。
    * @param limit 候选条数
    * @returns 0..limit-1 的下标
    */
@@ -435,8 +432,7 @@ export class Policy implements PinSource {
 
   /**
    * 功能：该中继对某站点是否可用（判定表里没有「被封」结论）。
-   * 只看站点级结论：通配级封锁在 7.57 事故后就不再有写入者，7.133 起判定表的写入入口
-   * 直接拒绝 `*` 行（`blockWild`），所以这里不再查询通配键。
+   * 只看站点级：通配级封锁 7.57 后无写入者，7.133 起写入端直接拒绝 `*` 行（`blockWild`）。
    * @param ip 中继出口 IP
    * @param host 目标站点
    * @returns 可用返回 true
@@ -489,6 +485,12 @@ export class Policy implements PinSource {
     // 客户端地址族只影响落到哪个 POP，不会传给目标（本地配对实测：直连 30/30 vs 中继 26/30）。
     const dAt = VT.at(c.host, "d");
     if (VT.ok(c.host, "d") && dAt && Date.now() - dAt < 300000) return { chan: DIRECT, why: "direct-ok" };
+    // session 学过的「这站直连被拒」（`RELAY_DEMAND`）：连接级硬证据 —— 737 B 的 `IPv6` 提示页
+    // 业务上是 200，判定表看不到「坏」，于是永远选直连（7.444–7.448 默认 0/10）；挑哪条仍交给排序。
+    if (c.directBlocked && r.stick.length) {
+      const ip = (r.okOnes.find((x) => r.stick.includes(x)) || r.nonCf[0] || r.stick[0]) as string;
+      return { chan: { kind: "r", ip }, why: "learned-relay" };
+    }
     // 剩下的局面全在 policy-cf.ts：CF 托管目标的六个分支（v6 客户端 / 未量过轮换 / 冷启动钉住 /
     // 优先非 CF / 本出口状态码 / 事实层兜底）。它对非 CF 目标返回 null，表示「不归它管」。
     const cf = decideCf(c, r, this);
@@ -553,6 +555,6 @@ export const POLICY = new Policy();
  * @returns {DecisionOut} 走直连还是中继、用哪个中继、为什么
  */
 export function decide(x: DecisionIn): DecisionOut {
-  const d = POLICY.shadow({ host: x.host, cfHost: x.cfHost, clientV6: x.clientV6, relays: POLICY.relays(), legacyWantsRelay: x.legacyWantsRelay, mode: x.mode, facts: x.facts });
+  const d = POLICY.shadow({ host: x.host, cfHost: x.cfHost, clientV6: x.clientV6, relays: POLICY.relays(), legacyWantsRelay: x.legacyWantsRelay, mode: x.mode, facts: x.facts, directBlocked: x.directBlocked });
   return { via: d.chan.kind === "d" ? "d" : "r", ip: d.chan.ip, why: d.why };
 }

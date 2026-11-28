@@ -16,7 +16,7 @@ import { NodeStatsTable } from "../nodes/stat";
 import { SEL } from "../px/selector";
 import { refreshCfHttp } from "./cfverdict";
 import { checkTarget, dial, dial4, isCfHost, isV6Literal, parseProxyIp } from "./dial";
-import { pxDecision } from "./pxhook";
+import { pxRoute } from "./pxhook";
 import { stamp } from "./channel";
 import { BudgetedIO } from "../core/budgeted-io";
 import { isBudgetExhausted } from "../core/budget-ledger";
@@ -43,6 +43,8 @@ interface DialOpts {
 interface Route {
   cfHost: boolean;
   wantPx: boolean;
+  /** 本站点直连近期真的失败过（`RELAY_DEMAND` 学过）：判定层据此放弃「默认直连」 */
+  directBlocked: boolean;
 }
 
 /**
@@ -87,10 +89,9 @@ export class Dialer {
   async open(o: DialOpts): Promise<Socket> {
     const { request, host, port } = o;
     const route = await this.classify(o);
-    let sock: Socket | null = null;
-    if (pxDecision(request, host, route.cfHost, route.wantPx, SC.POLICY, o.mode)) {
-      sock = await this.viaRelay(o, route.cfHost);
-    }
+    // 判定层同答「用哪条中继」：把 IP 作为第一个候选传下去（理由见 viaRelay 的 prefer）
+    const dec = pxRoute(request, host, route.cfHost, route.wantPx, SC.POLICY, o.mode, route.directBlocked);
+    let sock = dec.relay ? await this.viaRelay(o, route.cfHost, dec.ip) : null;
     // 中转不可用或没走中转：CF 托管目标优先按 A 记录拨号（X 会直接拒 IPv6 出口）
     if (!sock) sock = await this.direct(o, host, port, route.cfHost);
     if (!sock) throw new Error("dial returned null");
@@ -161,20 +162,23 @@ export class Dialer {
     // 只在「需要 DoH 判定的冷请求」上提前并行启动，利用 DoH 等待时间加载事实，
     // 不给首字节增加延迟；非 CF 路径不触发，避免多余的 DO 子请求。
     const needDoh = !learned && !onList && !cfHost && env.proxyip === "auto";
+    // 「这一条会不会真的走中继」：走中继就必须先拿到族事实，否则判定层给不出偏好
+    // （7.449：判定层挑的 IP 以前被丢弃，即使它挑了也对选路无影响；现在它真的生效了，
+    // EG 空着就等于让它在全未知的表上排序 —— 冷 isolate 的第一条 x.com 仍会盲挑）。
+    const relWin = vtWin(host).r;
+    const wantRelay = pxForce > 0 || (pxForce === 0 && !!env.proxyip && (learned || onList || relWin));
+    const needFacts = needDoh || cfHost || wantRelay;
     // needDoh：提前启动，与 DoH 并行；cfHost 已缓存但事实未加载：也启动（保持原等待语义）。
-    // 非 CF 且无需 DoH：不启动，避免多余 DO 子请求。
-    const factLoad = needDoh || cfHost ? vtLoad(env).catch(() => {}) : null;
+    const factLoad = needFacts ? vtLoad(env).catch(() => {}) : null;
     // 冷 isolate 第一次遇到 CF 托管目标时，事实表还是空的（拉 vt 也要等往返）。
     // 这里并行读一份 KV 快照（每小时最多读一次）：它有族/国家/网络类型，没有率统计，
     // 所以即使 vt 还没回来，选路也不至于从「全部未知」开始盲挑。
-    if (cfHost || needDoh) void qualSnapGet(env).catch(() => 0);
+    if (needFacts) void qualSnapGet(env).catch(() => 0);
     if (needDoh) cfHost = await this.dohCf(host, o.budget);
     if (cfHost && factLoad) {
       // DoH 判定期间事实已在后台加载，这里通常立即返回；200ms 只是兜底上限。
       await Promise.race([factLoad, new Promise<void>((r) => setTimeout(r, 200))]);
     }
-    const win = vtWin(host);
-    const relWin = win.r;
     if (cfHost) refreshCfHttp(host, conn.ctx, o.budget);
     // 判定层要知道目标是 CF 托管：直连被自家边缘拒时一次即判，所以放在分支外
     stamp(conn, { cf: cfHost });
@@ -188,19 +192,17 @@ export class Dialer {
     // 即「CF 托管站点默认绕中继」在当前链路下是负收益。改成只在**有证据**时才绕：
     // 直连最近失败过（`learned`）、命中 proxyip 名单、或该站点中继最近成功过（`relWin`）。
     // 但实测 `httpCode === 200` 时隧道仍有大量 403 —— 继续用它会让「明明有 v4 中继」的请求退回直连。
-    const wantPx =
-      pxForce > 0 ||
-      (pxForce === 0 && !!env.proxyip && (learned || onList || relWin));
-    return { cfHost, wantPx };
+    return { cfHost, wantPx: wantRelay, directBlocked: learned };
   }
 
   /**
    * 功能：按候选池逐条试中继，最多拨 `maxTries` 次（`?rx=` 钉住时只拨一次）。
    * @param o 目标与模式
    * @param cfHost 目标是 CF 托管（此时跳过「优选 IP」这类边缘中继）
+   * @param prefer 判定层挑中的中继 IP（空串 = 没有偏好，交给选择器抽）
    * @returns 连上的 socket；全部候选都失败时返回 null
    */
-  private async viaRelay(o: DialOpts, cfHost: boolean): Promise<Socket | null> {
+  private async viaRelay(o: DialOpts, cfHost: boolean, prefer = ""): Promise<Socket | null> {
     // ?rx= 钉住中继（只给诊断脚本用）：跳过选择器直接用它，用来给每条中继量吞吐。
     // 最多试两条：公共中继里有一类是「TCP 能连、但一直不回字节」或「回自己的证书」，
     // 单次尝试失败就退回直连，而 CF 托管目标直连大概率 4 字节 403 —— 等于白丢这次请求。
@@ -211,8 +213,12 @@ export class Dialer {
     // continue 也会吃掉一次 —— 候选里排着 CF 边缘时，「最多试两条」实际只试了一条。
     let tries = 0;
     // guard 上限比名额多四：跳过（非法 / 重复 / CF 边缘）不花名额，但循环必须有界
+    // `prefer` 只在第一圈生效：那条中继拨不通时，第二圈必须回到选择器，
+    // 否则「判定层偏好的那条恰好挂了」会让整次请求没有第二条候选可用。
+    let preferIp = prefer;
     for (let guard = 0; guard < maxTries + 4 && tries < maxTries; guard++) {
-      const cand = await this.nextCand(o, cfHost, tried);
+      const cand = await this.nextCand(o, cfHost, tried, preferIp);
+      preferIp = "";
       if (cand.why === "none") break;
       if (!cand.ok) {
         // 非法候选只是**这一条**不能用：跳过它继续找下一条。以前这里是一个 break ——
@@ -238,10 +244,12 @@ export class Dialer {
    * @param o 目标与模式
    * @param cfHost 目标是 CF 托管
    * @param tried 已经试过的键（原地写入）
+   * @param prefer 判定层挑中的中继 IP（空串 = 走选择器抽样）
    * @returns 结论；`ok` 为真时 `host`/`port` 就是要拨的地址
    */
-  private async nextCand(o: DialOpts, cfHost: boolean, tried: Set<string>): Promise<RelayCand> {
-    const raw = o.conn.forceRelayIp || (await SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried));
+  private async nextCand(o: DialOpts, cfHost: boolean, tried: Set<string>, prefer = ""): Promise<RelayCand> {
+    // 判定层给了 IP 就先用它：它带着族事实与站点证据（`?rx=` 仍是最高优先的诊断钉住）
+    const raw = o.conn.forceRelayIp || prefer || (await SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried));
     const p = parseProxyIp(raw);
     // 选择器给不出候选（池子空、或者所有候选都被排除）：本轮到此为止
     if (!p) return { ok: false, why: "none", host: "", port: 0, key: "" };

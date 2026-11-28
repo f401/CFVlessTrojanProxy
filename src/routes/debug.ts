@@ -11,7 +11,7 @@ import { VT_SYNC } from "../facts/verdict";
 import { errMsg, withTimeout } from "../core/util";
 import { adminOnly } from "../edge/auth";
 import { NodeStatsTable } from "../nodes/score";
-import { commitPool, flushPx, pxSet } from "../px/pool";
+import { commitPool, ensurePool, flushPx, pxSet } from "../px/pool";
 import { EXTRA_HOSTS, refillPool } from "../px/probe";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { EG } from "../facts/egfacts";
@@ -83,6 +83,12 @@ export class DebugActions {
     // 把错误文本和 `probed` 一起回给请求方，才能一次分清
     let err = "";
     try {
+      // 冷 isolate 的存活表是空的，探测器的候选来自共享池名单 —— 得先把名单读进来
+      // （`ensurePool` 命中 KV 池子快照时只是一次 KV 读；读不到才去抓源，这里给它 1.5 秒）
+      await Promise.race([
+        ensurePool(c.env).catch(() => 0),
+        new Promise<void>((r) => setTimeout(r, 1500)),
+      ]);
       probed = await RELAY_FAMILY.round(c.budget);
     } catch (e) {
       err = errMsg(e);

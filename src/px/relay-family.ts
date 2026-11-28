@@ -7,6 +7,7 @@
 // 请求一次，回包里有 ':' 就是 v6 出口。一次 `connect()` 换一条确定的族事实。
 import type { BudgetedIO } from "../core/budgeted-io";
 import { cnt } from "../core/counter";
+import { isCfIp } from "../core/net";
 import { NODE_MEMORY } from "../core/node-memory";
 import { splitRelay } from "../core/relay-addr";
 import { probeTf, TUNNEL_TRANSPORT } from "../core/transport";
@@ -14,6 +15,7 @@ import { eachLimit } from "../core/util";
 import { EG, qualityCode } from "../facts/egfacts";
 import type { EgDetail } from "../facts/egfacts";
 import { IpKind } from "../core/enums";
+import { POOL_MEMORY } from "./pool-memory";
 
 /** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
 const FAM_HOST = "icanhazip.com";
@@ -77,6 +79,28 @@ export function familyOfText(text: string): number {
  * 中继出口族探测器：把「这条中继的出口是 v4 还是 v6」写进出口族事实表。
  */
 export class RelayFamilyProbe {
+    /** 冷启动候选游标：每轮前进一批，避免同一批坏中继把每一轮名额吃满 */
+    private coldAt = 0;
+
+    /**
+     * 功能：从共享池名单里取一批候选（只在存活表为空时用 —— 刚部署的 isolate 还没扫过池子）。
+     * @returns {string[]} `host:port` 列表（最多 `FAM_BATCH` 条，跳过 CF 边缘地址）
+     */
+    private coldKeys(): string[] {
+        const rows = POOL_MEMORY.rows;
+        const out: string[] = [];
+        if (!rows.length) return out;
+        for (let i = 0; i < rows.length && out.length < FAM_BATCH; i++) {
+            const row = rows[(this.coldAt + i) % rows.length];
+            const h = String(row?.h || "");
+            // CF 边缘地址（「优选 IP」那一类）探出来的是 CF 自己的出口，对「这条中继的族」没有信息量
+            if (!h || isCfIp(h)) continue;
+            out.push(h + ":" + (Number(row?.p) || 443));
+        }
+        this.coldAt = (this.coldAt + FAM_BATCH) % rows.length;
+        return out;
+    }
+
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param gate 额度闸门（这一次 `connect()` 也占免费计划的并发名额）
@@ -105,6 +129,18 @@ export class RelayFamilyProbe {
                 const key = alive.get(ip);
                 // 已经不在存活表里的不探：为一条连不上的中继烧 connect 名额是纯亏
                 if (!key) continue;
+                todo.push(key);
+                if (todo.length >= FAM_BATCH) break;
+            }
+        }
+        if (!todo.length && !alive.size) {
+            // 冷 isolate 的存活表是空的（刚部署、cron 还没扫出活节点），但**共享池名单**在 KV 里。
+            // 名字可以跨 isolate、统计不行（硬约束①）—— 只用名字不违反它。
+            // 没有这条回退，每次部署都要等「扫描 → 探活 → 有候选」才可能产生族事实，
+            // 这期间每个新 isolate 都在盲挑（7.448 实测：`?fam=1` 回 `probed=0 alive=0`）。
+            for (const key of this.coldKeys()) {
+                const ip = splitRelay(key, 443)[0];
+                if (!ip || EG.famOf(ip) !== 0) continue;
                 todo.push(key);
                 if (todo.length >= FAM_BATCH) break;
             }
