@@ -3388,6 +3388,41 @@ await views.case318({ readView, regionsSource, ok });
 // ===== [418] 公共 SOCKS5 出口（?s5=）：通用出口，与只转 CF 托管站点的 proxyip 中继是两回事 =====
 await views.case319({ W, ok, eq, fs, regionsSource });
 await views.case320({ readView, ok });
+// ---- [419] 通道盖章单点 + 出口族直接探测（7.445）----
+{
+  // stamp 只写传入字段：`stamp(conn, { via })` 不能顺手把 classify 写好的 cf 清掉
+  const fake = { via: "direct", node: "1.2.3.4:443", cf: true };
+  W.stamp(fake, { via: "v6" });
+  eq("stamp 只改 via", JSON.stringify(fake), JSON.stringify({ via: "v6", node: "1.2.3.4:443", cf: true }));
+  W.stamp(fake, {});
+  eq("空输入不改任何字段", JSON.stringify(fake), JSON.stringify({ via: "v6", node: "1.2.3.4:443", cf: true }));
+  W.stamp(fake, { cf: false, node: "5.6.7.8:443" });
+  eq("可同时改 cf 与 node", JSON.stringify(fake), JSON.stringify({ via: "v6", node: "5.6.7.8:443", cf: false }));
+
+  // 回包判据：只有纯地址字面量才算结论，错误页一律留未知
+  eq("v4 地址 → 4", W.familyOfText("121.204.110.186\n"), 4);
+  eq("v6 地址 → 6", W.familyOfText("2a06:98c0:3600::103\n"), 6);
+  eq("完整 v6 地址 → 6", W.familyOfText("2001:0db8:85a3:0000:0000:8a2e:0370:7334"), 6);
+  eq("HTML 错误页 → 0", W.familyOfText("<html>blocked</html>"), 0);
+  eq("空回包 → 0", W.familyOfText(""), 0);
+  eq("半截地址不算结论", W.familyOfText("2a06:98c0"), 0);
+
+  // 盖章单点的源码锁：除 channel.ts 外任何文件都不许出现通道字段赋值
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => d.isDirectory() ? walk(dir + "/" + d.name) : [dir + "/" + d.name]);
+  const offenders = walk("src").filter((f) => f.endsWith(".ts") && !f.endsWith("proxy/channel.ts"))
+    .filter((f) => /\.(?:via|cf)\s*=\s*["']/.test(fs.readFileSync(f, "utf8")));
+  eq("通道字段只由 stamp() 写", offenders.join(","), "");
+
+  // 族探测接线：必须在 cron 的判定之前跑，否则选路读不到新事实
+  const cron = fs.readFileSync("src/routes/cron.ts", "utf8");
+  ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(gate)"));
+  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(gate)") < cron.indexOf("await tfbRound(env)"));
+  // 钉节点路径必须补 cf 事实，否则整页成功也记不进出口族
+  const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
+  ok("钉节点分支写 cf 事实", fb.includes("stamp(o.conn, { cf: true })"));
+  ok("attacher 的 v6 兜底走 stamp", fs.readFileSync("src/proxy/attacher.ts", "utf8").includes('stamp(conn, { via: "v6" })'));
+}
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

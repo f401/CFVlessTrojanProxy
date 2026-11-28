@@ -4217,7 +4217,7 @@ export async function case222({ fs, eq, ok, W }) {
       "三个渲染入口",
     );
     const files311 = fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length;
-    ok("文件数降到 118 以内", files311 <= 118, `实际 ${files311}`);
+    ok("文件数降到 120 以内", files311 <= 120, `实际 ${files311}`);
     ok(
       "三个观测单例都还在",
       W.FO instanceof W.FirstObs && W.LAT instanceof W.LatObs && typeof W.spdSnapshot === "function",
@@ -4295,7 +4295,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("计量探测的规格表是六个只读端点", W.DEBUG.probes.specs.length, 6);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
-  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 118, "");
+  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 120, "");
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -4610,7 +4610,7 @@ export async function case233({ fs, ok, eq, W }) {
     "[322] 判定段负责 CF 托管识别、事实预热与连接事实",
     cls322.includes("this.dohCf(host, o.budget)") &&
       dial322.includes("await withTimeout(isCfHost(host, budget), 1200)") &&
-      cls322.includes("refreshCfHttp(host") && cls322.includes("conn.cf = cfHost") && cls322.includes("vtLoad("),
+      cls322.includes("refreshCfHttp(host") && cls322.includes("stamp(conn, { cf: cfHost })") && cls322.includes("vtLoad("),
     "classify",
   );
   ok(

@@ -2,6 +2,7 @@ import { NodeStatsTable, CANDS } from "../nodes/score";
 import { CONNECT_MS, errMsg, withTimeout } from "../core/util";
 import { checkTarget, parseProxyIp } from "./dial";
 import { DIALER } from "./dialer";
+import { stamp } from "./channel";
 import type { RegionPicker } from "./region";
 import { SEL } from "../px/selector";
 import { cnt } from "../core/counter";
@@ -57,7 +58,7 @@ export async function dialAnother(
     try {
       const socket = await SOCKET_DIALER.open(host, port, budget);
       st.node = alt;
-      st.via = "node";
+      stamp(st, { via: "node" });
       st.pxTries = (st.pxTries || 1) + 1;
       logErr(`retry another node ${alt}`, tag || "");
       return socket;
@@ -158,7 +159,7 @@ export class SessionRouter {
       const sock = await socks5Open(o.budget, { host: ph, port: pp }, { host, port });
       cnt("s5Dial");
       o.conn.node = key;
-      o.conn.via = "node";
+      stamp(o.conn, { via: "node" });
       o.conn.retried = true;
       logErr(`socks5 -> ${key}`, host);
       return sock;
@@ -236,6 +237,7 @@ export class SessionRouter {
     }
     // 用户点名节点：失败回调里记 rgFail 并关连接，绝不换节点/回落（?node= 的硬语义）
     const node = o.pinnedNode || "";
+    stamp(o.conn, { cf: true });
     const onFail = (msg: string) => {
       o.conn.dead = true;
       o.conn.failed = true;
@@ -286,7 +288,7 @@ export class SessionRouter {
       const pk0 = o.budget.openSocket(px0.host, px0.port);
       try {
         const sock = await withTimeout(pk0, CONNECT_MS);
-        st.via = "node";
+        stamp(st, { via: "node" });
         return sock;
       } catch (e3) {
         void pk0

@@ -6,6 +6,7 @@ import { trimAged } from "../core/hostmem";
 import { cnt } from "../core/counter";
 import { FIRST_UP_MS, closeQuietly, releaseAll, WS_OPEN } from "../core/util";
 import { logErr, rttMark } from "../nodes/metrics";
+import { stamp } from "./channel";
 import { NodeStatsTable } from "../nodes/stat";
 import { SEL } from "../px/selector";
 import { kickFlush } from "../store/pend";
@@ -187,7 +188,7 @@ export class Attacher {
       try {
         logErr(`empty close -> retry via IPv6 ${v6}`, host);
         const s6 = await SOCKET_DIALER.open(expandV6(v6), port, o.budget);
-        conn.via = "v6";
+        stamp(conn, { via: "v6" });
         await this.run(o, s6);
         return true;
       } catch (e) {
@@ -235,8 +236,7 @@ export class Attacher {
     }
     try {
       const s3 = await SOCKET_DIALER.open(px.host, px.port, o.budget);
-      conn.node = px.host + ":" + px.port;
-      conn.via = "node";
+      stamp(conn, { node: px.host + ":" + px.port, via: "node" });
       await this.run(o, s3);
     } catch (e) {
       // 额度耗尽时 connect 根本没发出，不能把健康中继记成不可达（F1.1）

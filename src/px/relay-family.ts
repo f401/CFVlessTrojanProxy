@@ -1,0 +1,93 @@
+// 中继出口族的「直接探明」：让中继自己说「我是 v4 还是 v6」，而不是等页面尺寸去反推。
+//
+// 为什么需要它（7.445）：判定层反推 v4 的条件是「经中继拿到 >2 KB 页面」（`egDerive`），
+// 而池子里约一半出口是 v6 ⇒ 成功率只有约 1/8，`eg4` 永远长不起来；反推 v6 又要求
+// 「同一站点历史上出过整页对照」，冷 isolate 里根本不存在 —— 于是选路只能盲挑。
+// 这里换一个信息源：中继到 `icanhazip.com`（CF 托管、TLS 1.3、回包就是一个地址字面量）
+// 请求一次，回包里有 ':' 就是 v6 出口。一次 `connect()` 换一条确定的族事实。
+import type { BudgetedIO } from "../core/budgeted-io";
+import { cnt } from "../core/counter";
+import { NODE_MEMORY } from "../core/node-memory";
+import { splitRelay } from "../core/relay-addr";
+import { probeTf, TUNNEL_TRANSPORT } from "../core/transport";
+import { eachLimit } from "../core/util";
+import { EG } from "../facts/egfacts";
+
+/** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
+const FAM_HOST = "icanhazip.com";
+/** 单条预算：一次握手的量级，超时就算失败（不重试，交给下一轮 cron） */
+const FAM_MS = 6000;
+/** 一轮最多探 6 条：免费计划全局同时只有 6 个 `connect()`，探活已经吃掉大部分名额 */
+const FAM_BATCH = 6;
+/** 并发 2：这个探测只是「补事实」，不该和探活/站点判定抢并发 */
+const FAM_CONC = 2;
+
+/** 只认纯地址字面量：中继把回包换成了错误页时宁可留「未知」，也不要写错族 */
+const V4_RE = /^\d{1,3}(?:\.\d{1,3}){3}\s*$/;
+const V6_RE = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\s*$/i;
+
+/**
+ * 功能：把「我的出口地址」这段回包翻译成族号。
+ * @param text 回包正文（取开头那段可打印文本）
+ * @returns 6 / 4 / 0（0 = 不是纯地址字面量，宁可留未知也别写错）
+ */
+export function familyOfText(text: string): number {
+    const t = String(text || "").trim();
+    return V6_RE.test(t) ? 6 : V4_RE.test(t) ? 4 : 0;
+}
+
+/**
+ * 中继出口族探测器：把「这条中继的出口是 v4 还是 v6」写进出口族事实表。
+ */
+export class RelayFamilyProbe {
+    /**
+     * 功能：一轮补事实 —— 挑最多 6 条「族未知」的存活中继，逐条问一次。
+     * @param gate 额度闸门（这一次 `connect()` 也占免费计划的并发名额）
+     * @returns 无
+     */
+    async round(gate: BudgetedIO): Promise<void> {
+        const todo: string[] = [];
+        for (const key of NODE_MEMORY.alive.keys()) {
+            const ip = splitRelay(key, 443)[0];
+            // 已知族的跳过：事实有 6 小时 TTL，重复探只会白烧 connect 名额
+            if (!ip || EG.famOf(ip) !== 0) continue;
+            todo.push(key);
+            if (todo.length >= FAM_BATCH) break;
+        }
+        if (!todo.length) return;
+        cnt("famProbe", todo.length);
+        await eachLimit(todo, FAM_CONC, async (key) => {
+            await this.probeOne(key, gate);
+        });
+    }
+
+    /**
+     * 功能：问一条中继「你的出口是 v4 还是 v6」，成功就把答案写进事实表。
+     * @param key 中继键 `host:port`
+     * @param gate 额度闸门
+     * @returns 4 / 6 / 0（0 = 没探到，事实保持未知）
+     */
+    async probeOne(key: string, gate: BudgetedIO): Promise<number> {
+        const ip = splitRelay(key, 443)[0];
+        if (!ip) return 0;
+        const out = await probeTf(FAM_HOST, key, "/", TUNNEL_TRANSPORT, FAM_MS, gate);
+        if (!out.ok || out.status !== 200 || out.bytes <= 0) {
+            // 探不到不算结论：可能是中继只肯转发 CF 托管站点、也可能是握手失败，两种都不该写成任何族
+            cnt("famProbeFail");
+            return 0;
+        }
+        const fam = familyOfText(out.head);
+        if (!fam) {
+            cnt("famProbeFail");
+            return 0;
+        }
+        EG.note(ip, fam);
+        // 两个计数必须写成字面量调用：接线扫描只认 cnt("名字") 的写法，三元里的名字会被判成「登记了但没人写」
+        if (fam === 6) cnt("famV6");
+        else cnt("famV4");
+        return fam;
+    }
+}
+
+/** 进程内唯一实例：只被 cron 调用，不需要跨调用状态 */
+export const RELAY_FAMILY = new RelayFamilyProbe();

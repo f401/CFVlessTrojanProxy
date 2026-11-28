@@ -2,6 +2,7 @@ import type { Socket } from "cloudflare:sockets";
 import type { Connection } from "./connection";
 import { NodeStatsTable } from "../nodes/stat";
 import { SOCKET_DIALER } from "./socket-dialer";
+import { stamp } from "./channel";
 import type { BudgetedIO } from "../core/budgeted-io";
 import { SEL } from "../px/selector";
 import { checkTarget } from "./dial";
@@ -46,7 +47,7 @@ export class RegionPicker {
     // 建连预算与「迟到关闭」都交给 SOCKET_DIALER（与 Dialer.open 同一个口径）
     try {
       const sock = await SOCKET_DIALER.open(p.h, p.p, o.budget);
-      conn.via = "node";
+      stamp(conn, { via: "node" });
       conn.retried = true;
       return sock;
     } catch {
@@ -58,7 +59,7 @@ export class RegionPicker {
         conn.node = alt.h + ":" + alt.p;
         try {
           const sock2 = await SOCKET_DIALER.open(alt.h, alt.p, o.budget);
-          conn.via = "node";
+          stamp(conn, { via: "node" });
           conn.retried = true;
           return sock2;
         } catch {
@@ -104,7 +105,7 @@ export class RegionPicker {
     conn.node = k;
     try {
       const sock = await SOCKET_DIALER.open(host, port, budget);
-      conn.via = "node";
+      stamp(conn, { via: "node" });
       conn.retried = true;
       return sock;
     } catch {

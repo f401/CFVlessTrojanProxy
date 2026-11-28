@@ -90,6 +90,10 @@ export class Counter {
     "sz3",
     "sz4",
     "vwild",
+    "famProbe",
+    "famProbeFail",
+    "famV4",
+    "famV6",
   ];
   /** 本进程累计计数（键见 cntKeys），只增不减 */
   values: Record<string, number> = {};

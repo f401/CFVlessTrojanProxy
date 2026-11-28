@@ -73,6 +73,7 @@ export { ThompsonPicker } from "./px/ts";
 export { SitePick, PathPrefs } from "./px/pickpath";
 export { SeedStore, SEED_STORE } from "./px/seed";
 export { Connection } from "./proxy/connection";
+export { stamp } from "./proxy/channel";
 export { CAGG_MAX, ConnSettle, type SettleView } from "./proxy/conn-settle";
 export { FLOW_TICK_MS, NODE_EMIT_GAP_MS, NODE_WIN_MS, SITE_WIN_MS, SampleWindow, ClientFlow } from "./proxy/connection";
 export { ACC, ACC_MAX, ACC_MIN_BYTES, ACC_TTL_MS, ByteAccumulator, EMIT_BYTES, EMIT_WALL_MS } from "./proxy/conn-settle";
@@ -101,6 +102,7 @@ export { ALIVE_MAX, AliveBoard, ProbeCooldown, COOLDOWN, PoolScan, SEED_COLD_N, 
 export { ScanAlive, ScanHouse, ScanProbe, probeBatch, probeOne, RetestQueue, RETEST } from "./px/scan";
 export type { ProbeHit } from "./px/scan";
 export { DIALER, Dialer } from "./proxy/dialer";
+export { familyOfText, RELAY_FAMILY } from "./px/relay-family";
 export { SOCKET_DIALER, SocketDialer } from "./proxy/socket-dialer";
 export { MeterDiagnostics } from "./store/meter-diagnostics";
 export { Attacher } from "./proxy/attacher";

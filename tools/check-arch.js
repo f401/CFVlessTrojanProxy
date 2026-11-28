@@ -50,6 +50,20 @@ for (const f of files) {
     problems.push(`${rel}: 顶层可变容器 ${topMut[0].trim()}（状态请放进 S 或收类）`);
   }
 
+  // 通道事实（conn.via / conn.cf）只有一个写入点：src/proxy/channel.ts 的 stamp()。
+  // 为什么：这几个字段散在 7 处各自赋值时，「钉节点」那条路径漏写 cf，出口地址族学习静默失效了一整版。
+  if (rel !== path.join("src", "proxy", "channel.ts")) {
+    const stamped = src.match(/\.(?:via|cf)\s*=(?!=)/m);
+    if (stamped) problems.push(`${rel}: 通道字段 ${stamped[0].trim()} 只能经 channel.ts 的 stamp() 写`);
+  }
+
+  // 通道盖章单点：`conn.via` / `conn.cf` 只能由 src/proxy/channel.ts 的 stamp() 写。
+  // 为什么做成门禁：钉节点分支漏写一次 cf，出口族学习就静默失效一整个版本，且没有测试会变红。
+  const stampRel = path.join("src", "proxy", "channel.ts");
+  if (rel !== stampRel && /\.(?:via|cf)\s*=\s*["']/.test(src)) {
+    problems.push(`${rel}: 直接改通道字段（请用 src/proxy/channel.ts 的 stamp()）`);
+  }
+
   const from = layerOf(f);
   const deps = new Set();
   for (const m of src.matchAll(/from\s+"(\.[^"]+)"/g)) {

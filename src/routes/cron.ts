@@ -9,6 +9,7 @@ import { BudgetedIO } from "../core/budgeted-io";
 import { cnt } from "../core/counter";
 import { CRON_LOCK } from "../core/lock";
 import { cronScan, flushPx } from "../px/pool";
+import { RELAY_FAMILY } from "../px/relay-family";
 import { DNS_BATCH, planRound } from "../route/budget";
 import { runTfb } from "../route/tfb";
 import { TFB } from "../facts/tfbbook";
@@ -102,6 +103,13 @@ async function cronOnce(env: Env): Promise<void> {
   try {
     // 准入吃满本轮预算即可：加码函数 alivePlan 在 7.179 删除（它永远是恒等变换，见 ALIVE_TARGET 的文档）
     await cronScan(env, plan.adm);
+    // 探活刚刷新完存活表：趁这一轮额度还在，把「族未知」的中继问到答案。
+    // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
+    try {
+      await RELAY_FAMILY.round(gate);
+    } catch (e) {
+      logErr(`fam probe: ${errMsg(e)}`);
+    }
     await tfbRound(env);
     await dnsRound(gate);
     SEL.afterScan(env);

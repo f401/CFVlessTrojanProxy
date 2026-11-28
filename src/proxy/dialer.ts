@@ -16,6 +16,7 @@ import { SEL } from "../px/selector";
 import { refreshCfHttp } from "./cfverdict";
 import { checkTarget, dial, dial4, isCfHost, isV6Literal, parseProxyIp } from "./dial";
 import { pxDecision } from "./pxhook";
+import { stamp } from "./channel";
 import { BudgetedIO } from "../core/budgeted-io";
 import { isBudgetExhausted } from "../core/budget-ledger";
 
@@ -171,7 +172,7 @@ export class Dialer {
     const relWin = win.r;
     if (cfHost) refreshCfHttp(host, conn.ctx, o.budget);
     // 判定层要知道目标是 CF 托管：直连被自家边缘拒时一次即判，所以放在分支外
-    conn.cf = cfHost;
+    stamp(conn, { cf: cfHost });
     // CF 托管目标：直连与中继谁更可能被拒，取决于**出口地址族**，与客户端族无关
     // （隧道是原始 TCP，客户端 IP 不进隧道——7.85 用 clientV6 卡过一次，是错的）。
     // 2026-11-15 04:14 实测：强制直连 2/6、强制中继 4/6、默认 5/6；且用户网络无 v6
@@ -264,8 +265,7 @@ export class Dialer {
     try {
       // 拨号必须有上限：connect() 自己没有超时，挂死的中继会把整个请求拖到客户端放弃为止。
       const sock = await withTimeout(pk, CONNECT_MS);
-      conn.node = cand.key;
-      conn.via = "node";
+      stamp(conn, { node: cand.key, via: "node" });
       conn.retried = true;
       conn.pxTries = tries;
       cnt("pxf");
