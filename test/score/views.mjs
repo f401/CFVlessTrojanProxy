@@ -807,7 +807,7 @@ export async function case281({ readView, ok, fs, regionsSource, W, eq }) {
   // CPU 门禁：地区面板 800 节点时逐 key alive.find 是 O(N²)（基准 23ms/op，实测吃满免费计划 CPU），必须走 Map 查表
   ok("[377] 地区面板不再 O(N²) find", tools377.includes("liveByKey = new Map<") && tools377.includes("liveByKey.get(key)") && !tools377.includes("alive.find("));
   // CPU 门禁：/proxyip 黑名单查表与地区订阅 rank 都不能在 map/comparator 里做线性或重复计算
-  const proxyip377 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const proxyip377 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   const subcommon377 = fs.readFileSync("src/views/sub-common.ts", "utf8");
   ok("[377] proxyip 黑名单走 Set", proxyip377.includes("new Set(blacklist)") && proxyip377.includes("blackSet.has(k)") && !proxyip377.includes("blacklist.includes("));
   ok("[377] 地区订阅 rank 只算一次", subcommon377.includes("live.map((n) => ({ n, r: this.rank(n, now) }))") && !subcommon377.includes("picked.sort((a, b) => this.rank("));

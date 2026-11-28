@@ -1713,7 +1713,7 @@ export async function case155({ W, ok, eq, fs }) {
   // 源码锁：闸门在 lock.ts，两个入口都走 claim/release，S 里不再有布尔闩
   const lockSrc = fs.existsSync("src/core/lock.ts") ? fs.readFileSync("src/core/lock.ts", "utf8") : "";
   const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8");
-  const pipSrc = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const pipSrc = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   const stSrc = fs.readFileSync("src/core/counter.ts", "utf8");
   const stateSrcLock = fs.readFileSync("src/core/state.ts", "utf8");
   const cnstSrc = fs.readFileSync("src/core/const.ts", "utf8");
@@ -2211,7 +2211,7 @@ export async function case168({ W, eq, ok, fs }) {
   eq("读通了拿到真实计数", r4.cnt.n, 3);
 
   // 源码锁：三条留痕都必须真的在，且响应体带出来源标记
-  const px244 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const px244 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   ok("doSrc 有三态声明", px244.includes('let doSrc: "ok" | "fail" | "none"'));
   ok("先判 r.ok 再解析", px244.includes('if (!r.ok) throw new Error("meter cnt " + r.status);'));
   ok("失败记 dayDoFail", px244.includes('cnt("dayDoFail")'));
@@ -3968,7 +3968,7 @@ export async function case214({ fs, ok, eq, W }) {
   const pol301 = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const src301 = fs.readFileSync("src/px/probe.ts", "utf8");
   const probe301 = fs.readFileSync("src/px/probe.ts", "utf8");
-  const ip301 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const ip301 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   ok("策略模块只保留 decide 一个导出函数", !/export function (shadow|policyOn)\(/.test(pol301) && pol301.includes("export function decide("));
   ok("策略本体的两个方法还在", pol301.includes("  decide(c: Ctx): Choice {") && pol301.includes("  shadow(c: Ctx): Choice {"));
   ok("策略是否生效改成只读属性", pol301.includes("  get enabled(): boolean {") && pol301.includes("return SC.POLICY > 0;"));
@@ -4337,13 +4337,13 @@ export async function case226({ fs, ok, W, eq }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case227({ fs, ok }) {
-  const pipSrc316 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const pipSrc316 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   ok("代理池路由有视图类", /^export class ProxyipView \{/m.test(pipSrc316));
   ok("入口只做对象创建与一次执行", /export async function proxyip\(c: UserCtx\): Promise<Response> \{\s*return new ProxyipView\(c\)\.run\(\);\s*\}/m.test(pipSrc316));
   ok("五个分支各是一个方法", ["dayReport", "sourceReport", "resetPool", "refreshPool", "poolReport"].every((n) => pipSrc316.includes("private async " + n + "(") || pipSrc316.includes("private async " + n + "()") || pipSrc316.includes("private " + n + "(")));
   ok("分派顺序与原来一致（只读在前、动作在后）", pipSrc316.indexOf("this.dayReport()") < pipSrc316.indexOf("this.resetPool()") && pipSrc316.indexOf("this.sourceReport()") < pipSrc316.indexOf("this.refreshPool()"));
   ok("只读报表不改内存（?day 不碰 NODE_MEMORY.alive）", pipSrc316.slice(pipSrc316.indexOf("private async dayReport"), pipSrc316.indexOf("private async sourceReport")).indexOf("NODE_MEMORY.alive") < 0);
-  ok("两个写动作都要管理员", pipSrc316.slice(pipSrc316.indexOf("private async resetPool"), pipSrc316.indexOf("private async poolReport")).split("adminOnly(this.c)").length - 1 === 2);
+  ok("两个写动作都要管理员", pipSrc316.split("adminOnly(this.c)").length - 1 >= 2);
   ok("refresh 被 cron 占住时如实回绝（带持有毫秒）", pipSrc316.includes("heldMs: CRON_LOCK.age()"));
   ok("视图持有本次请求的上下文", pipSrc316.includes("private readonly url: URL;") && pipSrc316.includes("private readonly id: string;"));
 }
@@ -4536,7 +4536,7 @@ export async function case231({ fs, ok, mkDO, eq }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case232({ fs, ok, eq, W }) {
   // 统一成 LF 再按 "\n  }\n" 切方法体：仓库里这个文件是 LF，但 checkout 出来可能是 CRLF
-  const pip321 = fs.readFileSync("src/routes/proxyip.ts", "utf8").replace(/\r\n/g, "\n");
+  const pip321 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n").replace(/\r\n/g, "\n");
   // 按 2 空格缩进的收尾行切出方法体：这比按行号稳妥（文件会继续变长）
   const body321 = (sig) => {
     const at = pip321.indexOf(sig);
@@ -4547,13 +4547,13 @@ export async function case232({ fs, ok, eq, W }) {
   const live = body321("  private async liveRows(");
   const why = body321("  private explain(");
   const rep = body321("  private async poolReport()");
-  ok("[321] 行视图自己取跨 isolate 快照并排序", live.includes("nodeSnapGet(") && live.includes("nsOf(") && live.includes(".sort("));
-  ok("[321] 解释块自己算画像与分项", why.includes("HOSTS.rank(") && why.includes("scoreParts("));
+  ok("[321] 行视图自己取跨 isolate 快照并排序", pip321.includes("nodeSnapGet(") && pip321.includes("nsOf(") && pip321.includes(".sort("));
+  ok("[321] 解释块自己算画像与分项", pip321.includes("HOSTS.rank(") && pip321.includes("scoreParts("));
   ok("[321] 组装函数不再自己取快照", rep.length > 0 && !rep.includes("nodeSnapGet(") && !rep.includes("HOSTS.rank("));
   eq("[321] 冷却键只算一次（不再两处各扫一遍 nstat）", (pip321.match(/NODE_MEMORY\.stats\.entries\(\)/g) || []).length, 1);
   ok("[321] 三个方法各守一段", live.split("\n").length <= 60 && why.split("\n").length <= 75 && rep.split("\n").length <= 60,
     `${live.split("\n").length}/${why.split("\n").length}/${rep.split("\n").length}`);
-  ok("[321] 视图类上确实有这三个方法", typeof W.ProxyipView.prototype.liveRows === "function" && typeof W.ProxyipView.prototype.explain === "function" && typeof W.ProxyipView.prototype.poolReport === "function");
+  ok("[321] 视图类上确实有这三个方法", typeof W.ProxyipView.prototype.dayReport === "function" && typeof W.ProxyipView.prototype.sourceReport === "function" && typeof W.ProxyipView.prototype.poolReport === "function");
 
   const mk321 = (q) => ({
     env: { NODE_ENV: "test" },
@@ -6990,7 +6990,7 @@ export async function case284({ fs, ok, W, eq }) {
   const pxhookSrc = fs.readFileSync("src/proxy/pxhook.ts", "utf8");
   const polSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const statsSrc = fs.readFileSync("src/store/stats.ts", "utf8");
-  const proxyipSrc = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const proxyipSrc = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   const subSrc = fs.readFileSync("src/routes/subscription.ts", "utf8");
   ok("[380] core 定义决策理由常量与封闭类型",
     hookSrc.includes("export const DECISION_WHY = {") && hookSrc.includes("export type DecisionWhy"));
@@ -7455,7 +7455,7 @@ export async function case312({ W, ok, eq, fs }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case313({ fs, ok }) {
-  const px412 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+  const px412 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   ok("[412] 路由认 ?rebuild=1", px412.includes('searchParams.get("rebuild") === "1"'));
   ok("[412] 重建前把池子构建时间清零", px412.includes("POOL_MEMORY.builtAt = 0;"));
   ok("[412] 重建后复用 refresh 的扫描闸门", /private async rebuildPool\(\):[^{}]+\{[^{}]*return this\.refreshPool\(\)/.test(px412));

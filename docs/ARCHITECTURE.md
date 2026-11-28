@@ -251,7 +251,7 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `VerdictTable`（`VT`） | `src/facts/verdict.ts` | 判定表（站点 × 通道）：状态机、TTL/上限、弱证据不得冲掉强证据、通配目标拒写；公开类型与 `VT_TTL_MS` 同住这一个文件，调用方直接用 `VT.set(...)`/`VT.bad(...)`（7.300 删掉了十二个同名转发函数） |
 | `Judge`（`JUDGE`） | `src/facts/judge.ts` | 判定出口：`onTraffic` 只做编排（事实 → 整页 → 小响应 → 封锁），四段各一方法；7.365 起软记忆交给自己的 `JudgeMemory`，Judge 只做「观测 → 结论」的裁决 |
 | `JudgeMemory`（`JUDGE.memory`） | `src/facts/judge.ts` | 判定层软记忆：正/负倾向两张 `TimedMarks` + 整页/小响应三张有界 Map（`bigByHost`/`bigChan`/`smCnt`，7.365 从 `S` 迁入）；`bigDiff` 的 6h 门槛与裁剪口径各只有一份 |
-| 运维读模型（`route/ops-rows.ts`） | `src/route/ops-rows.ts` | `/health` 的自述对象与 `/<uuid>/logs` 的三源合并：鉴权、页面键与状态码留在路由，装配口径（拿哪些表、怎么去重、同类噪声限 8 条）只在这里，因此 `routes/health.ts` 不再 import 任何事实表 |
+| 运维读模型（`route/ops-rows.ts`） | `src/route/ops-rows.ts` | `/health` 的自述对象与 `/<uuid>/logs` 的三源合并：鉴权、页面键与状态码留在路由，装配口径（拿哪些表、怎么去重、同类噪声限 8 条）只在这里，因此 `routes/health.ts` 与 `routes/proxyip.ts` 都不再 import 任何事实表；后者只留鉴权、管理员动作与 JSON 外壳 |
 | `Policy`（`POLICY`） | `src/proxy/policy.ts` | 单点决策与策略分级：三张按站点的内存表（`pin`/`rot`/`seq`）+ 排序链 `neg → pos → score → vAt`；CF 托管目标的分支树按代价四段各自成函数（`cfV6Choice` → `cfColdChoice` → `cfEgressChoice` → `cfEgChoice`），`decideCf` 只编排；7.363 起 `decide()` 排序前显式调 `FactRegistry.housekeep()`，`rankOf` 变纯只读；7.441 起住在 proxy 层并直接导出 `decide()`，调用方 `pxhook` 直接 import，不再有任何注入槽位 |
 | `FactRegistry`（静态） | `src/facts/fact-registry.ts` | 判定/封锁表的唯一写入门面：把曾藏在 `rankOf` 里的三条自愈写动作（比例兜底 `VT.setState` / 全死 `VT.clearHost` / `BLK.sweep`）收进 `housekeep(host, relays)`，返回 `FactEffect[]` 供断言；状态仍在 VT/BLK 各自的表里，本类无字段 |
 | `RelayHealth`（`HEALTH`） | `src/facts/relay-health.ts` | 中继健康表（sent/pending 语义） |
