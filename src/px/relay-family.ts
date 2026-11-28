@@ -5,28 +5,31 @@
 // 「同一站点历史上出过整页对照」，冷 isolate 里根本不存在 —— 于是选路只能盲挑。
 // 这里换一个信息源：中继到 `icanhazip.com`（CF 托管、TLS 1.3、回包就是一个地址字面量）
 // 请求一次，回包里有 ':' 就是 v6 出口。一次 `connect()` 换一条确定的族事实。
-import type { BudgetedIO } from "../core/budgeted-io";
 import { cnt } from "../core/counter";
 import { isCfIp } from "../core/net";
 import { NODE_MEMORY } from "../core/node-memory";
 import { splitRelay } from "../core/relay-addr";
-import { probeTf, TUNNEL_TRANSPORT } from "../core/transport";
 import { eachLimit } from "../core/util";
 import { EG, qualityCode } from "../facts/egfacts";
 import type { EgDetail } from "../facts/egfacts";
 import { IpKind } from "../core/enums";
+import { doFetch } from "../store/meter-client";
 import { POOL_MEMORY } from "./pool-memory";
 
 /** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
 const FAM_HOST = "icanhazip.com";
-/** 单条预算：一次握手的量级，超时就算失败（不重试，交给下一轮 cron） */
-const FAM_MS = 6000;
 /** 一轮最多探 6 条：免费计划全局同时只有 6 个 `connect()`，探活已经吃掉大部分名额 */
 const FAM_BATCH = 6;
 /** 并发 2：这个探测只是「补事实」，不该和探活/站点判定抢并发 */
 const FAM_CONC = 2;
 /** 结论年龄超过这个值就复验：反推出来的族可能是错的，错标会一直骗选路到 TTL 到期 */
 const FAM_REVERIFY = 90 * 60_000;
+/**
+ * 真握手一律借计量 DO 的 CPU 走：Worker 请求里 userland TLS 跑不完（免费版 CPU 只有几十毫秒），
+ * 这也是 `?tf=` / `?tfb=` 一开始就把握手放进 DO 的原因（7.450 前这里在 Worker 里直接
+ * `probeTf`，六条候选烧掉六个 `connect()` 却一条事实都写不出来）。
+ */
+const DO_PROBE_ID = "fam-probe";
 
 /** 只认纯地址字面量：中继把回包换成了错误页时宁可留「未知」，也不要写错族 */
 const V4_RE = /^\d{1,3}(?:\.\d{1,3}){3}\s*$/;
@@ -34,8 +37,6 @@ const V6_RE = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\s*$/i;
 
 /** 出口明细来源：`ipwho.is` 免费、无需密钥、走 HTTPS（`ip-api.com` 免费版只支持 HTTP，过不了这里的 TLS 中继） */
 const DETAIL_HOST = "ipwho.is";
-/** 明细预算比族探测再紧一点：拿不到国家不影响选路，不值得拖长一轮 */
-const DETAIL_MS = 5000;
 
 /**
  * ISP/组织名里的机房关键词（小写匹配）。只收「看到就一定是机房」的词：
@@ -103,10 +104,10 @@ export class RelayFamilyProbe {
 
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
-     * @param gate 额度闸门（这一次 `connect()` 也占免费计划的并发名额）
+     * @param env 环境变量（探测要借计量 DO 的 CPU 做真握手）
      * @returns {Promise<number>} 本轮实际去问的中继条数（0 = 存活表空或都已有结论）
      */
-    async round(gate: BudgetedIO): Promise<number> {
+    async round(env: Env): Promise<number> {
         // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
         const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
@@ -148,22 +149,22 @@ export class RelayFamilyProbe {
         if (!todo.length) return 0;
         cnt("famProbe", todo.length);
         await eachLimit(todo, FAM_CONC, async (key) => {
-            await this.probeOne(key, gate);
+            await this.probeOne(env, key);
         });
         return todo.length;
     }
 
     /**
      * 功能：问一条中继「你的出口是 v4 还是 v6」，成功就把答案写进事实表。
+     * @param env 环境变量（真正握手的 DO 在这里）
      * @param key 中继键 `host:port`
-     * @param gate 额度闸门
      * @returns 4 / 6 / 0（0 = 没探到，事实保持未知）
      */
-    async probeOne(key: string, gate: BudgetedIO): Promise<number> {
+    async probeOne(env: Env, key: string): Promise<number> {
         const ip = splitRelay(key, 443)[0];
         if (!ip) return 0;
-        const out = await probeTf(FAM_HOST, key, "/", TUNNEL_TRANSPORT, FAM_MS, gate);
-        if (!out.ok || out.status !== 200 || out.bytes <= 0) {
+        const out = await this.probeViaDo(env, FAM_HOST, key);
+        if (out.status !== 200 || out.bytes <= 0) {
             // 探不到不算结论：可能是中继只肯转发 CF 托管站点、也可能是握手失败，两种都不该写成任何族
             cnt("famProbeFail");
             return 0;
@@ -175,7 +176,7 @@ export class RelayFamilyProbe {
         }
         // 同一次拨号顺带把国家/网络类型取回来：多花一次请求，但只有一次 `connect()`，
         // 而这两项恰好是面板「质量」列与 `?rg=` 现在唯一的可靠来源（isolate 内存那份进程一换就空）。
-        const det = await this.probeDetail(key, gate);
+        const det = await this.probeDetail(env, key);
         EG.observe(ip, fam, det);
         // 两个计数必须写成字面量调用：接线扫描只认 cnt("名字") 的写法，三元里的名字会被判成「登记了但没人写」
         if (fam === 6) cnt("famV6");
@@ -184,18 +185,38 @@ export class RelayFamilyProbe {
     }
 
     /**
+     * 功能：借计量 DO 的 CPU 真做一次握手（Worker 请求里跑不完 userland TLS）。
+     * @param env 环境变量
+     * @param host 目标主机
+     * @param key 中继键 `host:port`
+     * @returns 只保留判定要用的三项（status / bytes / head），失败一律给空值
+     */
+    private async probeViaDo(env: Env, host: string, key: string): Promise<{ status: number; bytes: number; head: string }> {
+        const empty = { status: 0, bytes: 0, head: "" };
+        try {
+            const r = await doFetch(env, DO_PROBE_ID, `https://meter/tf?h=${encodeURIComponent(host)}&r=${encodeURIComponent(key)}`);
+            const body = (await r.json()) as { ok?: boolean; status?: number; bytes?: number; head?: string };
+            if (!r.ok || !body || body.ok === false) return empty;
+            return { status: Number(body.status) || 0, bytes: Number(body.bytes) || 0, head: String(body.head || "") };
+        } catch {
+            // DO 不可达 / 回包不是 JSON：这一条算「没探到」，不写任何事实
+            return empty;
+        }
+    }
+
+    /**
      * 功能：经过同一条中继问一次「这个出口是谁」，取回国家与网络类型。
      * 为什么国家与族要分两次请求：`icanhazip` 只回地址（族），`ipwho.is` 回 JSON（国家/ISP）；
      * 两者都走 TLS 1.3 的 CF 友好站点，且都不需要密钥（免费计划里第三条约束是子请求预算）。
      * 失败一律返回空对象：明细是**加分项**，拿不到不影响族事实落库。
+     * @param env 环境变量（握手同样在 DO 里做）
      * @param key 中继键 `host:port`
-     * @param gate 额度闸门
      * @returns {EgDetail} 出口明细（可能为空对象）
      */
-    private async probeDetail(key: string, gate: BudgetedIO): Promise<EgDetail> {
+    private async probeDetail(env: Env, key: string): Promise<EgDetail> {
         const empty: EgDetail = {};
-        const out = await probeTf(DETAIL_HOST, key, "/", TUNNEL_TRANSPORT, DETAIL_MS, gate);
-        if (!out.ok || out.status !== 200 || out.bytes <= 0) {
+        const out = await this.probeViaDo(env, DETAIL_HOST, key);
+        if (out.status !== 200 || out.bytes <= 0) {
             cnt("famDetailFail");
             return empty;
         }

@@ -3415,8 +3415,8 @@ await views.case320({ readView, ok });
 
   // 族探测接线：必须在 cron 的判定之前跑，否则选路读不到新事实
   const cron = fs.readFileSync("src/routes/cron.ts", "utf8");
-  ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(gate)"));
-  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(gate)") < cron.indexOf("await tfbRound(env)"));
+  ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(env)"));
+  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env)") < cron.indexOf("await tfbRound(env)"));
   // 钉节点路径必须补 cf 事实，否则整页成功也记不进出口族
   const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   ok("钉节点分支写 cf 事实", fb.includes("stamp(o.conn, { cf: true })"));
@@ -3496,7 +3496,12 @@ await views.case320({ readView, ok });
   // 「探测 → 事实表 → 选路」通不通；而等来的结果还分不清「cron 没跑」和「跑了探不到」。
   const dbg = fs.readFileSync("src/routes/debug.ts", "utf8");
   ok("debug 有族探测手动入口", dbg.includes('url.searchParams.get("fam") !== "1"'));
-  ok("手动入口真的跑一轮探测", dbg.includes("RELAY_FAMILY.round(c.budget)"));
+  ok("手动入口真的跑一轮探测", dbg.includes("RELAY_FAMILY.round(c.env)"));
+  // 7.450：族探测必须借 DO 的 CPU —— Worker 请求里 userland TLS 跑不完，
+  // 之前直接在 Worker 里 probeTf，六条候选烧掉六个 connect() 却写不出任何事实
+  const famSrc = fs.readFileSync("src/px/relay-family.ts", "utf8");
+  ok("族探测把握手放进 DO", famSrc.includes("doFetch(env, DO_PROBE_ID") && famSrc.includes("https://meter/tf?h="));
+  ok("族探测不再在 Worker 里直接 probeTf", famSrc.includes("probeTf(") === false);
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

@@ -106,7 +106,7 @@ async function cronOnce(env: Env): Promise<void> {
     // 探活刚刷新完存活表：趁这一轮额度还在，把「族未知」的中继问到答案。
     // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
     try {
-      await RELAY_FAMILY.round(gate);
+      await RELAY_FAMILY.round(env);
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }

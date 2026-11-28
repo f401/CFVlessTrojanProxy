@@ -89,7 +89,7 @@ export class DebugActions {
         ensurePool(c.env).catch(() => 0),
         new Promise<void>((r) => setTimeout(r, 1500)),
       ]);
-      probed = await RELAY_FAMILY.round(c.budget);
+      probed = await RELAY_FAMILY.round(c.env);
     } catch (e) {
       err = errMsg(e);
     }
