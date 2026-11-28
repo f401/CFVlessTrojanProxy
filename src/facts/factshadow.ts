@@ -13,7 +13,7 @@ import { BoundedMap } from "../core/table";
 // · `bigTypical`：本站点见过的最大响应字节数（tiny 的相对判据要用）。
 // 两者都只在本 isolate 内存里（跨 isolate 不共享统计，见 AGENTS.md 硬约束 1）。
 import { cnt } from "../core/counter";
-import type { TrafficEvt } from "../core/hook";
+import type { TrafficEvt } from "./judge";
 import { BIG_WIN, commitFact, factKey, type FactCtx, type FactObs, type FactOut } from "./commitfact";
 import type { SampleCount } from "../core/types";
 import { relayIpOf } from "../core/relay-addr";

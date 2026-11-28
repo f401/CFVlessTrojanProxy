@@ -3,12 +3,11 @@ import { NODE_MEMORY } from "../core/node-memory";
 import { SC } from "../core/const";
 import { isCfIp } from "../core/net";
 import { DIRECT } from "../facts/channel";
+import type { Chan } from "../facts/channel";
 import { VT } from "../facts/verdict";
 import { HEALTH, ipOf } from "../facts/relay-health";
 import { JUDGE, CF_NEG } from "../facts/judge";
 import { PS } from "../facts/psfacts";
-import { PolicyWiring } from "./policy-wiring";
-import type { Choice, Ctx } from "./policy-wiring";
 import { cnt } from "../core/counter";
 import { St } from "../core/enums";
 import { FACT_ALL } from "../facts/factflags";
@@ -16,7 +15,7 @@ import { DEAD } from "../facts/deadfacts";
 import { factMul } from "../facts/factmul";
 import { RELPERF } from "../facts/relperf";
 import { EG } from "../facts/egfacts";
-import { cfHttpCode } from "../proxy/cfverdict";
+import { cfHttpCode } from "./cfverdict";
 import { FactRegistry } from "../facts/fact-registry";
 
 // ---- 并入自 policy-ctx.ts ----
@@ -33,8 +32,78 @@ export const FULL_ON: ReadonlySet<string> = new Set<string>(FACT_ALL);
  */
 export const HOST_MEM_MAX = SC.HOST_MEM_MAX;
 
-/** 端口类型住在装配层（`policy-wiring.ts`）：这里只做再导出，调用点不必改。 */
-export type { Choice, Ctx } from "./policy-wiring";
+/** 决策上下文：一次决策需要的全部外部输入（都是已算好的事实，不含 IO）。 */
+export interface Ctx {
+  host: string;
+  cfHost: boolean; // 目标托管在 CF 上
+  clientV6: boolean; // 客户端出口是 IPv6（cf-connecting-ip）
+  relays: string[]; // 池里可用中继的 IP
+  legacyWantsRelay: boolean; // 现状：session 的 wantPx
+  /** 传输模式（`tput` / `lat`）；缺省按吞吐模式，测试可省略 */
+  mode?: string;
+  /** 启用的事实集合；缺省视为全开（测试与旧调用点不必改） */
+  facts?: ReadonlySet<string>;
+}
+
+/** 决策结果：选中的通道与一句可读理由（理由会进日志与影子统计）。 */
+export interface Choice {
+  chan: Chan;
+  why: DecisionWhy;
+}
+
+/**
+ * 决策理由的封闭集合。
+ *
+ * 为什么必须是联合类型而不是裸 string：硬规则（`src/proxy/pxhook.ts`）拿它比对 `out.why`，
+ * 而策略侧产生这些字面量；两边分家时任何一边改拼写都不会有编译错（7.123 的 `HOOK.facts`
+ * 就是这样静默失效的）。两侧引用同一份常量，拼错在 tsc 阶段就被拦住。
+ */
+export const DECISION_WHY = {
+  V6Cf: "v6-cf",
+  V6CfNone: "v6-cf-none",
+  Http403: "http403",
+  Http200: "http200",
+  DirBlocked: "dir-blocked",
+  Explore: "explore",
+  RelRot: "rel-rot",
+  ColdPin: "cold-pin",
+  CfNonCf: "cf-noncf",
+  CfAny: "cf-any",
+  EgPin: "eg-pin",
+  Rehab: "rehab",
+  DirectOk: "direct-ok",
+  Direct: "direct",
+} as const;
+
+/** 决策理由的封闭类型：拼错的成员名过不了 tsc。 */
+export type DecisionWhy = (typeof DECISION_WHY)[keyof typeof DECISION_WHY];
+
+/** 「CF 托管目标必须走中继」的硬规则理由集合（proxy 侧只读这份，不再抄字面量）。 */
+export const HARD_DECISION_WHY: ReadonlySet<DecisionWhy> = new Set<DecisionWhy>([
+  DECISION_WHY.V6Cf,
+  DECISION_WHY.V6CfNone,
+  DECISION_WHY.Http403,
+  DECISION_WHY.Http200,
+  DECISION_WHY.DirBlocked,
+  DECISION_WHY.Explore,
+]);
+
+/** 一次决策的输入：proxy 侧把已算好的事实喂进来。 */
+export interface DecisionIn {
+  host: string;
+  cfHost: boolean;
+  clientV6: boolean;
+  legacyWantsRelay: boolean;
+  mode?: string;
+  facts?: ReadonlySet<string>;
+}
+
+/** 一次决策的输出：走直连还是中继、用哪个中继、为什么。 */
+export interface DecisionOut {
+  via: "d" | "r";
+  ip?: string;
+  why: DecisionWhy;
+}
 
 
 
@@ -268,8 +337,8 @@ export function decideCf(c: Ctx, r: Ranked, src: PinSource): Choice | null {
 // 通道决策的唯一入口（OOP 版）：观测 → 判定表 → Policy → 执行。
 // 影子模式（SC.POLICY = 0）下只统计「建议」与「现状」的一致率，不改行为。
 //
-// 三层分工（7.285 起）：`policy-ctx.ts` 放输入/输出类型，`policy-wiring.ts` 把能力接到 HOOK 槽位，
-// 这个文件只剩决策算法与三张按站点的内存表。
+// 分层（7.441 起）：输入/输出类型、决策算法与三张按站点的内存表都在本文件，
+// 文件住在 proxy 层，于是 `pxhook.ts` 可以直接 import `decide` —— HOOK 槽位整体退场。
 
 /** 选路策略：纯内存、可单测；所有「哪条通道」的判断都收敛在这里 */
 export class Policy implements PinSource {
@@ -292,15 +361,6 @@ export class Policy implements PinSource {
 
   /** 每个站点的决策序号：康复通道按「每 20 条一次」触发，不随机（可复现、可测） */
   private seq = new Map<string, number>();
-
-  /**
-   * 装配器：把这套策略接到 `HOOK` 槽位上（`install()` 里只调它一次）。
-   *
-   * 为什么由策略自己持有（7.351）：它装配的永远是「本策略实例」的能力，模块级单例
-   * 会让「谁装配了谁」在 `policy.ts` 里看不出来；而 `PolicyWiring` 无状态，多造一个
-   * 也只是零字段分配。
-   */
-  private readonly wiring = new PolicyWiring();
 
   /**
    * 功能：给两张「按站点」的表设上限（`pin` 与 `seq`）。
@@ -482,17 +542,17 @@ export class Policy implements PinSource {
   get enabled(): boolean {
     return SC.POLICY > 0;
   }
-
-  /**
-   * 功能：把策略装配到 HOOK 槽位（由 `src/index.ts` 的副作用 import 触发）。
-   * 装配逻辑本体在 `PolicyWiring.install`：那一层管「谁接哪个槽位」，这里只是入口。
-   * @returns {void}
-   */
-  install(): void {
-    this.wiring.install(this);
-  }
 }
 
 /** 进程内唯一策略 */
 export const POLICY = new Policy();
-POLICY.install();
+
+/**
+ * 功能：proxy 侧唯一的决策入口（7.441 起不再经过 HOOK 槽位，直接 import 本函数）。
+ * @param {DecisionIn} x 已算好的决策输入
+ * @returns {DecisionOut} 走直连还是中继、用哪个中继、为什么
+ */
+export function decide(x: DecisionIn): DecisionOut {
+  const d = POLICY.shadow({ host: x.host, cfHost: x.cfHost, clientV6: x.clientV6, relays: POLICY.relays(), legacyWantsRelay: x.legacyWantsRelay, mode: x.mode, facts: x.facts });
+  return { via: d.chan.kind === "d" ? "d" : "r", ip: d.chan.ip, why: d.why };
+}

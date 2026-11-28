@@ -54,7 +54,7 @@ for (const n of NEED) {
     console.log(`FAIL ${n.sym} 没有生产调用点（${n.why}）`);
   }
 }
-// HOOK 槽位（7.439 起只剩 decide）：其余事实改成 src/facts 的直接 import ——
+// HOOK 槽位：7.439 起只剩 decide，7.441 起连槽位文件一起删掉（策略搬到 proxy 层直调）。
 // 少一层「注册」就少一类静默失效（7.123 的 HOOK.facts 从未注册，整轮对比实验作废）。
 let slotFail = 0;
 const seenSlots = new Set();
@@ -67,9 +67,16 @@ for (const f of prod) {
     }
   }
 }
-if (!seenSlots.has("decide")) {
+if (fs.existsSync("src/core/hook.ts")) {
+  // 槽位文件还在时：必须有人注册 decide，否则 proxy 侧决策退回 wantPx。
+  if (!seenSlots.has("decide")) {
+    slotFail += 1;
+    console.log("FAIL HOOK.decide 从未被注册（proxy 侧决策会退回 wantPx）");
+  }
+} else if (seenSlots.size) {
+  // 7.441 起槽位文件整体删除：还留着赋值就是半迁移，比没迁移更难查。
   slotFail += 1;
-  console.log("FAIL HOOK.decide 从未被注册（proxy 侧决策会退回 wantPx）");
+  console.log("FAIL src/core/hook.ts 已删除，但仍有 HOOK 赋值：" + [...seenSlots].join(","));
 }
 fail += slotFail;
 // 计数字面量必须在 Counter.keys 登记：漏登记时 cnt() 只打一行 `[cnt] unknown key` 就静默丢计数，

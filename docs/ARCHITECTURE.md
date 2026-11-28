@@ -251,9 +251,8 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `VerdictTable`（`VT`） | `src/facts/verdict.ts` | 判定表（站点 × 通道）：状态机、TTL/上限、弱证据不得冲掉强证据、通配目标拒写；公开类型与 `VT_TTL_MS` 同住这一个文件，调用方直接用 `VT.set(...)`/`VT.bad(...)`（7.300 删掉了十二个同名转发函数） |
 | `Judge`（`JUDGE`） | `src/facts/judge.ts` | 判定出口：`onTraffic` 只做编排（事实 → 整页 → 小响应 → 封锁），四段各一方法；7.365 起软记忆交给自己的 `JudgeMemory`，Judge 只做「观测 → 结论」的裁决 |
 | `JudgeMemory`（`JUDGE.memory`） | `src/facts/judge.ts` | 判定层软记忆：正/负倾向两张 `TimedMarks` + 整页/小响应三张有界 Map（`bigByHost`/`bigChan`/`smCnt`，7.365 从 `S` 迁入）；`bigDiff` 的 6h 门槛与裁剪口径各只有一份 |
-| `Policy`（`POLICY`） | `src/route/policy.ts` | 单点决策与策略分级：三张按站点的内存表（`pin`/`rot`/`seq`）+ 排序链 `neg → pos → score → vAt`；CF 托管目标的分支树按代价四段各自成函数（`cfV6Choice` → `cfColdChoice` → `cfEgressChoice` → `cfEgChoice`），`decideCf` 只编排；7.351 起自己持有装配器 `wiring`；7.363 起 `decide()` 排序前显式调 `FactRegistry.housekeep()`，`rankOf` 变纯只读 |
+| `Policy`（`POLICY`） | `src/proxy/policy.ts` | 单点决策与策略分级：三张按站点的内存表（`pin`/`rot`/`seq`）+ 排序链 `neg → pos → score → vAt`；CF 托管目标的分支树按代价四段各自成函数（`cfV6Choice` → `cfColdChoice` → `cfEgressChoice` → `cfEgChoice`），`decideCf` 只编排；7.363 起 `decide()` 排序前显式调 `FactRegistry.housekeep()`，`rankOf` 变纯只读；7.441 起住在 proxy 层并直接导出 `decide()`，调用方 `pxhook` 直接 import，不再有任何注入槽位 |
 | `FactRegistry`（静态） | `src/facts/fact-registry.ts` | 判定/封锁表的唯一写入门面：把曾藏在 `rankOf` 里的三条自愈写动作（比例兜底 `VT.setState` / 全死 `VT.clearHost` / `BLK.sweep`）收进 `housekeep(host, relays)`，返回 `FactEffect[]` 供断言；状态仍在 VT/BLK 各自的表里，本类无字段 |
-| `PolicyWiring`（`Policy.wiring`） | `src/route/policy-wiring.ts` | 把策略接到 HOOK 的二十个槽位（漏注册不会有门禁报错，7.123 的 `HOOK.facts` 就是这样失效的）；无状态，7.351 起由 `Policy` 自己持有，模块级 `WIRING` 已撤 |
 | `RelayHealth`（`HEALTH`） | `src/facts/relay-health.ts` | 中继健康表（sent/pending 语义） |
 | `RelayLedger` | `src/facts/relay-ledger.ts` | 中继健康表的两张账本（已同步快照 + 待确认行）：`forget()` 是唯一删除入口，`counts()` 暴露规模以发现表外键 |
 | `CronLock` | `src/core/lock.ts` | cron 闸门，纯静态方法：持有时间戳 + `SC.CRON_STALE_MS` 截止；超时接管计 `cronStale`（布尔闩卡死即永久停摆）。7.360 起无模块级 `CRONLOCK` 实例 |

@@ -8,7 +8,22 @@ import { PAGE_ABS } from "../core/facts";
 import { SC } from "../core/const";
 import { trimAged } from "../core/hostmem";
 import { TimedMarks } from "../core/table";
-import { TrafficEvt } from "../core/hook";
+/** 一条连接结束后回填给判定层的事件（proxy 产生、判定层消费）。 */
+export interface TrafficEvt {
+  /** 目标是 CF 托管站点（这类站点直连被自家边缘按 IP 族拒的概率极高） */
+  cf?: boolean;
+  host: string;
+  via: "node" | "direct" | "v6";
+  node: string; // 节点键 host:port（直连时为空）
+  down: number;
+  ok: boolean;
+  /** 连接存活毫秒：小响应 + 短寿命 = 大概率是被拒（403/风控） */
+  life: number;
+  /** 客户端上传字节：上传得多说明是真实业务请求，别按「被拒」处理 */
+  up: number;
+  /** 事件时间（毫秒）。缺省按处理时刻算；回放/聚合时必须显式传，否则三批会被压成一批 */
+  at?: number;
+}
 import { Chan, DIRECT, chanKey } from "./channel";
 import { VT } from "./verdict";
 import { recordBlock, recordPass, recordTraffic } from "./observe";

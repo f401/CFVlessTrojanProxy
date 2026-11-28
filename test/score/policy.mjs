@@ -860,32 +860,21 @@ export async function case165({ W, eq, ok }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case202({ fs, ok, W, eq }) {
   const fsx = fs;
-  const ctxSrc = fsx.readFileSync("src/route/policy-wiring.ts", "utf8");
-  const wireSrc = fsx.readFileSync("src/route/policy-wiring.ts", "utf8");
-  const polSrc285 = fsx.readFileSync("src/route/policy.ts", "utf8");
-  // 7.299 起 Ctx/Choice 这两个端口类型住在装配层（策略单向依赖它，反向会成环）；
-  // 两个常量仍留在策略本体里。
-  ok("端口类型住在装配层", ctxSrc.includes("export interface Ctx") && ctxSrc.includes("export interface Choice"));
+  const polSrc285 = fsx.readFileSync("src/proxy/policy.ts", "utf8");
+  const hookSurf = fsx.readFileSync("src/test-surface.ts", "utf8");
+  // 7.441：装配层 policy-wiring.ts 与注入槽位 core/hook.ts 整体删除 ——
+  // 策略搬到 proxy 层后，唯一调用点 pxhook.ts 直接 import 决策入口。
+  ok("决策端口类型与算法同住一个文件", polSrc285.includes("export interface Ctx") && polSrc285.includes("export interface Choice"));
   ok("常量仍在策略本体", polSrc285.includes("export const FULL_ON") && polSrc285.includes("export const HOST_MEM_MAX"));
-  ok("装配层用结构化接口收参数", wireSrc.includes("install(policy: PolicySource): void {") && wireSrc.includes("export interface PolicySource"));
-  ok("装配层只注册 decide 一个槽位", (wireSrc.match(/HOOK\.[a-zA-Z]+ =/g) || []).length === 1);
-  ok("装配层不含决策算法（没有 pin 表）", !wireSrc.includes("private pin") && !wireSrc.includes("HOST_MEM_MAX"));
-  ok("策略本体不再自己注册 HOOK", !polSrc285.includes("HOOK.decide = ") && !polSrc285.includes("HOOK.facts = "));
-  ok("策略本体通过自己的装配器接槽位", polSrc285.includes("this.wiring.install(this);"));
+  ok("决策入口是普通导出函数", polSrc285.includes("export function decide(x: DecisionIn): DecisionOut"));
+  ok("策略里没有任何槽位赋值", !/HOOK\.[a-zA-Z]+ =/.test(polSrc285));
   ok("策略本体保留决策与三张表", polSrc285.includes("decide(c: Ctx): Choice {") && polSrc285.includes("private pin") && polSrc285.includes("private seq"));
-  ok("装配器对外可见、模块级单例已撤", W.WIRING === undefined && typeof W.PolicyWiring === "function");
-  // 行为面：换一个假策略装配进去，HOOK 真的会用它；再装回来还原
-  const fake = { shadow: () => ({ chan: { kind: "d" }, why: "fake-why" }), relays: () => [], prefer: () => false, win: () => ({ d: false, r: false }) };
-  new W.PolicyWiring().install(fake);
-  const viaFake = W.HOOK.decide({ host: "x285.example", cfHost: false, clientV6: false, legacyWantsRelay: false });
-  eq("装配后 HOOK.decide 用的是新策略", viaFake.why, "fake-why");
-  W.POLICY.install();
-  const viaReal = W.HOOK.decide({ host: "x285.example", cfHost: false, clientV6: false, legacyWantsRelay: false });
-  ok("装回真策略后不再是假实现", viaReal.why !== "fake-why" && typeof viaReal.why === "string");
-// 7.301：三个转发函数已删——能力本身还在（单例上的方法与只读属性），入口不再多一层。
-ok("三个转发函数都已删除", [W.decide, W.shadow, W.policyOn].every((f) => f === undefined));
-ok("能力改挂在策略单例上", typeof W.POLICY.decide === "function" && typeof W.POLICY.shadow === "function");
-eq("策略是否生效是只读属性", W.POLICY.enabled, W.SC.POLICY > 0);
+  ok("装配层文件已删除", !fsx.existsSync("src/route/policy-wiring.ts"));
+  ok("注入槽位文件已删除", !fsx.existsSync("src/core/hook.ts"));
+  ok("测试窗口不再导出装配器", !hookSurf.includes("PolicyWiring"));
+  const out = W.decide({ host: "x285.example", cfHost: false, clientV6: false, legacyWantsRelay: false });
+  ok("决策入口可调用且给出 via", out.via === "d" || out.via === "r", out.via);
+  eq("策略是否生效是只读属性", W.POLICY.enabled, W.SC.POLICY > 0);
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */

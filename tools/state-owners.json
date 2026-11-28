@@ -285,19 +285,19 @@
     "legacyField": "polSame",
     "owner": "POLICY",
     "member": "same",
-    "module": "src/route/policy.ts"
+    "module": "src/proxy/policy.ts"
   },
   {
     "legacyField": "polDiff",
     "owner": "POLICY",
     "member": "different",
-    "module": "src/route/policy.ts"
+    "module": "src/proxy/policy.ts"
   },
   {
     "legacyField": "polWhy",
     "owner": "POLICY",
     "member": "reasons",
-    "module": "src/route/policy.ts"
+    "module": "src/proxy/policy.ts"
   },
   {
     "legacyField": "regionRowsCache",

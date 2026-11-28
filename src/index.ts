@@ -116,7 +116,6 @@ export default {
 };
 
 /* 供单测导出（Workers 运行时忽略额外导出） */
-import "./route/policy";
 
 export { Meter } from "./store/meter";
 

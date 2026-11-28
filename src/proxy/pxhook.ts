@@ -1,16 +1,14 @@
-// proxy 侧的决策入口：只依赖 core 的 HOOK，不反向依赖 route。
-import { HARD_DECISION_WHY, HOOK } from "../core/hook";
+// proxy 侧的决策入口：策略同层（`./policy`），不需要任何注入槽位。
+import { decide as decidePolicy, HARD_DECISION_WHY } from "./policy";
 import { currentFacts, factOnce } from "../facts/factflags";
 
 /** 返回「这一条连接要不要走中转」。level = 策略生效级别：0 只影子统计、1 只硬规则、2 全生效。 */
 export function pxDecision(request: Request, host: string, cfHost: boolean, wantPx: boolean, level: number, mode = "tput"): boolean {
-  const fn = HOOK.decide;
-  if (!fn) return wantPx;
   const cip = request.headers.get("cf-connecting-ip") || "";
   // ?fx=none|all|eg,ps —— 只改这一条连接的事实开关，用来在同一条命令内交替做配对测量
   const fx = new URL(request.url).searchParams.get("fx");
   const facts = fx !== null ? factOnce(fx) : currentFacts();
-  const out = fn({ host, cfHost, clientV6: cip.includes(":"), legacyWantsRelay: wantPx, mode, facts });
+  const out = decidePolicy({ host, cfHost, clientV6: cip.includes(":"), legacyWantsRelay: wantPx, mode, facts });
   const hard = HARD_DECISION_WHY.has(out.why);
   // CF 托管目标（x.com 这类）：直连与 CF 中继都是 CF→CF，客户端出口原样透传，
   // 只有非 CF 主机能改判。**只在判定层自己选了中继时**才把它硬生效：

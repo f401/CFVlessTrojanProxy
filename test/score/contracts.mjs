@@ -568,7 +568,7 @@ export async function case119({ W, eq, ok, fs }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case124({ fs, eq, W, ok }) {
   const capSrc = fs.readFileSync("src/facts/capfacts.ts", "utf8");
-  const hookSrc179 = fs.readFileSync("src/core/hook.ts", "utf8");
+  const hookSrc179 = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const psSrc179 = fs.readFileSync("src/facts/psfacts.ts", "utf8");
   eq("容量比上限是 256", W.CAP_MAX, 256);
   ok("上限在插入路径上执行", capSrc.indexOf("if (this.rows.size > CAP_MAX) this.trim(now);") >= 0, "capfacts.ts");
@@ -600,7 +600,7 @@ export async function case124({ fs, eq, W, ok }) {
   W.CAP.clear();
   // 残槽：HOOK.psNote 没人注册也没人调用，留着会让人以为连接层还在写 ps
   ok("hook.ts 里没有 psNote 槽位", hookSrc179.indexOf("psNote") < 0, "hook.ts");
-  ok("HOOK 对象上没有 psNote", !("psNote" in W.HOOK), "HOOK");
+  ok("HOOK 对象上没有 psNote", W.HOOK === undefined, "HOOK");
   ok("psfacts 的文档指向真正的调用方", psSrc179.indexOf("src/facts/judge.ts") >= 0 && psSrc179.indexOf("HOOK.psNote") < 0, "psfacts.ts");
 }
 
@@ -1142,7 +1142,7 @@ export async function case140({ W, eq, fs, ok }) {
   eq("钉住仍是第一次选中的那条", p2.pin.get("hot").ip, "1.1.1.1");
 
   // 源码锁：两个写入端都必须先 delete 再 set，注释里必须写明 Map 的语义
-  const srcPolicy = fs.readFileSync("src/route/policy.ts", "utf8");
+  const srcPolicy = fs.readFileSync("src/proxy/policy.ts", "utf8");
   ok("decide 里先删后插", srcPolicy.includes("this.seq.delete(c.host);"), "");
   ok("pinFor 里先删后插", srcPolicy.includes("this.pin.delete(host);"), "");
   ok("注释写明 Map.set 不移动位置", srcPolicy.includes("**不移动插入位置**"), "");
@@ -3747,7 +3747,7 @@ export async function case208({ fs, eq, W }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case209({ fs, ok, eq, W }) {
-  const polSrc = fs.readFileSync("src/route/policy.ts", "utf8");
+  const polSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
   // 7.299 起候选层与 CF 分支树也住在 policy.ts 里（只在内存形状上，仍各是一段职责）。
   ok("三个旧文件都不再单独存在",
     ["policy-ctx.ts", "policy-rank.ts", "policy-cf.ts"].every((f) => !fs.existsSync("src/route/" + f)), "");
@@ -3965,11 +3965,11 @@ ok("空站点时通道判据也放行", W.SEL.picker.paths.chanOpen("", "203.0.1
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case214({ fs, ok, eq, W }) {
-  const pol301 = fs.readFileSync("src/route/policy.ts", "utf8");
+  const pol301 = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const src301 = fs.readFileSync("src/px/probe.ts", "utf8");
   const probe301 = fs.readFileSync("src/px/probe.ts", "utf8");
   const ip301 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
-  ok("策略模块不再有转发函数", !/export function (decide|shadow|policyOn)\(/.test(pol301));
+  ok("策略模块只保留 decide 一个导出函数", !/export function (shadow|policyOn)\(/.test(pol301) && pol301.includes("export function decide("));
   ok("策略本体的两个方法还在", pol301.includes("  decide(c: Ctx): Choice {") && pol301.includes("  shadow(c: Ctx): Choice {"));
   ok("策略是否生效改成只读属性", pol301.includes("  get enabled(): boolean {") && pol301.includes("return SC.POLICY > 0;"));
   ok("源健康度不再有转发函数", !/export function (srcRank|srcNote|srcHealth)\(/.test(src301));
@@ -3979,7 +3979,7 @@ export async function case214({ fs, ok, eq, W }) {
   eq("策略单例的能力齐全", [typeof W.POLICY.decide, typeof W.POLICY.shadow, typeof W.POLICY.enabled], ["function", "function", "boolean"]);
   eq("源单例的能力齐全", [typeof W.SOURCES.rank, typeof W.SOURCES.note, typeof W.SOURCES.snap], ["function", "function", "function"]);
   ok("源健康快照是对象", typeof W.SOURCES.snap() === "object");
-  ok("三个旧入口在测试窗口里也拿不到", [W.decide, W.shadow, W.policyOn, W.srcRank, W.srcNote, W.srcHealth].every((f) => f === undefined));
+  ok("旧入口在测试窗口里也拿不到", [W.shadow, W.policyOn, W.srcRank, W.srcNote, W.srcHealth].every((f) => f === undefined));
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -5747,7 +5747,7 @@ export async function case246({ fs, ok, W, eq }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case247({ fs, ok, eq, W }) {
   const g = "336";
-  const polSrc = fs.readFileSync("src/route/policy.ts", "utf8");
+  const polSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
   // 取函数体：从签名行到下一个顶格的 `}`，先归一换行，免得 CRLF 切不到末尾
   const norm = polSrc.replace(/\r\n/g, "\n");
   const body = (sig) => {
@@ -6221,7 +6221,7 @@ export async function case255({ fs, ok, eq, W }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case256({ fs, ok, eq, W }) {
     const prefsSrc349 = fs.readFileSync("src/facts/prefs.ts", "utf8");
-    const wiring349 = fs.readFileSync("src/route/policy-wiring.ts", "utf8");
+    const wiring349 = fs.readFileSync("src/proxy/policy.ts", "utf8");
     const debugSrc349 = debugSrc(fs);
     ok(
       "349·prefs 里不再有 prefsOf/chanPref/prefsJson 三个转发",
@@ -6308,25 +6308,19 @@ export async function case257({ fs, eq, W, ok }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case258({ fs, ok, W, eq }) {
-  const pol351 = fs.readFileSync("src/route/policy.ts", "utf8");
+  const pol351 = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const walk351 = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk351(d + "/" + e.name) : e.name.endsWith(".ts") ? [d + "/" + e.name] : []));
-  const wire351 = fs.readFileSync("src/route/policy-wiring.ts", "utf8");
   const surf351 = fs.readFileSync("src/test-surface.ts", "utf8");
   const all351 = walk351("src").map((p) => fs.readFileSync(p, "utf8")).join("\n");
-  ok("351·模块级装配器单例已撤", (all351.match(/export const WIRING = new PolicyWiring\(\);/g) || []).length === 0);
-  ok("351·策略按类名引入装配器", pol351.includes(`import { PolicyWiring } from "./policy-wiring";`) && !pol351.includes("import { WIRING }"));
-  ok("351·策略自己持有装配器字段", pol351.includes("private readonly wiring = new PolicyWiring();"));
-  ok("351·安装入口走自己的装配器", pol351.includes("this.wiring.install(this);") && !pol351.includes("WIRING.install("));
-  ok("351·窗口里不再导出装配器单例", !surf351.includes("WIRING"));
-  ok("351·装配层只剩 decide 一个槽位", (wire351.match(/HOOK\.[a-zA-Z]+ =/g) || []).length === 1);
-  ok("351·装配器仍可独立构造", typeof W.PolicyWiring === "function" && typeof W.PolicyWiring.prototype.install === "function");
-  ok("351·旧单例在窗口里已消失", W.WIRING === undefined);
-  ok("351·策略仍生效（槽位已装配）", W.POLICY.enabled === true || W.POLICY.enabled === false);
-  const fake351 = { shadow: () => ({ chan: { kind: "d" }, why: "fake-351" }), relays: () => [], prefer: () => false, win: () => ({ d: false, r: false }) };
-  new W.PolicyWiring().install(fake351);
-  eq("351·独立装配器能接管槽位", W.HOOK.decide({ host: "wire351.example", cfHost: false, clientV6: false, legacyWantsRelay: false }).why, "fake-351");
-  W.POLICY.install();
-  ok("351·装回真策略后不再是假实现", W.HOOK.decide({ host: "wire351.example", cfHost: false, clientV6: false, legacyWantsRelay: false }).why !== "fake-351");
+  ok("351·装配层与槽位文件都已删除", !fs.existsSync("src/route/policy-wiring.ts") && !fs.existsSync("src/core/hook.ts"));
+  eq("351·全仓不再有任何槽位赋值", (all351.match(/HOOK\.[a-zA-Z]+ =/g) || []).length, 0);
+  ok("351·策略直接导出决策入口", pol351.includes("export function decide(x: DecisionIn): DecisionOut"));
+  ok("351·唯一调用点直接 import", fs.readFileSync("src/proxy/pxhook.ts", "utf8").includes('from "./policy"'));
+  ok("351·窗口不再导出装配器", !surf351.includes("PolicyWiring"));
+  ok("351·决策入口可调用", typeof W.decide === "function");
+  const out351 = W.decide({ host: "wire351.example", cfHost: false, clientV6: false, legacyWantsRelay: false });
+  ok("351·决策给出封闭理由", typeof out351.why === "string" && out351.why.length > 0, out351.why);
+  ok("351·策略仍生效", W.POLICY.enabled === true || W.POLICY.enabled === false);
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -6992,9 +6986,9 @@ export async function case275({ fs, ok, W }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case284({ fs, ok, W, eq }) {
   // 结构：决策理由收进 core 的封闭集合，proxy 侧只引用硬规则集合，不再抄字面量。
-  const hookSrc = fs.readFileSync("src/core/hook.ts", "utf8");
+  const hookSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const pxhookSrc = fs.readFileSync("src/proxy/pxhook.ts", "utf8");
-  const polSrc = fs.readFileSync("src/route/policy.ts", "utf8");
+  const polSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
   const statsSrc = fs.readFileSync("src/store/stats.ts", "utf8");
   const proxyipSrc = fs.readFileSync("src/routes/proxyip.ts", "utf8");
   const subSrc = fs.readFileSync("src/routes/subscription.ts", "utf8");

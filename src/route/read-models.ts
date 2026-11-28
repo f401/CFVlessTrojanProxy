@@ -33,7 +33,7 @@ import { SEED_STORE } from "../px/seed";
 import { doFetch, PEND } from "../store/index";
 import type { RegionNodeRow } from "../views/regions";
 import { planView } from "./budget";
-import { POLICY } from "./policy";
+import { POLICY } from "../proxy/policy";
 
 /** 一个可直接 `json()` 的响应体（route 层不认识 edge 的响应封装） */
 type Payload = Record<string, unknown>;

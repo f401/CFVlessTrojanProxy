@@ -84,7 +84,7 @@ const scanAll = () =>
   ["src/px/scan.ts"]
     .map((f) => fs.readFileSync(f, "utf8")).join("\n");
 /** 功能：把决策本体、候选排序与 CF 分支树三份源码合并成一段文本（源码锁读它）。 */
-const policyAll = () => fs.readFileSync("src/route/policy.ts", "utf8");
+const policyAll = () => fs.readFileSync("src/proxy/policy.ts", "utf8");
 
 /** 功能：把挑路的源码合并成一段文本，源码锁读它（四个类现在同在一个文件里）。 */
 const pickAll = () => fs.readFileSync("src/px/pickpath.ts", "utf8");
@@ -1234,7 +1234,7 @@ ok("池子很饿时优先给准入", pl.adm >= 4, JSON.stringify(pl));
 ok("策略默认全生效（level 2）", W.SC.POLICY === 2);
 ok("policyOn 在 level>=1 时为真", W.POLICY.enabled === true);
 // 第 32 组：决策注入（core HOOK）与影子一致率
-ok("策略实现已注册到 HOOK", typeof W.HOOK.decide === "function");
+ok("策略实现已注册到 HOOK", typeof W.decide === "function");
 W.POLICY.same = 0; W.POLICY.different = 0;
 W.NODE_MEMORY.alive.set("45.136.117.194:443", { h: "45.136.117.194", p: 443, cc: "XX", ms: 80 });
 const req6 = new Request("https://example.com/", { headers: { "cf-connecting-ip": "2001:db8::5" } });
@@ -1320,7 +1320,7 @@ await policy.case035({ W, eq });
 ok("两个探测开关已随复核链路一起删除（7.153：零读取点的假旋钮）", W.SC.PROBE_REQ === undefined && W.SC.PROBE_RND === undefined);
 eq("没有复核判定函数（封锁判定只走 tbf 的两批共识）", W.judge, undefined);
 eq("没有复核队列", W.queueLen, undefined);
-eq("HOOK 不再有 verify 槽位", W.HOOK.verify, undefined);
+eq("HOOK 不再有 verify 槽位", W.HOOK, undefined);
 eq("状态里不再有复核队列", W.S?.vtQ, undefined);
 eq("状态里不再有「最近一次复核结果」", W.S?.vtLast, undefined);
 
@@ -2403,8 +2403,8 @@ await contracts.case164({ fs, ok, eq, W });
   ok("package.json 有 indent 脚本", fs.readFileSync("package.json", "utf8").includes('"indent": "node tools/check-indent.mjs"'));
   const idxSrc = fs.readFileSync("src/index.ts", "utf8");
   ok("index.ts 的 ISOLATE.site 回到六个空格", idxSrc.includes("\n      ISOLATE.capture(host, cf.colo);"));
-  const polSrc = fs.readFileSync("src/route/policy-wiring.ts", "utf8");
-  ok("policy-wiring.ts 的 HOOK 注册回到四个空格", polSrc.includes("\n    HOOK.decide = "));
+  const polSrc = fs.readFileSync("src/proxy/policy.ts", "utf8");
+  ok("policy-wiring.ts 的 HOOK 注册回到四个空格", polSrc.includes("export function decide(x: DecisionIn)"));
   const tfbSrc = fs.readFileSync("src/route/tfb.ts", "utf8");
   ok("tfb.ts 的 splitRelay 行回到四个空格", tfbSrc.includes("\n    const ip = splitRelay(row.relay, 443)[0];"));
   const fmSrc = fs.readFileSync("src/store/factmerge.ts", "utf8");
@@ -2750,7 +2750,7 @@ eq("chanPref 对判死中继回 2", W.Prefs.chan("10.9.9.2", host267), 2);
 eq("chanPref 对没测过的中继回 1（未知不惩罚）", W.Prefs.chan("10.9.9.3", host267), 1);
 
 // 源码锁：四个消费端都改走枚举
-const srcPol267 = fs.readFileSync("src/route/policy.ts", "utf8");
+const srcPol267 = fs.readFileSync("src/proxy/policy.ts", "utf8");
 const srcPref267 = fs.readFileSync("src/facts/prefs.ts", "utf8");
 const srcVs267 = fs.readFileSync("src/store/verdictsync.ts", "utf8");
 const srcDbg267 = debugAll();
@@ -2862,7 +2862,7 @@ await contracts.case200({ fs, netsAll, ok, eq, W });
 
 // —— 284：指标层一分为四（7.284） ——
 await contracts.case201({ fs, ok, eq, W });
-console.log("\n[285] 策略本体与 HOOK 装配拆成两层");
+console.log("\n[285] 策略直接导出决策入口，注入槽位已整体退场（7.441）");
 await policy.case202({ fs, ok, W, eq });
 await contracts.case203({ fs, ok, eq, W });
 console.log("\n[287] 判定表只有一个文件：类型、表本体、单例都在 verdict.ts");
