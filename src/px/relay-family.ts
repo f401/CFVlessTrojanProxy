@@ -80,9 +80,9 @@ export class RelayFamilyProbe {
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param gate 额度闸门（这一次 `connect()` 也占免费计划的并发名额）
-     * @returns 无
+     * @returns {Promise<number>} 本轮实际去问的中继条数（0 = 存活表空或都已有结论）
      */
-    async round(gate: BudgetedIO): Promise<void> {
+    async round(gate: BudgetedIO): Promise<number> {
         // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
         const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
@@ -109,11 +109,12 @@ export class RelayFamilyProbe {
                 if (todo.length >= FAM_BATCH) break;
             }
         }
-        if (!todo.length) return;
+        if (!todo.length) return 0;
         cnt("famProbe", todo.length);
         await eachLimit(todo, FAM_CONC, async (key) => {
             await this.probeOne(key, gate);
         });
+        return todo.length;
     }
 
     /**

@@ -13,6 +13,9 @@ import { adminOnly } from "../edge/auth";
 import { NodeStatsTable } from "../nodes/score";
 import { commitPool, flushPx, pxSet } from "../px/pool";
 import { EXTRA_HOSTS, refillPool } from "../px/probe";
+import { RELAY_FAMILY } from "../px/relay-family";
+import { EG } from "../facts/egfacts";
+import { NODE_MEMORY } from "../core/node-memory";
 
 // ---- 并入自 debug-tables.ts ----
 
@@ -58,6 +61,41 @@ export class DebugActions {
       reason: commit.reason || "",
       kvLastWrite: KV_WRITES.status,
       extra: EXTRA_HOSTS,
+    });
+  }
+
+  /**
+   * 立刻跑一轮「中继出口族 + 明细」探测：`?fam=1`（管理员）。
+   *
+   * 为什么需要手动入口：这条探测平时只在 cron 里跑，部署后要等最多 30 分钟才知道
+   * 「探测 → 事实表 → 选路」这条路是不是通的；没有它就只能靠等，而等来的结果还分不清
+   * 「cron 没跑」和「跑了但探不到」。返回值里带上存活表大小与事实表内容，一眼能分开这两种。
+   * @param c 路由上下文
+   * @param url 请求 URL（`?fam=1`）
+   * @returns 命中时返回本轮探测结果与当前事实表，否则 `null`
+   */
+  async famProbe(c: DebugCtx, url: URL): Promise<Response | null> {
+    if (url.searchParams.get("fam") !== "1") return null;
+    const deny = await adminOnly(c);
+    if (deny) return deny;
+    let probed = 0;
+    // 探测失败不能只回 500：这条链路失败有两种性质完全不同的原因（存活表空 / 中继连不上），
+    // 把错误文本和 `probed` 一起回给请求方，才能一次分清
+    let err = "";
+    try {
+      probed = await RELAY_FAMILY.round(c.budget);
+    } catch (e) {
+      err = errMsg(e);
+    }
+    // 顺手回事实表与存活表：`alive:0 + probed:0` 说明这个 isolate 还没扫过池子，
+    // 那就不该怀疑探测逻辑；`alive>0 + probed:0` 才是「都有结论了，没得探」
+    return json({
+      ok: !err,
+      probed,
+      err: err || undefined,
+      alive: NODE_MEMORY.alive.size,
+      eg: EG.snap(),
+      budget: c.budget.snapshot(),
     });
   }
 
@@ -314,6 +352,9 @@ export async function debug(c: DebugCtx): Promise<Response> {
   if (refill) return refill;
   const pin = await DEBUG.actions.pinCurrent(c, url);
   if (pin) return pin;
+  // 手动跑一轮出口族探测：部署后不必等 cron tick 就能验证这条链
+  const fam = await DEBUG.actions.famProbe(c, url);
+  if (fam) return fam;
 
   // 4) 明文 HTTP 与计量 DO 诊断（各自一次 DO 或直连往返）
   const http = await DEBUG.nets.http(c, url);

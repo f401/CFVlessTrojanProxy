@@ -3515,8 +3515,9 @@ export async function case200({ fs, netsAll, ok, eq, W }) {
   ok(`[${g}] 测网层的明文 HTTP 走传输层、并带 6 秒预算`, nets.includes("probeTf(hh, rr, pp, HTTP80_TRANSPORT, 6000)"));
   ok(`[${g}] 测网层建连走拨号器`, nets.includes("SOCKET_DIALER.open(") && !nets.includes("connect({"));
   ok(`[${g}] 测网层的判定批走 doFetch`, nets.includes("doFetch(c.env, \"tf-probe\""));
-  // 写层：四个分支都必须先过 adminOnly（数量锁：少一个就意味着有条写操作不需要管理员）
-  eq(`[${g}] 写层四个分支都先过管理员检查`, acts.split("await adminOnly(c)").length - 1, 4);
+  // 写层：每个分支都必须先过 adminOnly（数量锁：少一个就意味着有条写操作不需要管理员）
+  // 7.448 起是五个：抓源 / 钉节点 / 出口族探测轮 / 回填用量 / 喂种子
+  eq(`[${g}] 写层五个分支都先过管理员检查`, acts.split("await adminOnly(c)").length - 1, 5);
   eq(`[${g}] 三个组件由组合根持有（不再各导出一个模块级单例）`, ["readonly tables = new DebugTables();", "readonly nets = new DebugNets();", "readonly actions = new DebugActions();"].every((x) => whole283.includes(x)), true);
   // 行为：缺管理员时写分支直接拒绝，不会真的去抓源
   const env283 = { uuid: "11111111-1111-1111-1111-111111111111" };

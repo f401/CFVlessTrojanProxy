@@ -3491,6 +3491,12 @@ await views.case320({ readView, ok });
   // 质量倍率只能当最后一级：它乘在 factMul 的末尾，不能被提到族偏置之前
   const fm = fs.readFileSync("src/facts/fact-registry.ts", "utf8");
   ok("质量是最后一级", fm.lastIndexOf("qualityMul(") > fm.lastIndexOf('pick(on, "blk"'));
+
+  // 手动入口：这条探测平时只在 cron 里跑，部署后不手动触发就要等最多 30 分钟才知道
+  // 「探测 → 事实表 → 选路」通不通；而等来的结果还分不清「cron 没跑」和「跑了探不到」。
+  const dbg = fs.readFileSync("src/routes/debug.ts", "utf8");
+  ok("debug 有族探测手动入口", dbg.includes('url.searchParams.get("fam") !== "1"'));
+  ok("手动入口真的跑一轮探测", dbg.includes("RELAY_FAMILY.round(c.budget)"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
