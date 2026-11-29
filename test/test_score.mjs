@@ -3801,6 +3801,23 @@ ok("失败路径只设冷却不设读过", vtSrc485.includes("VT_SYNC.coolUntil 
 ok("单飞标记无条件清掉", vtSrc485.includes("VT_SYNC.flight = null;"), "否则后到者挂死在已 reject 的 Promise 上");
 ok("不再宣称 uv 有读端", !vtSrc485.includes("7.469 起真正有人听"), "7.483 起用户表只在 DO 里读，注释不能继续撒谎");
 
+// [425] 7.486：缓存里躺着解不开的值时，必须回源并把「缓存坏了」单独计数
+const badBefore485 = Number(W.cntView().usersCacheBad || 0);
+globalThis.caches = {
+  default: {
+    // 任何键都命中一段解不开的串：模拟换过 kek 之后残留的旧缓存
+    match: async () => new Response("not-a-sealed-body", { headers: { "x-edged-at": String(Date.now()) } }),
+    put: async () => undefined,
+    delete: async () => true,
+  },
+};
+const badLoad = await W.loadUsers(usersEnv);
+eq("坏缓存仍然回源拿表", doReads, 3);
+ok("坏缓存命中的表仍然可用", badLoad.list.some((x) => x.id === managedRow.id), "回源结果必须生效");
+const badAfter485 = Number(W.cntView().usersCacheBad || 0);
+eq("坏缓存单独计数", badAfter485 - badBefore485, 1);
+delete globalThis.caches;
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

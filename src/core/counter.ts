@@ -111,6 +111,7 @@ export class Counter {
   "usersCacheHit",
   "usersCacheMiss",
   "usersCacheFail",
+  "usersCacheBad",
   "pendFlushFail",
   "seedMarkFail",
   "poolAnchorFail",

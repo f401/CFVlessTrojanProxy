@@ -102,10 +102,16 @@ async function usersCached(env: Env, cache: UsersCacheLike, ttl: number): Promis
     // `unseal` 对没加密的串会直接 JSON.parse，所以有 kek / 没 kek 两种存法都能读回同一个对象
     const body = await unseal<{ ver?: number; users?: UserRec[] }>(env, await hit.text());
     // 结构不对宁可回源：缓存里的东西不可能是权威，读坏了不该让整条鉴权路径失败
-    if (!body || !Array.isArray(body.users)) return null;
+    if (!body || !Array.isArray(body.users)) {
+      // 单独计数：命中了却解不开，说明缓存里躺的是坏值（换过 kek、版本错位、被人写脏），
+      // 与「这首请求本来就没缓存」是两件事 —— 混进 miss 里就永远看不出缓存坏了
+      cnt("usersCacheBad");
+      return null;
+    }
     return { ver: Number(body.ver) || 1, users: body.users };
   } catch {
     // 解不开（换过 kek / 结构变了）：当作没命中，下一次直接回源
+    cnt("usersCacheBad");
     return null;
   }
 }
