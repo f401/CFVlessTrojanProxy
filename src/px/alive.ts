@@ -7,6 +7,7 @@ import { NODE_MEMORY } from "../core/node-memory";
 // 免得 cronScan 与 warm 各自去摸 `NODE_MEMORY.alive` / `COOLDOWN.rows` 的字段。
 
 import { SC } from "../core/const";
+import { cnt } from "../core/counter";
 import { splitRelay } from "../core/relay-addr";
 import { BudgetedIO } from "../core/budgeted-io";
 import { CANDS } from "../nodes/score";
@@ -139,6 +140,10 @@ export class AliveBoard {
    * @returns 无
    */
   seedCold(): void {
+    // 四档都空时 alive 仍然是 0 —— 对外表现就是 `?fam=1` 的 `alive:0`，与「还没调到这里」
+    // 完全同形（7.233/7.239/7.251/7.258 都是这一族）。所以把「灌进来几条」与「一条都没有」
+    // 分别记下来：`seedColdFill=0` 与 `seedColdEmpty>0` 说明名单和池子都空，不是代码没跑。
+    const before = NODE_MEMORY.alive.size;
     let src: SeedNode[] = SEED_STORE.bucket().nodes || [];
     if (!src.length) {
       // 本机房还没数据：借名单桶（cron 写的全局候选），只取名字
@@ -162,6 +167,9 @@ export class AliveBoard {
       // 名单只有「连得上」，没有延迟：统一按先验起步，由本 isolate 自己的样本收敛
       NODE_MEMORY.alive.set(n.k, { h: n.h || host0, p: n.p || port0, cc: n.cc || "", ms: SC.P_TCP });
     }
+    // 记「这一轮灌进来几条」：0 且 alive 仍为空 ⇒ 名单与池子都空（不是这段没跑）
+    cnt("seedColdFill", Math.max(0, NODE_MEMORY.alive.size - before));
+    if (!NODE_MEMORY.alive.size) cnt("seedColdEmpty");
   }
 
   /**

@@ -3878,6 +3878,13 @@ eq("子请求门禁进 preflight", pfSrc491.includes('["子请求门禁", ["tool
 eq("豁免清单只留两处", fetchAllow491.length, 2);
 ok("豁免都写了理由", fetchAllow491.every((x) => String(x.why || "").trim().length > 20), "没有理由的豁免等于没门槛");
 
+// [431] 7.492：冷启动灌入要能区分「灌进来 0 条」与「这段没跑」（`?fam=1` 的 alive:0 才可归因）
+const aliveSrc492 = fs.readFileSync("src/px/alive.ts", "utf8");
+ok("冷启动记灌入条数", aliveSrc492.includes('cnt("seedColdFill"'), "seedCold 必须记填充量");
+ok("冷启动记一条都没有", aliveSrc492.includes('cnt("seedColdEmpty"'), "全空要与没跑区分");
+ok("填充量以调用前为基准", aliveSrc492.includes("Math.max(0, NODE_MEMORY.alive.size - before)"), "必须用 before 差值");
+ok("两个计数键已登记", W.COUNTER.keys.includes("seedColdFill") && W.COUNTER.keys.includes("seedColdEmpty"), "check-wire 要求先登记");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

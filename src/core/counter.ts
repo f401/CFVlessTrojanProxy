@@ -117,6 +117,8 @@ export class Counter {
   "warmFail",
   "pendFlushFail",
   "seedMarkFail",
+  "seedColdFill",
+  "seedColdEmpty",
   "poolAnchorFail",
   "restoreFail",
   "usageRunFail",
