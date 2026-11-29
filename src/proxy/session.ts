@@ -101,7 +101,7 @@ export class ProxySession {
     this.conn.debugBurn = Number(q.get("burn") || 0) || 0;
     this.conn.targetBytes = szBytes;
     this.conn.forceRelayIp = this.rxPin;
-    this.dns = new DnsLane(this.serverWS, this.conn);
+    this.dns = new DnsLane(this.serverWS, this.conn, this.budget);
     // 路由会话借用本会话已解好的参数与额度闸门；关连接仍由本会话执行（只有它知道客户端 socket）
     this.router = new SessionRouter({
       env,

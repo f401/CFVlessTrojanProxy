@@ -1,4 +1,5 @@
 import type { Connection } from "./connection";
+import { BudgetedIO } from "../core/budgeted-io";
 import { safeSend, timeoutSignal } from "../core/util";
 
 /** DNS over UDP 的实践上限（不切分）：单帧负载最大 4096 字节 */
@@ -55,9 +56,13 @@ export async function handleDns(
   firstBody: Uint8Array,
   st: Connection,
   trojan = false,
+  budget: BudgetedIO = BudgetedIO.unlimited(),
 ): Promise<void> {
   const send = async (dnsMsg: Uint8Array, head?: Uint8Array) => {
-    const resp = await fetch("https://1.1.1.1/dns-query", {
+    // 走额度对象而不是裸 `fetch`：一个 UDP/53 包就是一次子请求，而隧道的 DNS 是
+    // 客户端想发多少就发多少的 —— 绕过账本时单条连接能把 50 次/调用的上限直接打穿
+    // （平台回 1101），而 `?debug?budget=1` 还会显示「这一轮很省」。
+    const resp = await budget.fetch("https://1.1.1.1/dns-query", {
       signal: timeoutSignal(5000),
       method: "POST",
       headers: { "content-type": "application/dns-message" },
@@ -182,8 +187,13 @@ export class DnsLane {
    * 功能：构造一条 DNS 通道。
    * @param {WebSocketLike} client 客户端 socket（回包写这里）
    * @param {Connection} conn 本次连接（记账与 socket 的生命周期都在它身上）
+   * @param {BudgetedIO} budget 本次调用的额度对象（每个 UDP/53 包是一次子请求）
    */
-  constructor(private readonly client: WebSocketLike, private readonly conn: Connection) {}
+  constructor(
+    private readonly client: WebSocketLike,
+    private readonly conn: Connection,
+    private readonly budget: BudgetedIO = BudgetedIO.unlimited(),
+  ) {}
 
   /**
    * 功能：转发一段 DNS 报文（首包需要 `start()` 先标协议）。
@@ -194,7 +204,7 @@ export class DnsLane {
   async feed(u8: Uint8Array, first = false): Promise<void> {
     // 首包含 UDP 头（ATYP/端口/长度），后续报文是裸 DNS 负载 —— 只有首包需要剥
     const body = first ? u8.subarray(this.offset) : u8;
-    await handleDns(this.client, body, this.conn, this.conn.udpTrojan);
+    await handleDns(this.client, body, this.conn, this.conn.udpTrojan, this.budget);
   }
 
   /**

@@ -3844,6 +3844,22 @@ eq("康复后旧证据必须撤掉", deadTable489.delta().length, 0);
 const deadSrc489 = fs.readFileSync("src/facts/deadfacts.ts", "utf8");
 ok("康复路径里有 unpend", deadSrc489.includes("this.unpend(ip);"), "与 blkfacts 的纪律一致");
 
+// [429] 7.490：隧道里的 DNS 也要走额度对象（每个 UDP/53 包是一次子请求）
+const dnsSrc490 = fs.readFileSync("src/proxy/dns.ts", "utf8");
+const sesSrc490 = fs.readFileSync("src/proxy/session.ts", "utf8");
+ok("DNS 转发走额度对象", dnsSrc490.includes('budget.fetch("https://1.1.1.1/dns-query"'), "裸 fetch 会绕过子请求账本");
+ok("DNS 转发没有裸 fetch", dnsSrc490.includes('await fetch("https://1.1.1.1') === false, "客户端想发多少 DNS 就发多少");
+ok("会话把额度传进 DNS 通道", sesSrc490.includes("new DnsLane(this.serverWS, this.conn, this.budget)"), "不传就是 unlimited");
+const dnsLedger = new W.BudgetLedger("request", { sub: 0 });
+const dnsGate = new W.BudgetedIO(dnsLedger);
+let dnsDenied = false;
+try {
+  await dnsGate.fetch("https://1.1.1.1/dns-query", { method: "POST", body: "x" });
+} catch (e) {
+  dnsDenied = W.isBudgetExhausted(e);
+}
+eq("额度用完时 DNS 取号被拒", dnsDenied, true);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
