@@ -2957,7 +2957,7 @@ export async function case186({ W, eq, ok, fs }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case189({ fs, ok }) { const sa270 = fs.readFileSync("src/proxy/attacher.ts", "utf8");
-  ok("attacher 给首包传了上限", sa270.includes("conn.upWrite(payload, FIRST_UP_MS)"), "attacher");
+  ok("attacher 给首包传了上限", sa270.includes("conn.upWrite(payload, ") && sa270.includes("_MS : FIRST_UP_MS)"), "attacher");
   ok("attacher 导入了 FIRST_UP_MS", /import \{[^}]*FIRST_UP_MS[^}]*\} from "\.\.\/core\/util"/.test(sa270), "import");
   ok("首包不再用默认上限", sa270.includes("conn.upWrite(payload);") === false, "default");
   const su270 = fs.readFileSync("src/core/util.ts", "utf8");

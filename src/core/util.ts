@@ -291,6 +291,16 @@ export const UP_STALL_MS = 30000;
 export const FIRST_UP_MS = 8000;
 
 /**
+ * 补救链上「再试一条中继」时的首包写入上限，单位毫秒。
+ *
+ * 为什么比 `FIRST_UP_MS` 短：走到补救链时客户端已经等了 2–10 秒（直连空关闭 + 一次中转空关闭），
+ * 再给它 8 秒，两次尝试就是 20 秒以上 —— 实测 x.com 的失败请求正好死在 21 秒，撞上客户端耐心。
+ * 中继正常时首字节是几百毫秒（`?tf=` 实测 146–163 ms），3.5 秒还没写进去就是黑洞，
+ * 早点放弃让下一条候选（或直连）接手，用户至少能看到一个结论而不是一直转圈。
+ */
+export const FIRST_UP_RETRY_MS = 3500;
+
+/**
  * 首字节看门狗：从 `tAttach`（上游 socket 接上）到收到第一个下行字节的上限，单位毫秒。
  *
  * 为什么需要它：`pipeTo` 只有在流 close/error 时才回调 onClose，而「上游连上却一个字节
@@ -433,7 +443,7 @@ export function probeUrlOf(url: URL): string {
 // 1) 对外导出面不变（六十多个调用点零改动，「行为不变」由测试证明）；
 // 2) `VERSION` 仍然只有这一处真源（`doc-audit` 与发版脚本都读它）。
 
-export const VERSION = "7.453";
+export const VERSION = "7.454";
 
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。

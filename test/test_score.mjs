@@ -2018,7 +2018,7 @@ ok("ustall 已登记（否则计数会被静默丢掉）", srcState211.includes(
 // 泵（现在是 ProxySession.feed）里仍走 upWrite；chunk 类型收窄后要显式转成 Uint8Array 再交给它。
 ok("泵里改调 upWrite", srcSess211.includes("st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk))"));
 ok("泵里不再直接写 writer", srcSess211.includes("w.write(chunk)") === false);
-ok("首包写也走 upWrite", srcAtt211.includes("await conn.upWrite(payload, FIRST_UP_MS);"));
+ok("首包写也走 upWrite", srcAtt211.includes("await conn.upWrite(payload, ") && srcAtt211.includes("_MS : FIRST_UP_MS);"));
 ok("blackhole 的超时消息可辨认", srcConn211.includes("withTimeout(p, ms, \"up stall\")"));
 try {
   const mkSock211 = () => { const o = { closed: 0, close() { o.closed += 1; } }; return o; };
@@ -3502,6 +3502,12 @@ await views.case320({ readView, ok });
   const famSrc = fs.readFileSync("src/px/relay-family.ts", "utf8");
   ok("族探测把握手放进 DO", famSrc.includes("doFetch(env, DO_PROBE_ID") && famSrc.includes("https://meter/tf?h="));
   ok("族探测不再在 Worker 里直接 probeTf", famSrc.includes("probeTf(") === false);
+  // 7.454：补救链不能把「出口是 v6 的中继」当候选（x 这类 CF 托管站点必被拒），
+  // 且补救跳的首包上限要比首跳短 —— 两跳各 8 秒就是 21 秒，正好撞上客户端耐心
+  const fbSrc = fs.readFileSync("src/proxy/fallback.ts", "utf8");
+  ok("补救链跳过 v6 出口的中继", fbSrc.includes("st.cf && EG.famOf(host) === 6"));
+  const attSrc = fs.readFileSync("src/proxy/attacher.ts", "utf8");
+  ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

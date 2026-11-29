@@ -13,6 +13,7 @@ import { logErr } from "../nodes/metrics";
 import { isCfIp } from "../core/net";
 import { isBudgetExhausted } from "../core/budget-ledger";
 import { Prefs } from "../facts/prefs";
+import { EG } from "../facts/egfacts";
 import type { Socket } from "cloudflare:sockets";
 import type { Connection } from "./connection";
 import { splitRelay } from "../core/relay-addr";
@@ -54,6 +55,10 @@ export async function dialAnother(
     // 与主路径（Dialer.open → Selector.current → Prefs.chan）同一个口径：这个站点到这个中继
     // 已经被实测判为封锁的，别再花 2.5 秒拨一次 —— 走到补救链时客户端已经等了两三秒。
     if (Prefs.chan(host, st.host) === 2) continue;
+    // CF 托管站点（X 这类）：出口是 v6 的中继必然被拒（737 B 的 `IPv6` 页）。主路径靠
+    // factMul 把 v6 乘成 ×40 压到队尾，补救链这里是「下一个候选」没有排序，只能显式跳过 ——
+    // 7.453 线上实测补救链挑了 f=6 的 185.253.117.147，白烧一次建连与 3.5 秒首包等待。
+    if (st.cf && EG.famOf(host) === 6) continue;
     // 建连预算与「迟到关闭」都交给 SOCKET_DIALER：补救链更怕挂死——走到这里客户端已经等了两三秒。
     try {
       const socket = await SOCKET_DIALER.open(host, port, budget);
