@@ -7,7 +7,124 @@
 import { kvGetStrict, kvSet } from "../store/index";
 import { doFetch } from "../store/meter-client";
 import { USERS_TABLE } from "../store/users-table";
-import { secretPwd, enc, sha224Bytes, toHex } from "../core/util";
+import { VERSION, secretPwd, enc, sha224Bytes, toHex } from "../core/util";
+import { cnt } from "../core/counter";
+
+/**
+ * 用户表的机房缓存 URL。
+ *
+ * 为什么要它（7.474）：`loadUsers` 每个请求都要问一次权威表，而线上几乎每个请求都落在
+ * 新 isolate 上（30 秒本地副本命中不了）⇒ 每请求一次 DO 往返。DO 是单实例、单线程，
+ * 这类「每请求一次」的往返既吃 CPU 也吃它的队列。用户表变化极慢（只有面板增删改），
+ * 放在机房缓存里：同机房 30 秒内只问一次 DO，语义与本地副本一致（TTL 同样是 30 秒）。
+ * 键里带 `VERSION`，部署即整体失效；`saveUsers` 写完 DO 后主动删掉本机房这份。
+ * @returns 缓存键 URL
+ */
+function usersEdgeUrl(): string {
+  return "https://kv-edge.local/users/" + VERSION;
+}
+
+/** Cache API 的最小接口（Node 测试环境没有，直接回源）。 */
+interface UsersEdgeCache {
+  /**
+   * 功能：查缓存。
+   * @param req 缓存键
+   * @returns 命中的响应，未命中是 undefined
+   */
+  match(req: Request): Promise<Response | undefined>;
+  /**
+   * 功能：写缓存。
+   * @param req 缓存键
+   * @param resp 要缓存的响应
+   * @returns 无
+   */
+  put(req: Request, resp: Response): Promise<void>;
+}
+
+/**
+ * 功能：取 `caches.default`，没有就返回 null。
+ * @returns 可用的机房缓存或 null
+ */
+function usersEdge(): UsersEdgeCache | null {
+  const holder = globalThis as unknown as { caches?: { default?: UsersEdgeCache } };
+  const c = holder.caches?.default;
+  return c && typeof c.match === "function" && typeof c.put === "function" ? c : null;
+}
+
+/**
+ * 功能：读机房缓存里的用户表。
+ * @returns 命中时返回表与版本号；未命中/过期/解析失败返回 null
+ */
+async function usersEdgeGet(): Promise<{ users: UserRec[]; ver: number } | null> {
+  // 测试环境（Node）没有 Cache API：直接当未命中，走后面的 DO / KV 路径
+  const cache = usersEdge();
+  if (!cache) return null;
+  try {
+    const hit = await cache.match(new Request(usersEdgeUrl()));
+    if (!hit) {
+      cnt("usersEdgeMiss");
+      return null;
+    }
+    // 命中只说明「机房里有这一份」，是否够新要看自己写的时间头：
+    // Cache API 的 age 头在 Workers 上不可靠，而且同机房多 isolate 共享同一份
+    const at = Number(hit.headers.get("x-edged-at") || 0);
+    if (!at || Date.now() - at > USERS_FRESH_MS) {
+      cnt("usersEdgeMiss");
+      return null;
+    }
+    const body = (await hit.json()) as { users?: UserRec[]; ver?: number };
+    // 结构不对就当没有：宁可回去问 DO，也不要把半份表交给鉴权
+    if (!body || !Array.isArray(body.users)) {
+      cnt("usersEdgeFail");
+      return null;
+    }
+    cnt("usersEdgeHit");
+    return { users: body.users, ver: Number(body.ver) || 0 };
+  } catch (e) {
+    // 缓存本身出错不该影响可用性：记一笔然后回源
+    cnt("usersEdgeFail");
+    return null;
+  }
+}
+
+/**
+ * 功能：把 DO 回的表写进机房缓存（写失败不影响本次结果）。
+ * @param users 托管用户表
+ * @param ver DO 的版本号
+ * @returns 无
+ */
+async function usersEdgePut(users: UserRec[], ver: number): Promise<void> {
+  const cache = usersEdge();
+  if (!cache) return;
+  try {
+    // 时间头自己写：读的时候按它判新鲜度（见 usersEdgeGet）
+    await cache.put(
+      new Request(usersEdgeUrl()),
+      new Response(JSON.stringify({ users, ver }), {
+        headers: { "x-edged-at": String(Date.now()), "cache-control": "max-age=30" },
+      }),
+    );
+  } catch (e) {
+    // 写缓存失败只影响下次命中率，不影响本次请求
+    cnt("usersEdgeFail");
+  }
+}
+
+/**
+ * 功能：让本机房的用户表缓存失效（面板增删改之后必须调用，否则同机房 30 秒内继续用旧表）。
+ * @returns 无
+ */
+export async function usersEdgeDrop(): Promise<void> {
+  const cache = usersEdge();
+  if (!cache) return;
+  try {
+    const holder = cache as unknown as { delete?: (r: Request) => Promise<boolean> };
+    if (typeof holder.delete === "function") await holder.delete(new Request(usersEdgeUrl()));
+  } catch (e) {
+    cnt("usersEdgeFail");
+  }
+}
+
 export const USERS_FRESH_MS = 30_000;
 
 /**
@@ -247,13 +364,19 @@ export async function loadUsers(env: Env): Promise<Auth> {
     // 这就是「每请求读一次 KV」的替代：线上 24 小时实测那 32 546 次读几乎全来自这个函数。
     managed = cached;
   } else {
-    // 慢路径：先问 DO（权威副本 + 版本号），DO 不可达才回落 KV 镜像
+    // 慢路径：机房缓存 → DO（权威副本 + 版本号）→ KV 镜像。三级顺序是刻意的：
+    // 机房缓存让「同机房的其它 isolate」不必各问一次 DO（7.474），
+    // DO 给出权威版本号，KV 镜像只在 DO 不可达时兜底。
+    const edge = await usersEdgeGet();
     let fromDo: UserRec[] | null = null;
     // DO 可达、但这张表**从没被写过**（版本号 0）：那不是「权威表是空的」，
     // 而是「权威表还没初始化」。脚本重建（522 的常规恢复手段）之后就是这个状态，
     // 若把它当权威空表，所有托管用户会在升级瞬间一起消失。
     let doVirgin = false;
-    if (env.METER) {
+    if (edge) {
+      managed = edge.users;
+      USERS_TABLE.take(edge.users, edge.ver, sig);
+    } else if (env.METER) {
       try {
         const resp = await doFetch(env, "users", "https://meter/users");
         const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
@@ -262,6 +385,8 @@ export async function loadUsers(env: Env): Promise<Auth> {
           if (ver >= 1) {
             fromDo = body.users;
             USERS_TABLE.take(body.users, ver, sig);
+            // 写进机房缓存：同一机房的后续 isolate 就不必再问 DO 了
+            await usersEdgePut(body.users, ver);
           } else {
             doVirgin = true;
           }
@@ -272,7 +397,7 @@ export async function loadUsers(env: Env): Promise<Auth> {
     }
     if (fromDo) {
       managed = fromDo;
-    } else {
+    } else if (!edge) {
       try {
         // KV 只是镜像（saveUsers 每次写、冷启动/DO 故障时用）：
         // 拿「只含 env 变量的 sig」当正向缓存键的老 bug 在这里已经不可能复现 ——
@@ -380,6 +505,8 @@ export async function saveUsers(env: Env, list: UserRec[]) {
     if (!body || !body.ok) throw new Error("users DO write rejected");
     // 顺手把本地副本对齐到新版本：面板保存完的同一 isolate 立即拿到新表
     USERS_TABLE.take(clean, Number(body.ver) || 0, `${env.uuids || env.uuid || ""}|${secretPwd(env)}`);
+    // 机房缓存也必须失效：同机房别的 isolate 30 秒内仍会命中旧表（面板刚改完却看不到变化）
+    await usersEdgeDrop();
   }
   await kvSet(env, "users", clean);
   // 只作废「旧表兜底缓存」：`USERS_TABLE` 刚刚被对齐到 DO 的新版本，再作废它就是让下一个

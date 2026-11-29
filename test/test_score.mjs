@@ -3624,6 +3624,15 @@ ok("没有 Cache API 时回源 KV", kvSrc.includes("const cache = edgeCache();")
 ok("缓存命中/未中/失败都有计数", kvSrc.includes('cnt("kvEdgeHit")') && kvSrc.includes('cnt("kvEdgeMiss")') && kvSrc.includes('cnt("kvEdgeFail")'));
 ok("缓存键带脚本版本", kvSrc.includes('"https://kv-edge.local/" + VERSION + "/"'));
 ok("缓存计数已登记", W.COUNTER.keys.includes("kvEdgeHit") && W.COUNTER.keys.includes("kvEdgeMiss") && W.COUNTER.keys.includes("kvEdgeFail"));
+// 7.474：用户表的权威读取也进机房缓存 —— 冷 isolate 每请求都问一次 DO（单实例、单线程）
+const usersSrc474 = fs.readFileSync("src/proxy/users.ts", "utf8");
+const load474 = usersSrc474.slice(usersSrc474.indexOf("export async function loadUsers"));
+ok("用户表先查机房缓存再问 DO", load474.indexOf("await usersEdgeGet()") > 0 && load474.indexOf("await usersEdgeGet()") < load474.indexOf("https://meter/users"));
+ok("机房缓存命中就不问 DO", load474.includes("} else if (env.METER) {"));
+ok("DO 回表后写进机房缓存", load474.includes("await usersEdgePut(body.users, ver);"));
+ok("保存用户后让机房缓存失效", usersSrc474.includes("await usersEdgeDrop();"));
+ok("用户表缓存计数已登记", W.COUNTER.keys.includes("usersEdgeHit") && W.COUNTER.keys.includes("usersEdgeMiss") && W.COUNTER.keys.includes("usersEdgeFail"));
+ok("用户表缓存键带脚本版本", usersSrc474.includes('"https://kv-edge.local/users/" + VERSION'));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
