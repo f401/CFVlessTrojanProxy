@@ -14,6 +14,8 @@ import {
   WS_OPEN,
 } from "../core/util";
 import { logErr, rttMark } from "../nodes/metrics";
+import { JUDGE } from "../facts/judge";
+import { splitRelay } from "../core/relay-addr";
 import { stamp } from "./channel";
 import { NodeStatsTable } from "../nodes/stat";
 import { SEL } from "../px/selector";
@@ -140,6 +142,12 @@ export class Attacher {
     // 已经走中转还是 0 字节关闭 → 这次中转失败，必须计数（否则面板上看不出中转在失败）
     cnt("eCloseP");
     NodeStatsTable.nsEmptyClose(conn.node, true);
+    // 经中继 0 字节返回 ⇒ 给「这个站 × 这条中继」记十分钟的短负面记忆。
+    // 不记的后果在 7.459 线上看得很清楚：两次失败都是 4 秒 + 4 秒打在同一条出口上，
+    // 下一个请求又把它挑回来。这里只影响这条站点的排序，不写封禁 ——
+    // 0 字节既可能是目标拒，也可能是中继侧丢包，够不上「同窗口一通道通一通道不通」的封禁证据。
+    const relayIp = splitRelay(conn.node || "", 443)[0];
+    if (relayIp) JUDGE.markNeg(host, relayIp, Date.now());
     // 同一跳最多换一条中继：换第三跳解决不了「这个站经中转走不通」这件事
     if ((conn.pxTries || 1) < 2) {
       const s2 = await dialAnother(env, conn, o.mode, o.budget, host, region || undefined);

@@ -3515,6 +3515,9 @@ await views.case320({ readView, ok });
   const attSrc = fs.readFileSync("src/proxy/attacher.ts", "utf8");
   ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
 ok("补救跳用更短的读等待上限", attSrc.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));
+// 7.460：中继 0 字节返回必须落到「这个站 × 这条中继」的短负面记忆上，否则下一个请求
+// 又把它挑回来 —— 7.459 线上两次失败都是 4 秒 + 4 秒打在同一个出口上。
+ok("中继 0 字节返回会记短负面记忆", attSrc.includes("JUDGE.markNeg(host, relayIp, Date.now())"));
 ok("读等待上限是 4 秒", W.FIRST_BYTE_RETRY_MS === 4000 && W.FIRST_BYTE_MS === 10000);
 // 7.457：补救链的候选来源补一层「共享名单」。存活表要靠一轮扫描才建立，冷 isolate
 // 里它是空的 ⇒ `CANDS.next` 回空串、补救链直接认输（7.456 线上 4/10 的失败形状：
