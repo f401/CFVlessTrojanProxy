@@ -3860,6 +3860,24 @@ try {
 }
 eq("额度用完时 DNS 取号被拒", dnsDenied, true);
 
+// [430] 7.491：抓源与国码查询也要取号，并把它变成机械门禁
+const selSrc491 = fs.readFileSync("src/px/selector.ts", "utf8");
+const probeSrc491 = fs.readFileSync("src/px/probe.ts", "utf8");
+const aliveSrc491 = fs.readFileSync("src/px/alive.ts", "utf8");
+const scanSrc491 = fs.readFileSync("src/px/scan.ts", "utf8");
+const panelSrc491 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const pfSrc491 = fs.readFileSync("tools/preflight.mjs", "utf8");
+const fetchAllow491 = JSON.parse(fs.readFileSync("tools/fetch-allow.json", "utf8"));
+ok("SOCKS 源抓取走额度", selSrc491.includes("budget.fetch(src, { signal: timeoutSignal(10000) })"), "裸 fetch 会被平台 50 次上限打穿");
+ok("池子源抓取走额度", probeSrc491.includes("budget.fetch(src, {"), "refillPool 一轮最多 6 个源");
+ok("国码批量查询走额度", probeSrc491.includes('budget.fetch("http://ip-api.com/batch'), "geoLabel 每轮一次也是子请求");
+ok("国码查询收额度参数", aliveSrc491.includes("fillCountries(budget: BudgetedIO = BudgetedIO.unlimited())"), "调用方要把 gate 传进来");
+ok("扫描轮把 gate 传给抓源", scanSrc491.includes("refillPool(this.env, POOL_MEMORY.rows.length, this.gate)"), "PoolScan 自己有账本");
+ok("面板把额度传给国码与 SOCKS", panelSrc491.includes("geoLabel(need, undefined, budget)") && panelSrc491.includes("SOCKS.refill(this.c.env, this.c.budget)"), "管理端也要计账");
+eq("子请求门禁进 preflight", pfSrc491.includes('["子请求门禁", ["tools/check-fetch.mjs"]]'), true);
+eq("豁免清单只留两处", fetchAllow491.length, 2);
+ok("豁免都写了理由", fetchAllow491.every((x) => String(x.why || "").trim().length > 20), "没有理由的豁免等于没门槛");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

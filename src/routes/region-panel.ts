@@ -16,6 +16,7 @@ import { geoLabel, probeSni } from "../px/probe";
 import { html } from "../edge/respond";
 import { splitRelay, relayIpOf } from "../core/relay-addr";
 import { CONNECT_MS } from "../core/util";
+import { BudgetedIO } from "../core/budgeted-io";
 import type { UserCtx } from "../edge/respond";
 import { renderRegionsPage, levelBadge, kindLabel, ccTag } from "../views/regions";
 import type { RegionNodeRow } from "../views/regions";
@@ -63,7 +64,7 @@ function isDocIp(h: string): boolean {
 }
 
 /** 给展示层补真实 ISO 国家码：alive.cc/seed 存的是 CF 机场码，按出口 IP 批量查真实码回填 */
-async function ensureIsoCountries(): Promise<number> {
+async function ensureIsoCountries(budget: BudgetedIO = BudgetedIO.unlimited()): Promise<number> {
   // 只查 IPv4 出口（v6 字面量含冒号，第三方源对它的字段不稳定），alive ∪ seed 去重
   const hosts = new Set<string>();
   for (const n of NODE_MEMORY.alive.values()) if (n.h && !n.h.includes(":")) hosts.add(n.h);
@@ -75,7 +76,7 @@ async function ensureIsoCountries(): Promise<number> {
   const need = [...hosts].filter((h) => QUALITY.isoNeeded(h) && !isDocIp(h)).slice(0, 100);
   if (!need.length) return 0;
   for (const h of need) QUALITY.markIsoTried(h);
-  const iso = await geoLabel(need);
+  const iso = await geoLabel(need, undefined, budget);
   let n = 0;
   // 结果写进展示专用表，绝不碰选路用的 alive.cc（那边存的是 CF 机场码）
   for (const [h, cc] of Object.entries(iso)) { QUALITY.noteIso(h, cc); n++; }
@@ -126,9 +127,9 @@ export class RegionsView {
       await aliveList(this.c.env);
     }
     if (this.c.env && !POOL_MEMORY.rows.length) await ensurePool(this.c.env); // 冷 isolate 池空则载入，否则「列全池」只剩 alive
-    await ensureIsoCountries();
+    await ensureIsoCountries(this.c.budget);
     if (op === "socks") { // 公共 SOCKS5 池：refill=1 先抓列表，再实测验证若干条（每条一次 connect）
-      if (String(f.get("refill") || "") === "1") await SOCKS.refill(this.c.env);
+      if (String(f.get("refill") || "") === "1") await SOCKS.refill(this.c.env, this.c.budget);
       if (!SOCKS.snap().n) return new Response("公共代理池为空：请先抓取列表");
       const r = await SOCKS.verify(this.c.budget);
       return new Response(`公共代理：共 ${SOCKS.snap().n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}`);
@@ -243,7 +244,7 @@ export class RegionsView {
     if (this.c.env && !POOL_MEMORY.rows.length) await ensurePool(this.c.env); // 冷 isolate 池空则载入，否则「列全池」只剩 alive
     // JSON 只回原始行、不带补码出来的国家名：冷 isolate 上这张表要发一次 ip-api 子请求（实测 3 并发 42% 吃 503）
     const wantJson = this.c.url.searchParams.get("format") === "json";
-    if (!wantJson) await ensureIsoCountries();
+    if (!wantJson) await ensureIsoCountries(this.c.budget);
     const target = (this.c.url.searchParams.get("site") || "").slice(0, 256);
     const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
     if (this.c.url.searchParams.get("format") === "json") {

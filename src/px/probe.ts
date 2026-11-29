@@ -135,8 +135,8 @@ export class SourceHealth {
   /**
    * 功能：源健康度概览 —— /health 用，回答「补货是不是一直失败」。
    *
-   * 为什么必须有这个数：补货成功与否决定了能不能维持活跃池的规模，而 6 个公开源实测
-   * 每轮都有 1~2 个失败（可达 1/6、4/6、5/6），失败时不看脸色，只能靠这个数。
+   * 为什么必须有这个数：补货成功与否决定能不能维持活跃池规模，而 6 个公开源实测每轮都有 1~2 个失败
+   * （可达 1/6、4/6、5/6），失败时只能靠这个数看出来。
    * @param now 当前时间（毫秒时间戳；测试可注入假时间）
    * @returns {bad, retryAt} 当前冷却中的源数量、最早恢复时间
    */
@@ -185,16 +185,18 @@ export function poolSources(env: Env): string[] {
 
 /**
  * 功能：按源健康度顺序抓取并合并去重（失败的源排到最后，不删除）。
- *
- * 冷却中的源在已经抓到足够条目时会**直接跳过**（`skip: true`，记 `srcSkip`）：
- * 只调顺序、照抓不误的话，冷却从来没省下过子请求（免费计划一次调用只有 50 个）。
+ * 冷却中的源在已抓够时**直接跳过**（`skip: true` + `srcSkip`）：只调顺序、照抓不误，冷却就等于没做。
  * `keep` 是当前池子大小，跳过之后新池子不能比它小太多，否则 `commitPool` 的缩水守卫会拒掉整轮刷新。
- *
  * @param env 环境变量
- * @param keep 当前池子大小（0 表示冷启动，只要够 `POOL_ENOUGH` 就可以跳过冷却源）
+ * @param keep 当前池子大小（0=冷启动；够 `POOL_ENOUGH` 就跳过冷却源）
+ * @param budget 额度对象（抓源是一次子请求，必须取号；缺省不限额，单测与离线脚本可用）
  * @returns 本次抓取统计：新增数、总数、每源行数（被跳过的源带 `skip`）
  */
-export async function refillPool(env: Env, keep = 0): Promise<PoolRefill> {
+export async function refillPool(
+  env: Env,
+  keep = 0,
+  budget: BudgetedIO = BudgetedIO.unlimited(),
+): Promise<PoolRefill> {
   const seen = new Map<string, PoolEntry>();
   const sources: Record<string, { lines: number; ok: number; skip?: boolean }> = Object.create(null);
   // 冷却中的源在「已经抓到足够条目」时直接跳过：rank 只决定先抓谁，
@@ -210,7 +212,8 @@ export async function refillPool(env: Env, keep = 0): Promise<PoolRefill> {
     let lines = 0;
     const before = seen.size;
     try {
-      const r = await fetch(src, {
+      // 抓源也是子请求：必须走额度对象取号，否则一轮 6 个源在账本里是隐形的（7.491）
+      const r = await budget.fetch(src, {
         signal: timeoutSignal(10000),
         headers: {
           "user-agent":
@@ -236,8 +239,7 @@ export async function refillPool(env: Env, keep = 0): Promise<PoolRefill> {
     SOURCES.note(src, lines >= 0);
   }
   for (const h of EXTRA_HOSTS) {
-    // seen 的键是 "ip:port"：以前用不带端口的 h 去重，永远判不存在，
-    // 上游列表里已有同名条目时会插进两条一样的节点。
+    // seen 的键是 "ip:port"：只用 h 去重会判不存在，上游已有同名条目时就插进两条一样的节点。
     const key = h + ":443";
     if (!seen.has(key)) seen.set(key, { h, p: 443, src: "builtin" });
   }
@@ -248,9 +250,8 @@ export async function refillPool(env: Env, keep = 0): Promise<PoolRefill> {
 }
 
 // ---- 并入自 rawprobe.ts ----
-// 原始 TLS 探活：一条候选到底能不能中转。
-// probeProxy 用「证书链里有没有 cloudflare」判开放反代；probeSni 用手写 ClientHello 看目标会不会回
-// ServerHello（诊断「某节点能不能把这个站转出去」）。两者都不完成握手 —— 那需要自己实现密钥交换。
+// 原始 TLS 探活：probeProxy 看证书链里有没有 cloudflare，probeSni 用手写 ClientHello 看目标回不回
+// ServerHello。两者都不完成握手（那要实现密钥交换）。
 
 /* 代理节点：探活与池子抓取 */
 export const PROBE_HELLO = (() => {
@@ -387,9 +388,8 @@ export async function probeProxy(h: string, p: number, gate: BudgetedIO = Budget
 /**
  * 构造一个只带 SNI 的最小 TLS ClientHello。
  *
- * 用途：诊断"某个节点能不能把这个站转出去"。
- * 我们不需要完成握手（那要自己实现密钥交换），只要让中转读到 SNI、
- * 把 TCP 接到目标，看目标会不会回 ServerHello —— 回了就说明链路通。
+ * 用途：诊断「某个节点能不能把这个站转出去」—— 不需要完成握手（那要实现密钥交换），
+ * 只要让中转读到 SNI 并把 TCP 接过去，看目标回不回 ServerHello：回了就说明链路通。
  *
  * @param {string} sni 目标域名
  * @returns {Uint8Array} 完整的 ClientHello 记录
@@ -462,8 +462,8 @@ export function tlsHello(sni: string): Uint8Array {
 }
 
 /**
- * 通过某个中转，向目标发一个 ClientHello，看能不能拿到 ServerHello。
- * 用来区分"节点连不上这个站"和"节点能连、只是被站点拒了"。
+ * 通过某个中转向目标发一个 ClientHello，看能不能拿到 ServerHello。
+ * 用来区分「节点连不上这个站」与「节点能连、只是被站点拒了」。
  *
  * @param {string} nodeHost 中转主机
  * @param {number} nodePort 中转端口
@@ -475,8 +475,7 @@ export async function probeSni(nodeHost: string, nodePort: number, sni: string, 
   if (checkTarget(nodeHost, nodePort)) return { err: "denied" };
   const probe = new RawProbe(nodeHost, nodePort, gate);
   try {
-    // 注意：Workers 的 connect() 是惰性的，真正的 TCP 建连发生在第一次 write/read，
-    // 所以这里不单独报 tcp，只报"从发起到收到 ServerHello"的总耗时。
+    // connect() 是惰性的（真正的建连发生在第一次 write/read），所以这里只报「发起到收到 ServerHello」的总耗时。
     await probe.open(false);
     await probe.send(tlsHello(sni), ms);
     // 只要 8 字节：够判「是不是 TLS 记录」就停，剩下的等下去只会拖长诊断
@@ -499,14 +498,19 @@ export async function probeSni(nodeHost: string, nodePort: number, sni: string, 
  * 多要字段不增加子请求（KV/DO 与请求数净增 0 的关键）。无回调时行为与原来逐字一致。
  * @param ips IP 列表
  * @param onQuality 每行成功时的回调（ip, 原始行），抛错不影响国码补全
+ * @param budget 额度对象（一次批量请求也是一次子请求；缺省不限额）
  * @returns IP → 两位国家码
  */
-export async function geoLabel(ips: string[], onQuality?: (ip: string, row: IpApiRow) => void) {
+export async function geoLabel(
+  ips: string[],
+  onQuality?: (ip: string, row: IpApiRow) => void,
+  budget: BudgetedIO = BudgetedIO.unlimited(),
+) {
   const out: Record<string, string> = {};
   if (!ips.length) return out;
   try {
     // 多要 4 个质量字段：字段数不影响免费版配额（仍是每 IP 一次、单次 ≤100）
-    const r = await fetch("http://ip-api.com/batch?fields=status,countryCode,isp,org,as,mobile,proxy,hosting", {
+    const r = await budget.fetch("http://ip-api.com/batch?fields=status,countryCode,isp,org,as,mobile,proxy,hosting", {
       signal: timeoutSignal(5000),
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -534,11 +538,9 @@ export async function geoLabel(ips: string[], onQuality?: (ip: string, row: IpAp
 }
 
 // ---- 并入自 failpolicy.ts ----
-// 失败阈值策略：连续失败几次判坏、失败到几次无视驻留时间强制换（都可用 env 覆盖）。
 
-// 换节点策略（可用环境变量覆盖；驻留时间见 selector.dwellOf）
-//   pxFailMax  : 连续失败多少次才允许换（默认 3）
-//   pxForceAt  : 失败到这个数就无视驻留强制换（默认 5）
+// 换节点策略（env 可覆盖；驻留时间见 selector.dwellOf）：pxFailMax 连着失败几次允许换（默认 3），
+// pxForceAt 失败到这个数就无视驻留强制换（默认 5）。
 /**
  * 读取失败阈值策略（可用 env 覆盖）。
  * @param {object} env Worker 环境
@@ -554,6 +556,4 @@ export function pxPolicy(env: Env) {
 }
 
 // ---- 门面（对外导出面保持不变） ----
-// 探活与池子抓取的门面：`probe.ts` 曾经 524 行、把四件事挤在一起，现在只做再导出。
-// 实现分别在 ./poolsrc（源清单与抓取）、./rawprobe（原始 TLS 探活）、
-// ./geo（国家码）、./failpolicy（失败阈值策略）—— 调用点与单测一行都不用改。
+// 探活 / 抓源 / 国家码 / 失败阈值都在本文件：7.304 拆成四个文件后又按「少文件数」合回来，导出面不变。

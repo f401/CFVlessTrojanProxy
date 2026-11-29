@@ -46,7 +46,7 @@ export class DebugActions {
     const deny = await adminOnly(c);
     if (deny) return deny;
     // 和 cron 共用同一套抓取/去重/2MB 截断，别再维护第二份
-    const refill = await refillPool(c.env);
+    const refill = await refillPool(c.env, 0, c.budget);
     const merged = refill.pool;
     // 默认提交（debug 端点已有 UUID 鉴权）；&dry=1 只看不写，&force=1 无视线池 60% 守卫
     let commit: Record<string, unknown> = { ok: true, skipped: true };

@@ -6,8 +6,7 @@ import { BoundedMap } from "../core/table";
 import { logErr } from "../nodes/metrics";
 import { timeoutSignal } from "../core/util";
 import { checkTarget } from "../core/net";
-import { socks5Open } from "../core/budgeted-io";
-import type { BudgetedIO } from "../core/budgeted-io";
+import { BudgetedIO, socks5Open } from "../core/budgeted-io";
 import { cnt } from "../core/counter";
 import { PickPath } from "./pickpath";
 import { Rotation } from "./rotation";
@@ -205,9 +204,10 @@ export class SocksPool {
   /**
    * 功能：抓全部来源并合并去重（不做验证，验证是 `verify` 的事）。
    * @param env 环境变量（当前不读配置，留作后续自定义源）
+   * @param budget 额度对象（每源一次子请求，必须取号；缺省不限额，供单测与离线脚本）
    * @returns {Promise<number>} 本次池子里的条目数
    */
-  async refill(env: Env): Promise<number> {
+  async refill(env: Env, budget: BudgetedIO = BudgetedIO.unlimited()): Promise<number> {
     void env;
     const seen = new Map<string, SocksRow>();
     const now = Date.now();
@@ -215,7 +215,7 @@ export class SocksPool {
     for (const src of SOCKS_SOURCES) {
       let n = 0;
       try {
-        const r = await fetch(src, { signal: timeoutSignal(10000) });
+        const r = await budget.fetch(src, { signal: timeoutSignal(10000) });
         if (!r.ok) {
           stat[src] = -r.status;
           continue;

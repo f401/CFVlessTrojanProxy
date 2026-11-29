@@ -1,4 +1,4 @@
-- 线上 **7.489**（已部署、可跑）｜仓库 **7.490**（隧道里的 DNS 转发改走额度对象：`handleDns` 之前用裸 `fetch` 打 DoH，一个 UDP/53 包就是一次子请求，客户端想发多少就发多少，单条连接能把 50 次/调用的上限打穿而账本还显示很省；共 263 个缺陷皆已修复）：两者差 1 个版本
+- 线上 **7.490**（已部署、可跑）｜仓库 **7.491**（抓源与国码查询也走额度对象，并把「裸 `fetch` 只能是豁免清单里的两处」做成门禁：`BudgetedIO` 之外出现新的 `fetch(` 直接红，于是这条预算再也没法被悄悄绕过；共 264 个缺陷皆已修复）：两者差 1 个版本
 
 # AGENTS.md
 
@@ -129,7 +129,7 @@ Account-level traps (all have happened):
 
 ## 9. Current state
 
-- Repo **7.490**; **live 7.489**（both runnable; 7.490 charges tunnelled DNS to the subrequest budget）
+- Repo **7.491**; **live 7.490**（both runnable; 7.491 routes source/country fetches through `BudgetedIO` and gates bare `fetch(` with an allowlist）
 - The panel lists all alive ∪ seed nodes, groups by country, and shows quality badge / IP kind / family / proxy-VPN flags / eg-ps-dead-blk-dns facts / optional per-site RTT (`?site=`). `?format=json` keeps the old JSON contract. POST writes the user's own `regions` / `regionTopN` / `targetHost` through the shared `regionConfigList()` helper in `src/proxy/protocol.ts` (also used by admin `op=config`); GET is read-only over in-memory tables. Specified-site probes and per-node quality rechecks are available by POST and each has a 60 s cooldown. Template lives in `src/views/html/regions.html` (esbuild text loader).
 - Architecture phase is closed: 120 source files, 121 exported classes, 58 module-level singleton names / 59 declarations (`DNS` exists in two layers; `FAM` added in 7.389). `docs/ARCHITECTURE.md` lists every class and who owns it; `docs/命名约定.md` holds the naming rules and the ratcheted singleton admission test (`tools/check-singletons.mjs`).
 - Deliberately not done: merging the six fact tables (`VT`/`PS`/`EG`/`DNS`/`DEAD`/`BLK`) behind one root object. They appear ~540 times in `tests/` and `tools/`; the only gain is one less global. Rationale is recorded in `docs/命名约定.md`.

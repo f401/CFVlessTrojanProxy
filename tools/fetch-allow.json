@@ -1,0 +1,12 @@
+[
+  {
+    "file": "src/core/transport.ts",
+    "line": 153,
+    "why": "GatewayFetchTransport.probe 用运行时 fetch 做直连探测：它本身就是 ProbeTransport 的一个实现，接口签名（probe(host, relay, path, timeoutMs)）里没有额度对象；调用方（探测链路）已经在外面持有 BudgetedIO 并为「一次探测」取过号，这里再取一次会让同一发请求记两笔。要改成走额度，得先给 ProbeTransport 加 budget 参数并同步三个实现与 TRANSPORTS 注册。"
+  },
+  {
+    "file": "src/routes/debug-nets.ts",
+    "line": 53,
+    "why": "管理端 bench：adminOnly 之后的单次手动测速（?bench=<url>），一次点击发一条请求、不参与任何循环。额度对象在这里没有意义（它只描述一次调用的预算，而这是人手动触发的诊断），写进账本反而会让「正常流量用了多少」失真。"
+  }
+]

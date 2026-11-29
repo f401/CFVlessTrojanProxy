@@ -309,7 +309,7 @@ export class ScanHouse {
    * @returns 无
    */
   async countries(): Promise<void> {
-    await this.board.fillCountries();
+    await this.board.fillCountries(this.gate);
   }
 
   /**
@@ -450,6 +450,8 @@ export async function probeBatch(keys: string[], gate: BudgetedIO = BudgetedIO.u
  * 一轮池子维护的执行器。持有「这一轮」的池子快照与预算，每段一个执行器，`run()` 只负责顺序。
  */
 export class PoolScan {
+  /** 这一轮的子请求账本：抓源走额度对象取号（7.491 起，之前是裸 fetch，账本里看不见） */
+  private readonly gate = new BudgetedIO(new BudgetLedger("cron"));
   /** 这一轮用的环境（`scanSub` 这类可调项从这里读） */
   private readonly env: Env;
   /** 本轮准入名额（0 表示按池子大小自适应） */
@@ -504,7 +506,7 @@ export class PoolScan {
   private async loadPool(): Promise<boolean> {
     this.pool = await ensurePool(this.env);
     if (!this.pool.length || Date.now() - POOL_MEMORY.builtAt > POOL_TTL_MS) {
-      const { pool: fresh } = await refillPool(this.env, POOL_MEMORY.rows.length);
+      const { pool: fresh } = await refillPool(this.env, POOL_MEMORY.rows.length, this.gate);
       if (fresh.length) {
         const c = await commitPool(this.env, fresh);
         // 提交被拒（缩水守卫）时保留旧池：换成缩水的新池会让可用节点瞬间变少

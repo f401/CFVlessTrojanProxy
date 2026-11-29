@@ -8,6 +8,7 @@ import { NODE_MEMORY } from "../core/node-memory";
 
 import { SC } from "../core/const";
 import { splitRelay } from "../core/relay-addr";
+import { BudgetedIO } from "../core/budgeted-io";
 import { CANDS } from "../nodes/score";
 import { geoLabel } from "./probe";
 import { QUALITY, qualityFromIpApi } from "./regions";
@@ -219,7 +220,7 @@ export class AliveBoard {
    * 功能：给还没有国家码的节点补国家码（一次批量查询，查不到就留空等下一轮）。
    * @returns 无
    */
-  async fillCountries(): Promise<void> {
+  async fillCountries(budget: BudgetedIO = BudgetedIO.unlimited()): Promise<void> {
     const need = this.missingCountryHosts();
     if (!need.length) return;
     const now = Date.now();
@@ -228,7 +229,7 @@ export class AliveBoard {
       const q = qualityFromIpApi(row as unknown as Record<string, unknown>, now);
       // 纯 IP 作键；选路/订阅读时按 getFor(host, port) 回落到它
       if (q && !QUALITY.getFor(ip, undefined, now)) QUALITY.note(ip, q);
-    });
+    }, budget);
     // 只填还空着的那几条：这一批查询期间可能已经有节点被别的路径填过
     for (const x of NODE_MEMORY.alive.values()) if (!x.cc && geo[x.h]) x.cc = geo[x.h];
   }

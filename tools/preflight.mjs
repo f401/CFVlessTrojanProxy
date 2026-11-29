@@ -23,6 +23,7 @@ const steps = [
   ["插入序门禁", ["tools/check-insertorder.mjs"]],
   ["状态归属门禁", ["tools/check-state-owner.mjs"]],
   ["状态归属反例", ["test/state-owner-gate.mjs"]],
+  ["子请求门禁", ["tools/check-fetch.mjs"]],
   ["打包", ["tools/bundle.js"]],
   ["测试包", ["test/mk_test.mjs"]],
   ["协议单测", ["test/test_v3.mjs"]],
