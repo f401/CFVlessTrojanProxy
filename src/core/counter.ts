@@ -112,6 +112,7 @@ export class Counter {
   "pendFlushFail",
   "seedMarkFail",
   "poolAnchorFail",
+  "restoreFail",
   "usageRunFail",
   "snapRunFail",
   "meterMigrateFail",

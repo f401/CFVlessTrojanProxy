@@ -249,13 +249,19 @@ export async function restoreUsage(env: Env, id: string, snap?: UsageSnap) {
   if (!u) return null;
   try {
     // 把历史用量推回 DO：DO 可能被回收过，内存计数已经丢了；
-    // 推失败就返回 null（调用方按「无记录」处理），绝不能编造用量
+    // 推失败就返回 null（调用方按「无记录」处理），绝不能编造用量。
+    // 但「续不回去」与「这个人本来就没用量」在调用方完全同形（cron 是 `.then(() => undefined)`，
+    // 返回值被丢掉），所以两条失败出口都必须计数 —— 否则「用量越用越不记」查不到源头。
     const r = await doFetch(env, id, "https://meter/set", { method: "POST", body: JSON.stringify(u) });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      cnt("restoreFail");
+      return null;
+    }
     const v = await r.json();
     METER_CLIENT.cache.set(id, { v, t: Date.now() });
     return v;
   } catch (e) {
+    cnt("restoreFail");
     return null;
   }
 }
