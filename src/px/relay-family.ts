@@ -105,9 +105,10 @@ export class RelayFamilyProbe {
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param env 环境变量（探测要借计量 DO 的 CPU 做真握手）
-     * @returns {Promise<number>} 本轮实际去问的中继条数（0 = 存活表空或都已有结论）
+     * @returns {Promise<{ tried: number; learned: number }>} 试了几条、真正学到几条
+     *   （7.464 前只回「试了几条」，于是 6 条候选全失败时调用方以为「探了 6 条」，快照却一行都写不出来）
      */
-    async round(env: Env): Promise<number> {
+    async round(env: Env): Promise<{ tried: number; learned: number }> {
         // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
         const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
@@ -146,12 +147,16 @@ export class RelayFamilyProbe {
                 if (todo.length >= FAM_BATCH) break;
             }
         }
-        if (!todo.length) return 0;
+        if (!todo.length) return { tried: 0, learned: 0 };
         cnt("famProbe", todo.length);
+        // 只有 probeOne 返回了族号才算「学到」：池子里相当一部分中继已经死了，
+        // 试 6 条只成功 1 条是常态（线上 12 小时统计：famProbe 48 / famProbeFail 44）。
+        let learned = 0;
         await eachLimit(todo, FAM_CONC, async (key) => {
-            await this.probeOne(env, key);
+            const fam = await this.probeOne(env, key);
+            if (fam) learned += 1;
         });
-        return todo.length;
+        return { tried: todo.length, learned };
     }
 
     /**

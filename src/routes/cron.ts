@@ -18,6 +18,7 @@ import { probeFam } from "../proxy/dial";
 import { SEL } from "../px/selector";
 import { flushSnap, PEND, qualSnapWrite, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
 import { loadUsers } from "../proxy/protocol";
+import { vtLoad } from "../store/verdictsync";
 
 /**
  * 定时任务（每 30 分钟）：探活候选池 → 推计量 → 落 seed → 续回并写用量快照。
@@ -106,16 +107,20 @@ async function cronOnce(env: Env): Promise<void> {
     // 探活刚刷新完存活表：趁这一轮额度还在，把「族未知」的中继问到答案。
     // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
     try {
-      // 返回 0 有两种可能：存活表空、或都已有结论。两者都会让快照写不出来，所以要留痕
-      const probedNow = await RELAY_FAMILY.round(env);
-      cnt("famRound", probedNow);
-      if (!probedNow) logErr("fam round 0 (存活表空或都已探过)");
+      // 学到 0 条有三种可能：存活表空、都已有结论、候选全连不上。三者都会让快照写不出来，所以要留痕
+      const famRound = await RELAY_FAMILY.round(env);
+      cnt("famRound", famRound.learned);
+      if (famRound.tried && !famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`);
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }
     // 探测刚更新完事实表：顺手把「族+国家+网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
     // 放在这里而不是每个请求里，是因为它每天最多 24 次写（KV 免费额度 1000 写/天）。
     try {
+      // 先把计量 DO 已汇总的事实拉回本地：cron 每轮都是新 isolate，本内存里往往一行都没有，
+      // 于是快照永远是空的（7.463 上线后线上仍是 0 行就是这个原因）。快照要发布的是
+      // 「系统已知的客观事实」，不是「这一轮自己探到的」。
+      await vtLoad(env).catch(() => 0);
       const snapResult = await qualSnapWrite(env);
       // 只有 ok 才算真写了：其余三种都要在日志里看得见（7.463 之前这里是静默 catch）。
       // 计数必须写成两条字面量调用 —— 三元表达式里的键名 check-wire 扫不到（7.445 踩过）。

@@ -94,9 +94,10 @@ export class DebugActions {
       }
       return json({ ok: !err, rx: one, sniff: sniff || undefined, fam, err: err || undefined, eg: EG.snap() });
     }
+    let tried = 0;
     let probed = 0;
     // 探测失败不能只回 500：这条链路失败有两种性质完全不同的原因（存活表空 / 中继连不上），
-    // 把错误文本和 `probed` 一起回给请求方，才能一次分清
+    // 把错误文本、试了几条、学到几条一起回给请求方，才能一次分清
     let err = "";
     try {
       // 冷 isolate 的存活表是空的，探测器的候选来自共享池名单 —— 得先把名单读进来
@@ -105,14 +106,17 @@ export class DebugActions {
         ensurePool(c.env).catch(() => 0),
         new Promise<void>((r) => setTimeout(r, 1500)),
       ]);
-      probed = await RELAY_FAMILY.round(c.env);
+      const famRound = await RELAY_FAMILY.round(c.env);
+      tried = famRound.tried;
+      probed = famRound.learned;
     } catch (e) {
       err = errMsg(e);
     }
-    // 顺手回事实表与存活表：`alive:0 + probed:0` 说明这个 isolate 还没扫过池子，
-    // 那就不该怀疑探测逻辑；`alive>0 + probed:0` 才是「都有结论了，没得探」
+    // 顺手回事实表与存活表：`alive:0 + tried:0` 说明这个 isolate 还没扫过池子，
+    // 那就不该怀疑探测逻辑；`tried>0 + probed:0` 才是「探了但一条都没连上」（池子里死中继占多数）
     return json({
       ok: !err,
+      tried,
       probed,
       err: err || undefined,
       alive: NODE_MEMORY.alive.size,

@@ -3548,7 +3548,13 @@ ok("快照读写的闸门分开记", qsSrc.includes("readAt = 0;") && qsSrc.incl
 ok("读快照只推读的时刻", qsSrc.includes("QUAL_SNAP.readAt = now;"));
 ok("写快照只推写的时刻", qsSrc.includes("QUAL_SNAP.writeAt = now;"));
 ok("写快照会说明为什么没写", qsSrc.includes('return "nokv";') && qsSrc.includes('return "empty";'));
-ok("cron 记录族探测的条数", cronSrc.includes('cnt("famRound", probedNow)'));
+ok("cron 记录族探测学到的条数", cronSrc.includes('cnt("famRound", famRound.learned)'));
+ok("族探测分清试了几条与学到几条", cronSrc.includes("famRound.tried && !famRound.learned"));
+ok("cron 写快照前先把 DO 事实拉回本地", cronSrc.indexOf("await vtLoad(env)") !== -1 && cronSrc.indexOf("await vtLoad(env)") < cronSrc.indexOf("const snapResult = await qualSnapWrite(env)"));
+const famSrcRound = fs.readFileSync("src/px/relay-family.ts", "utf8");
+ok("一轮探测返回试了几条与学到几条", famSrcRound.includes("Promise<{ tried: number; learned: number }>") && famSrcRound.includes("return { tried: todo.length, learned };"));
+const dbgFam = fs.readFileSync("src/routes/debug.ts", "utf8");
+ok("手动入口分开回 tried 与 probed", dbgFam.includes("tried = famRound.tried") && dbgFam.includes("probed = famRound.learned"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
 ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
 }
