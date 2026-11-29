@@ -7,6 +7,7 @@ export class Counter {
     "restore",
     "restoreSkip",
     "pendFail",
+    "pendBudget",
     "snapWriteFail",
     "snapReadFail",
     "snapFlushReadFail",

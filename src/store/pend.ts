@@ -8,6 +8,7 @@ import { cnt, cntDelta, cntUnsend } from "../core/counter";
 import { eachLimit } from "../core/util";
 import { spdSnapshot } from "../core/obs";
 import { doFetch, METER_CLIENT } from "./meter-client";
+import { isBudgetExhausted } from "../core/budget-ledger";
 
 /* PEND 缓冲：连接侧只记增量，30 秒一批推给 Meter DO */
 
@@ -128,9 +129,8 @@ export class PendingLedger {
    */
   async flush(env: Env, force?: boolean, max: number = SC.PEND_MAX): Promise<void> {
     if (!env || !env.METER || !this.rows.size) return;
-    // 两批并发会各 carry 同一组事实增量：先回来的 ack() 把整张 pending 清空，
-    // 后回来那批失败时 nack() 已无从撤销 —— 证据永久丢失。同一 isolate 只跑一批；
-    // 被跳过的那批什么都没摘、也没登记 pending，证据仍在原表里等下一轮。
+    // 同一 isolate 只跑一批：两批并发会各带同一组事实增量，先回来的 ack() 清空 pending，
+    // 后回来那批失败时 nack() 已无从撤销（被跳过的那批什么都没摘，证据仍在原表里等下一轮）。
     if (this.flushing) {
       // 单飞期间又来一次上报（定时器到点 / 大流量 kick）：记下来，等这轮结束补排。
       // 不补排的话定时回调已经清掉 flushTimer，这一轮 force 意图就被单飞吞掉，
@@ -144,26 +144,29 @@ export class PendingLedger {
       this.flushedAt = Date.now();
       const batch = this.take(max);
       if (!batch.length) return;
-      // 快照固定挂在主 uuid 的对象上：挂到"批次第一个"会挂到另一个用户，
-      // 结果面板（读主 uuid）永远看不到更新。
+      // 快照固定挂在主 uuid 的对象上：挂到「批次第一个」会挂到别的用户，面板（读主 uuid）看不到
       const primary = this.id(env);
-      // 日计数只搭主 uuid 的车：主 uuid 这批没有流量时不要先 cntDelta（会推进基线），
-      // 否则计数会永久丢；等主 uuid 下次有批次再一起发。
+      // 日计数只搭主 uuid 的车：主 uuid 这批没流量时先 cntDelta 会推进基线，计数永久丢
       const hasPrimary = !primary || batch.some(([bid]) => String(bid).toLowerCase() === primary);
       const cd = hasPrimary ? cntDelta() : {};
       const today = new Date().toISOString().slice(0, 10);
       const carry: PendCarry = { owner: "", sync: false, rows: [] };
       let bad = 0;
+      // 额度耗尽单独认（7.499）：配额用完是本轮的事，换个请求就有新配额，不是「DO 不接受」
+      let outOfBudget = 0;
       await eachLimit(batch, 8, async ([id, d]) => {
         const mine = !primary || String(id).toLowerCase() === primary;
         try {
           await this.post(env, id, this.body(id, d, mine, cd, today, carry));
           this.ack(id, carry);
-        } catch {
-          bad += 1;
+        } catch (e) {
+          // 两种失败都要回滚；只有真失败才进退避（否则「配额小」伪装成「DO 失败」）
+          if (isBudgetExhausted(e)) outOfBudget += 1;
+          else bad += 1;
           this.rollback(id, d, cd, mine, carry);
         }
       });
+      if (outOfBudget) cnt("pendBudget", outOfBudget);
       this.backoff(bad);
     } finally {
       this.flushing = false;

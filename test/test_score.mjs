@@ -3938,6 +3938,19 @@ const famOk498 = await W.RELAY_FAMILY.sniff(famEnv498(() => Response.json({ ok: 
 eq("正常回包记 ok", famOk498.why, "ok");
 eq("正常回包能判出族", famOk498.fam, 4);
 
+// [436] 7.499：额度耗尽不是「DO 不接受」，不能翻倍退避（换个请求就有新配额）
+const pendSrc499 = fs.readFileSync("src/store/pend.ts", "utf8");
+const pend499 = new W.PendingLedger();
+let threw499 = 0;
+const budgetEnv499 = { uuid: "u499", METER: { idFromName: (n) => n, get: () => ({ fetch: async () => { threw499 += 1; throw new W.BudgetExhausted("sub"); } }) } };
+pend499.add("other499", 1024, 2048, true);
+await pend499.flush(budgetEnv499, true);
+eq("额度耗尽仍把账退回账本（数据不丢）", pend499.rows.size, 1);
+eq("额度耗尽不翻倍退避", pend499.intervalMs, 30000);
+ok("额度耗尽确实被抛出过（桩真的生效）", threw499 > 0, "否则这条断言在证明空气");
+ok("额度耗尽单独计数", pendSrc499.includes("pendBudget"), "与 pendFail 分开，否则「配额小」伪装成「DO 失败」");
+ok("额度耗尽单独识别", pendSrc499.includes("isBudgetExhausted(e)"), "AGENTS 第 5 条：不能当成坏腿");
+ok("额度耗尽也要回滚", pendSrc499.includes("outOfBudget += 1;"), "两种失败都要回滚，数据不丢");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
