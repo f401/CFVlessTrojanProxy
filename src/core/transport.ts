@@ -47,6 +47,24 @@ export interface ProbeTransport {
 
 // ---- 并入自 transport-tunnelfetch.ts ----
 /**
+ * 功能：把探测异常整理成一行可读文本（消息 + 堆栈前几帧）。
+ *
+ * 为什么需要它：`tunnelfetch` 是用户态实现，抛出来的东西经常只有一句
+ * 「Cannot read properties of null (reading 'identity')」—— 光看消息根本分不清是哪一层
+ * 的调用点（TLS 票据、握手、流封装都在一个包里），排障时只能再发一版专门打日志。
+ * 这里把堆栈前 4 帧拼在消息后面：400 字符以内，够定位，也不会把诊断响应撑爆。
+ * @param err 捕获到的异常（可能不是 Error）
+ * @param max 返回文本上限（字符）
+ * @returns 单行错误描述
+ */
+export function errWithStack(err: unknown, max = 240): string {
+  const text = err instanceof Error ? String(err) : String(err);
+  const stack = err instanceof Error && typeof err.stack === "string" ? err.stack.split("\n").slice(1, 4).join(" | ") : "";
+  const joined = stack ? text + " @" + stack : text;
+  return joined.replace(/\s+/g, " ").slice(0, max);
+}
+
+/**
  * 功能：用 `tunnelfetch`（userland TLS 1.3）做探测，能把 TCP 落到指定中继上。
  *
  * 为什么这个实现值钱：Worker 自己发 HTTPS 请求时用的是运行时出口，看得到的只是「运行时能不能
@@ -93,7 +111,7 @@ export class TunnelFetchTransport implements ProbeTransport {
     } catch (e) {
       // 超时之后那一半还在跑：不让它变成 unhandled rejection（1101 的老坑）
       if (work) void work.catch(() => {});
-      return { ok: false, err: String(e).slice(0, 220), ms: Date.now() - startedAt };
+      return { ok: false, err: errWithStack(e, 360), ms: Date.now() - startedAt };
     } finally {
       // 关闭也要吞异常：连接可能已经被超时那一半关掉了
       try {
@@ -141,7 +159,7 @@ export class GatewayFetchTransport implements ProbeTransport {
       return { ok: true, status, server, bytes: body.byteLength, head, ms: Date.now() - startedAt };
     } catch (e) {
       if (work) void work.catch(() => {});
-      return { ok: false, err: String(e).slice(0, 220), ms: Date.now() - startedAt };
+      return { ok: false, err: errWithStack(e, 360), ms: Date.now() - startedAt };
     }
   }
 }
