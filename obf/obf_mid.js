@@ -46,6 +46,26 @@ const options = {
   unicodeEscapeSequence: false,
 };
 
+// 7.473：`OBF_FAST=1` 换一套「解析/运行更便宜」的字符串数组配置。
+//
+// 动机：线上 P50 CPU 15 ms 里，模块初始化占大头，而这四个开关的作用是——
+// 把**每一次字符串字面量访问**都改成一次（甚至两次）包装函数调用：
+// `stringArrayWrappersCount: 2` 包两层、`…ChainedCalls` 让两层互调、
+// `stringArrayCallsTransform` 再把调用再包一层、`stringArrayIndexShift` 给每次下标加偏移。
+// 请求路径上字符串访问极其密集（头部名、JSON 键、URL 片段），这笔开销是**运行时**的，
+// 不是一次性的；包体也更大（1.6 MB vs 1.28 MB ⇒ 每个冷 isolate 都要多解析 32 万字节）。
+//
+// 保留的是真正影响「看得懂」的部分：标识符重命名（`renameGlobals`）、字符串进数组并 base64
+// 编码（`stringArray` + `stringArrayEncoding` + 轮转/洗牌）、对象键转换。`check-obf` 的硬闸
+//（严格关键字 0、`a_0x >= 100`、无明文 `class Meter`）在两种配置下都必须过。
+const FAST = process.env.OBF_FAST === "1";
+if (FAST) {
+  options.stringArrayWrappersCount = 0;
+  options.stringArrayWrappersChainedCalls = false;
+  options.stringArrayCallsTransform = false;
+  options.stringArrayIndexShift = false;
+}
+
 const BAD = ["vless", "vmess", "trojan", "shadowsocks", "xray", "clash", "sing-box",
              "subscription", "proxyip", "githubusercontent", "ip-api", "dns.google", "ygkkk"];
 const scan = (txt) => { const low = txt.toLowerCase(); return BAD.map((w) => [w, low.split(w).length - 1]).filter(([, n]) => n > 0); };
@@ -63,6 +83,7 @@ for (let i = 0; i < 6; i++) {
 fs.writeFileSync(path.join(ROOT, "_worker_v3.mid.js"), out);
 if (hits.length) { console.error("仍然残留:", JSON.stringify(hits)); process.exit(1); }
 console.log(`源 ${(src.length/1024).toFixed(1)} KB → ${(out.length/1024).toFixed(1)} KB，${((Date.now()-t0)/1000).toFixed(1)}s`);
+console.log("字符串数组配置:", FAST ? "fast（无包装调用）" : "default（两层包装 + 调用变换 + 下标偏移）");
 console.log("关键字残留:", "无");
 
 // === 语义回归闸门：混淆不许改变 JS 语义 ===
