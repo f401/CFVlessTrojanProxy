@@ -322,6 +322,15 @@ export const FIRST_BYTE_MS = 10000;
 export const FIRST_BYTE_RETRY_MS = 4000;
 
 /**
+ * 第二次及以后的中继补救跳的首字节上限，单位毫秒。
+ *
+ * 为什么还要再短：一路走到第二条中继时，客户端已经等过「直连空关闭 + 一条中继的 4 秒」；
+ * 7.460 线上那一类失败正是 4 秒 + 4 秒 ≈ 9–10 秒才收尾，撞上客户端耐心（客户端在 9.8 秒放弃，
+ * 而服务端 13.5 秒才等到第二条中继的首字节）。健康中继的首字节是 146–163 ms，2.5 秒仍留出 15 倍余量。
+ */
+export const FIRST_BYTE_RESCUE_MS = 2500;
+
+/**
  * 可选的请求超时信号：运行时没有 AbortSignal.timeout 时返回 undefined（不影响请求）。
  * 只用于 cron / 诊断这类「慢一点没关系、但不能无限挂」的外层 fetch。
  */
@@ -453,7 +462,7 @@ export function probeUrlOf(url: URL): string {
 // 1) 对外导出面不变（六十多个调用点零改动，「行为不变」由测试证明）；
 // 2) `VERSION` 仍然只有这一处真源（`doc-audit` 与发版脚本都读它）。
 
-export const VERSION = "7.460";
+export const VERSION = "7.461";
 
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。

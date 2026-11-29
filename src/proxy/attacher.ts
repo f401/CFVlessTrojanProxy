@@ -9,6 +9,7 @@ import {
   FIRST_BYTE_RETRY_MS,
   FIRST_UP_MS,
   FIRST_UP_RETRY_MS,
+  FIRST_BYTE_RESCUE_MS,
   closeQuietly,
   releaseAll,
   WS_OPEN,
@@ -69,6 +70,21 @@ export class Attacher {
   }
 
   /**
+   * 功能：算这一跳的「首字节看门狗」上限（预算随重试递减）。
+   *
+   * 为什么要有这条规则：看门狗是「这条腿还值不值得等」的唯一判据，而它必须跟客户端已经
+   * 等过的时间成反比 —— 第一跳给满 10 秒（含冷 DNS 与 TLS 握手），补救的第一条中继给 4 秒，
+   * 到第二条中继只剩 2.5 秒；否则组合起来必然撞上客户端耐心（7.460 实测：客户端 9.8 秒放弃，
+   * 而服务端 13.5 秒才等到第二条中继的首字节）。
+   * @param {Connection} conn 当前连接状态（读 `retried` 与 `pxTries`）
+   * @returns {number} 首字节上限，单位毫秒
+   */
+  private firstByteBudget(conn: Connection): number {
+    if (!conn.retried) return FIRST_BYTE_MS;
+    // pxTries 在每条 proxyip 候选被真正拨号前自增，所以 >= 2 就是「已经在第二条中继上」
+    return (conn.pxTries || 0) >= 2 ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS;
+  }
+  /**
    * 把已建立的 `sock` 挂到客户端 WS 上；0 字节关闭时按补救链继续，直到成功或放弃。
    */
   async run(o: AttachOpts, sock: Socket): Promise<void> {
@@ -93,7 +109,7 @@ export class Attacher {
 
     // 之后所有收尾都交给 onClose：这里只负责把这一跳接上，不再关心它怎么结束。
     // 看门狗上限跟着跳数走（补救跳 4 秒，理由见 FIRST_BYTE_RETRY_MS）。
-    pipeBack(sock, o.clientSocket, conn, async (gotData) => { await this.onClose(o, gotData); }, conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS);
+    pipeBack(sock, o.clientSocket, conn, async (gotData) => { await this.onClose(o, gotData); }, this.firstByteBudget(conn));
   }
 
   /**
