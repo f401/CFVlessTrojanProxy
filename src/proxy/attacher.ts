@@ -70,7 +70,7 @@ export class Attacher {
   }
 
   /**
-   * 功能：算这一跳的「首字节看门狗」上限（预算随重试递减）。
+   * 功能：算这一跳的「首字节看门狗」上限（按通道与重试次数递减）。
    *
    * 为什么要有这条规则：看门狗是「这条腿还值不值得等」的唯一判据，而它必须跟客户端已经
    * 等过的时间成反比 —— 第一跳给满 10 秒（含冷 DNS 与 TLS 握手），补救的第一条中继给 4 秒，
@@ -80,7 +80,9 @@ export class Attacher {
    * @returns {number} 首字节上限，单位毫秒
    */
   private firstByteBudget(conn: Connection): number {
-    if (!conn.retried) return FIRST_BYTE_MS;
+    // 直连腿（via 仍是默认的 direct）才给满 10 秒：它要自己做完 DNS 与 TLS 握手；
+    // 中继腿与 v6 腿都已经有一跳在客户端侧完成探路了，主机名在首包里，4 秒写不出下行就是黑洞。
+    if (conn.via === "direct") return FIRST_BYTE_MS;
     // pxTries 在每条 proxyip 候选被真正拨号前自增，所以 >= 2 就是「已经在第二条中继上」
     return (conn.pxTries || 0) >= 2 ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS;
   }

@@ -2019,7 +2019,7 @@ ok("ustall 已登记（否则计数会被静默丢掉）", srcState211.includes(
 ok("泵里改调 upWrite", srcSess211.includes("st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk))"));
 ok("泵里不再直接写 writer", srcSess211.includes("w.write(chunk)") === false);
 ok("首包写也走 upWrite", srcAtt211.includes("await conn.upWrite(payload, ") && srcAtt211.includes("_MS : FIRST_UP_MS);"));
-ok("补救跳的读等待比首跳短", srcAtt211.includes("if (!conn.retried) return FIRST_BYTE_MS;") && srcAtt211.includes("FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
+ok("补救跳的读等待比首跳短", srcAtt211.includes("if (conn.via === \"direct\") return FIRST_BYTE_MS;") && srcAtt211.includes("FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
 ok("首字节上限随重试递减", srcAtt211.includes("private firstByteBudget(conn: Connection): number") && srcAtt211.includes("this.firstByteBudget(conn)") && srcAtt211.includes("(conn.pxTries || 0) >= 2 ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
 ok("blackhole 的超时消息可辨认", srcConn211.includes("withTimeout(p, ms, \"up stall\")"));
 try {
