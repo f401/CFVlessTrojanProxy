@@ -3925,6 +3925,19 @@ ok("封锁环返回来源标记", dnSrc497.includes("return { rows: out, src: go
 ok("诊断响应带 ringSrc", dnSrc497.includes("ringSrc: ringBlk.src,"), "面板要能看出这次是没查、查失败还是真的空");
 ok("不再直接解 blk2", !dnSrc497.includes("jj.blk2"), "旧实现不判状态码");
 
+// [435] 7.498：中继族探测的失败要分类（DO 端点坏了 ≠ 中继连不上 ≠ 握手没回包）
+const famEnv498 = (respond) => ({ METER: { idFromName: (n) => n, get: () => ({ fetch: async () => respond() }) } });
+const rfSrc498 = fs.readFileSync("src/px/relay-family.ts", "utf8");
+ok("族探测有基础设施失败计数", W.COUNTER.keys.includes("famDoFail"), "端点坏了必须能与中继坏区分");
+ok("基础设施失败不冒充中继失败", rfSrc498.includes('if (out.why === "do-fail") return 0;'), "否则 famProbeFail 会替整段探测背锅");
+ok("sniff 带回失败分类", rfSrc498.includes("why: out.why"), "手动探测要能看出是哪一层坏的");
+eq("DO 5xx 记 do-fail", (await W.RELAY_FAMILY.sniff(famEnv498(() => new Response("boom", { status: 500 })), "1.1.1.1:443")).why, "do-fail");
+eq("中继没通记 relay-fail", (await W.RELAY_FAMILY.sniff(famEnv498(() => Response.json({ ok: false, err: "dial" })), "1.1.1.1:443")).why, "relay-fail");
+eq("握手没回包记 no-answer", (await W.RELAY_FAMILY.sniff(famEnv498(() => Response.json({ ok: true, status: 200, bytes: 0 })), "1.1.1.1:443")).why, "no-answer");
+const famOk498 = await W.RELAY_FAMILY.sniff(famEnv498(() => Response.json({ ok: true, status: 200, bytes: 14, head: "45.1.2.3 " })), "1.1.1.1:443");
+eq("正常回包记 ok", famOk498.why, "ok");
+eq("正常回包能判出族", famOk498.fam, 4);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

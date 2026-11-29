@@ -145,6 +145,9 @@ export class RelayFamilyProbe {
         const ip = splitRelay(key, 443)[0];
         if (!ip) return 0;
         const out = await this.probeViaDo(env, FAM_HOST, key);
+        // 基础设施失败已经在自己那一层记过 `famDoFail`：这里不再记 `famProbeFail`，
+        // 否则「探测这条链断了」会被算成「这批中继都是坏的」，排障会查错方向
+        if (out.why === "do-fail") return 0;
         if (out.status !== 200 || out.bytes <= 0) {
             // 探不到不算结论：可能是中继只肯转发 CF 托管站点、也可能是握手失败，两种都不该写成任何族
             cnt("famProbeFail");
@@ -173,27 +176,50 @@ export class RelayFamilyProbe {
      * @param key 中继键 `host:port`
      * @returns 族号与 DO 回包的三项原始字段（族号 0 = 回包不是纯地址字面量）
      */
-    async sniff(env: Env, key: string): Promise<{ fam: number; status: number; bytes: number; head: string }> {
+    async sniff(env: Env, key: string): Promise<{ fam: number; status: number; bytes: number; head: string; why: string }> {
         const out = await this.probeViaDo(env, FAM_HOST, key);
-        return { fam: familyOfText(out.head), status: out.status, bytes: out.bytes, head: out.head };
+        return { fam: familyOfText(out.head), status: out.status, bytes: out.bytes, head: out.head, why: out.why };
     }
 
     /**
      * 功能：借计量 DO 的 CPU 真做一次握手（Worker 请求里跑不完 userland TLS）。
+     *
+     * 为什么要把失败分类（7.498）：这里原来把「DO 端点坏了」「中继连不上」「握手没回包」
+     * 三种结局都揉成同一个空值，调用方只能统一记 `famProbeFail` —— 于是 `/meter/tf` 整段
+     * 挂掉时，仪表上看起来跟「这批中继都死了」一模一样，而真凶是中继探测整体没在工作。
+     * 现在用 `why` 把三种分开：`do-fail` 单独记 `famDoFail`，中继级失败仍记 `famProbeFail`。
      * @param env 环境变量
      * @param host 目标主机
      * @param key 中继键 `host:port`
-     * @returns 只保留判定要用的三项（status / bytes / head），失败一律给空值
+     * @returns 三项原始字段 + 失败分类（`ok` / `do-fail` / `relay-fail` / `no-answer`）
      */
-    private async probeViaDo(env: Env, host: string, key: string): Promise<{ status: number; bytes: number; head: string }> {
-        const empty = { status: 0, bytes: 0, head: "" };
+    private async probeViaDo(
+        env: Env,
+        host: string,
+        key: string,
+    ): Promise<{ status: number; bytes: number; head: string; why: "ok" | "do-fail" | "relay-fail" | "no-answer" }> {
+        const empty = { status: 0, bytes: 0, head: "", why: "do-fail" as const };
         try {
             const r = await doFetch(env, DO_PROBE_ID, `https://meter/tf?h=${encodeURIComponent(host)}&r=${encodeURIComponent(key)}`);
+            // 状态码先判：5xx / 404 的错误体也是合法 JSON，直接读字段会把「端点坏了」当成「中继没通」
+            if (!r.ok) {
+                cnt("famDoFail");
+                return empty;
+            }
             const body = (await r.json()) as { ok?: boolean; status?: number; bytes?: number; head?: string };
-            if (!r.ok || !body || body.ok === false) return empty;
-            return { status: Number(body.status) || 0, bytes: Number(body.bytes) || 0, head: String(body.head || "") };
+            if (!body) {
+                cnt("famDoFail");
+                return empty;
+            }
+            if (body.ok === false) return { status: 0, bytes: 0, head: "", why: "relay-fail" };
+            const status = Number(body.status) || 0;
+            const bytes = Number(body.bytes) || 0;
+            const head = String(body.head || "");
+            if (status !== 200 || bytes <= 0) return { status, bytes, head, why: "no-answer" };
+            return { status, bytes, head, why: "ok" };
         } catch {
-            // DO 不可达 / 回包不是 JSON：这一条算「没探到」，不写任何事实
+            // DO 不可达 / 回包不是 JSON：这一条算「基础设施失败」，与「中继连不上」分开记
+            cnt("famDoFail");
             return empty;
         }
     }
