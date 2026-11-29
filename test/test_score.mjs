@@ -3417,8 +3417,8 @@ await views.case320({ readView, ok });
 
   // 族探测接线：必须在 cron 的判定之前跑，否则选路读不到新事实
   const cron = fs.readFileSync("src/routes/cron.ts", "utf8");
-  ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(env)"));
-  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env)") < cron.indexOf("await tfbRound(env)"));
+  ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(env, gate)"));
+  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env, gate)") < cron.indexOf("await tfbRound(env)"));
   // 钉节点路径必须补 cf 事实，否则整页成功也记不进出口族
   const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   ok("钉节点分支写 cf 事实", fb.includes("stamp(o.conn, { cf: true })"));
@@ -3498,12 +3498,19 @@ await views.case320({ readView, ok });
   // 「探测 → 事实表 → 选路」通不通；而等来的结果还分不清「cron 没跑」和「跑了探不到」。
   const dbg = fs.readFileSync("src/routes/debug.ts", "utf8");
   ok("debug 有族探测手动入口", dbg.includes('url.searchParams.get("fam") !== "1"'));
-  ok("手动入口真的跑一轮探测", dbg.includes("RELAY_FAMILY.round(c.env)"));
+  ok("手动入口真的跑一轮探测", dbg.includes("RELAY_FAMILY.round(c.env, c.budget)"));
   // 7.450：族探测必须借 DO 的 CPU —— Worker 请求里 userland TLS 跑不完，
   // 之前直接在 Worker 里 probeTf，六条候选烧掉六个 connect() 却写不出任何事实
   const famSrc = fs.readFileSync("src/px/relay-family.ts", "utf8");
   ok("族探测把握手放进 DO", famSrc.includes("doFetch(env, DO_PROBE_ID") && famSrc.includes("https://meter/tf?h="));
   ok("族探测不再在 Worker 里直接 probeTf", famSrc.includes("probeTf(") === false);
+  // 7.466：明细（国家/网络类型）必须用**出口 IP 直连**去问，不能经中继 —— proxyip 中继只肯转发
+  // CF 托管站点，`ipwho.is` 不在 CF 后面，7.465 的 12 小时计数是 famDetailFail 10 / famDetail 0。
+  ok("明细不再经中继去问", famSrc.includes("probeViaDo(env, DETAIL_HOST") === false);
+  ok("明细用出口 IP 直连问归属", famSrc.includes("gate.fetch(") && famSrc.includes("encodeURIComponent(ip)"));
+  // 7.466：冷启动候选要跳过已判死的中继（池子里 85% 的公共 proxyip 早就死了，探它们纯烧 connect 名额）
+  ok("冷启动候选跳过判死中继", famSrc.includes("DEAD.isDead(h, now)"));
+  ok("探测链路全程带额度", dbg.includes("RELAY_FAMILY.probeOne(c.env, c.budget, one)"));
   // 7.454：补救链不能把「出口是 v6 的中继」当候选（x 这类 CF 托管站点必被拒），
   // 且补救跳的首包上限要比首跳短 —— 两跳各 8 秒就是 21 秒，正好撞上客户端耐心
   const fbSrc = fs.readFileSync("src/proxy/fallback.ts", "utf8");

@@ -108,7 +108,7 @@ async function cronOnce(env: Env): Promise<void> {
     // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
     try {
       // 学到 0 条有三种可能：存活表空、都已有结论、候选全连不上。三者都会让快照写不出来，所以要留痕
-      const famRound = await RELAY_FAMILY.round(env);
+      const famRound = await RELAY_FAMILY.round(env, gate);
       cnt("famRound", famRound.learned);
       if (famRound.tried && !famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`);
     } catch (e) {

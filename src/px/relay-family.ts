@@ -10,6 +10,8 @@ import { isCfIp } from "../core/net";
 import { NODE_MEMORY } from "../core/node-memory";
 import { splitRelay } from "../core/relay-addr";
 import { eachLimit } from "../core/util";
+import type { BudgetedIO } from "../core/budgeted-io";
+import { DEAD } from "../facts/deadfacts";
 import { EG, qualityCode } from "../facts/egfacts";
 import type { EgDetail } from "../facts/egfacts";
 import { IpKind } from "../core/enums";
@@ -91,11 +93,17 @@ export class RelayFamilyProbe {
         const rows = POOL_MEMORY.rows;
         const out: string[] = [];
         if (!rows.length) return out;
+        // 判定表按时间戳判过期，整轮只取一次时钟：同批候选的「死没死」必须用同一个判据
+        const now = Date.now();
         for (let i = 0; i < rows.length && out.length < FAM_BATCH; i++) {
             const row = rows[(this.coldAt + i) % rows.length];
             const h = String(row?.h || "");
             // CF 边缘地址（「优选 IP」那一类）探出来的是 CF 自己的出口，对「这条中继的族」没有信息量
             if (!h || isCfIp(h)) continue;
+            // 已被判死的中继不探：池子名单里混着大量早就死掉的公共 proxyip，7.465 的 12 小时计数是
+            // `famProbe` 66 次里 `famProbeFail` 62 次 —— 85% 的探测白烧 5 秒并占用 `connect()` 名额。
+            // 判定表（`DEAD`）是跨 isolate 的客观事实，用它筛候选不违反「统计不共享」。
+            if (DEAD.isDead(h, now)) continue;
             out.push(h + ":" + (Number(row?.p) || 443));
         }
         this.coldAt = (this.coldAt + FAM_BATCH) % rows.length;
@@ -105,10 +113,11 @@ export class RelayFamilyProbe {
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param env 环境变量（探测要借计量 DO 的 CPU 做真握手）
+     * @param gate 本轮额度（每条探到族的中继还要发一次直连子请求问明细）
      * @returns {Promise<{ tried: number; learned: number }>} 试了几条、真正学到几条
      *   （7.464 前只回「试了几条」，于是 6 条候选全失败时调用方以为「探了 6 条」，快照却一行都写不出来）
      */
-    async round(env: Env): Promise<{ tried: number; learned: number }> {
+    async round(env: Env, gate: BudgetedIO): Promise<{ tried: number; learned: number }> {
         // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
         const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
@@ -153,19 +162,20 @@ export class RelayFamilyProbe {
         // 试 6 条只成功 1 条是常态（线上 12 小时统计：famProbe 48 / famProbeFail 44）。
         let learned = 0;
         await eachLimit(todo, FAM_CONC, async (key) => {
-            const fam = await this.probeOne(env, key);
+            const fam = await this.probeOne(env, gate, key);
             if (fam) learned += 1;
         });
         return { tried: todo.length, learned };
     }
 
     /**
-     * 功能：问一条中继「你的出口是 v4 还是 v6」，成功就把答案写进事实表。
+     * 功能：问一条中继「你的出口是 v4 还是 v6」，成功就把答案（含国家/网络类型）写进事实表。
      * @param env 环境变量（真正握手的 DO 在这里）
+     * @param gate 本轮额度（出口明细那一步要发一次直连子请求）
      * @param key 中继键 `host:port`
      * @returns 4 / 6 / 0（0 = 没探到，事实保持未知）
      */
-    async probeOne(env: Env, key: string): Promise<number> {
+    async probeOne(env: Env, gate: BudgetedIO, key: string): Promise<number> {
         const ip = splitRelay(key, 443)[0];
         if (!ip) return 0;
         const out = await this.probeViaDo(env, FAM_HOST, key);
@@ -179,9 +189,9 @@ export class RelayFamilyProbe {
             cnt("famProbeFail");
             return 0;
         }
-        // 同一次拨号顺带把国家/网络类型取回来：多花一次请求，但只有一次 `connect()`，
-        // 而这两项恰好是面板「质量」列与 `?rg=` 现在唯一的可靠来源（isolate 内存那份进程一换就空）。
-        const det = await this.probeDetail(env, key);
+        // 换一个信息源问国家/网络类型：**用出口 IP 直连问**，不再经中继（中继只肯转发 CF 托管站点，
+        // 经它问 `ipwho.is` 从来都是失败，7.465 的 12 小时计数就是 10/10 失败）。
+        const det = await this.probeDetail(gate, out.head.trim() || ip);
         EG.observe(ip, fam, det);
         // 两个计数必须写成字面量调用：接线扫描只认 cnt("名字") 的写法，三元里的名字会被判成「登记了但没人写」
         if (fam === 6) cnt("famV6");
@@ -223,33 +233,44 @@ export class RelayFamilyProbe {
     }
 
     /**
-     * 功能：经过同一条中继问一次「这个出口是谁」，取回国家与网络类型。
-     * 为什么国家与族要分两次请求：`icanhazip` 只回地址（族），`ipwho.is` 回 JSON（国家/ISP）；
-     * 两者都走 TLS 1.3 的 CF 友好站点，且都不需要密钥（免费计划里第三条约束是子请求预算）。
+     * 功能：拿**出口 IP** 直接问国家与网络类型（不再经中继）。
+     * 为什么不能经中继：proxyip 中继只肯转发 CF 托管站点（7.413 实测：让中继直连 gstatic /
+     * github 全是 `SSL alert number 40`），而 `ipwho.is` 不在 CF 后面 —— 线上 7.465 的 12 小时
+     * 计数是 `famProbeFail` 62 / `famV4` 5 / `famV6` 5 / `famDetailFail` 10、`famDetail` 0，
+     * 也就是**每一条探到族的中继，明细都必然拿不到**。现在改成「拿到出口 IP 之后由 Worker
+     * 自己直连问这个 IP 的归属」：一次直连子请求，不占 DO 的 CPU，也不依赖中继的转发策略。
      * 失败一律返回空对象：明细是**加分项**，拿不到不影响族事实落库。
-     * @param env 环境变量（握手同样在 DO 里做）
-     * @param key 中继键 `host:port`
-     * @returns {EgDetail} 出口明细（可能为空对象）
+     * @param gate 本轮额度（明细是一次真子请求，必须经 `BudgetedIO` 记账）
+     * @param ip 中继出口 IP（`probeOne` 刚从中继回包里拿到的那个）
+     * @returns {Promise<EgDetail>} 出口明细（可能为空对象）
      */
-    private async probeDetail(env: Env, key: string): Promise<EgDetail> {
+    private async probeDetail(gate: BudgetedIO, ip: string): Promise<EgDetail> {
         const empty: EgDetail = {};
-        const out = await this.probeViaDo(env, DETAIL_HOST, key);
-        if (out.status !== 200 || out.bytes <= 0) {
+        if (!ip) return empty;
+        let text = "";
+        try {
+            const resp = await gate.fetch(`https://${DETAIL_HOST}/${encodeURIComponent(ip)}`);
+            if (!resp.ok) {
+                cnt("famDetailFail");
+                return empty;
+            }
+            text = await resp.text();
+        } catch {
+            // 直连也可能被本机网络/DNS 卡住：明细是加分项，失败不该影响族事实
             cnt("famDetailFail");
             return empty;
         }
         // 回包可能带 BOM 或前导空白：跳过所有空白字符，从第一个非空白字符（也就是左花括号）开始解析
-        const body = String(out.head || "");
-        const at = body.search(/\S/);
+        const at = text.search(/\S/);
         if (at < 0) {
             cnt("famDetailFail");
             return empty;
         }
         let json: { success?: boolean; ip?: string; country_code?: string; connection?: { isp?: string; org?: string } };
         try {
-            json = JSON.parse(body.slice(at)) as typeof json;
+            json = JSON.parse(text.slice(at)) as typeof json;
         } catch {
-            // 回包被中继截断（预算 5 秒）时 JSON 不完整：这是常态，不是异常
+            // 回包不是 JSON（限流页/HTML 错误页）：按「没拿到明细」处理，不写任何推断
             cnt("famDetailFail");
             return empty;
         }

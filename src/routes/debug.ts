@@ -89,7 +89,7 @@ export class DebugActions {
       let err = "";
       try {
         sniff = await RELAY_FAMILY.sniff(c.env, one);
-        fam = await RELAY_FAMILY.probeOne(c.env, one);
+        fam = await RELAY_FAMILY.probeOne(c.env, c.budget, one);
       } catch (e) {
         err = errMsg(e);
       }
@@ -106,7 +106,7 @@ export class DebugActions {
       // 于是探测 0 条、真实原因（池子没读进来）在响应里完全看不出来。这个入口本来就是慢速管理路径，
       // 直接给它 6 秒，并把池子行数一起回出去。
       await withTimeout(ensurePool(c.env), 6000).catch(() => 0);
-      const famRound = await RELAY_FAMILY.round(c.env);
+      const famRound = await RELAY_FAMILY.round(c.env, c.budget);
       tried = famRound.tried;
       probed = famRound.learned;
     } catch (e) {
