@@ -3728,6 +3728,21 @@ const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
   }
   ok("镜像写失败不让保存报错", threw477 === false);
 }
+// 7.478：静默吞错的几处后台/入口路径改成可观测
+{
+  const cron478 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  ok("cron 里没有空 catch", (cron478.match(/catch \(e\) \{\}/g) || []).length === 0);
+  ok("待上报刷失败有计数", cron478.includes('cnt("pendFlushFail")') && cron478.includes("pend flush:"));
+  ok("用量轮失败有计数", cron478.includes('cnt("usageRunFail")') && cron478.includes("usage run:"));
+  ok("快照轮失败有计数", cron478.includes('cnt("snapRunFail")') && cron478.includes("snap run:"));
+  const meter478 = fs.readFileSync("src/store/meter.ts", "utf8");
+  ok("老布局迁移失败有计数", meter478.includes('cnt("meterMigrateFail")'));
+  const sess478 = fs.readFileSync("src/proxy/session.ts", "utf8");
+  ok("二进制帧类型设不上有计数", sess478.includes('cnt("binaryTypeFail")'));
+  for (const k of ["pendFlushFail", "usageRunFail", "snapRunFail", "meterMigrateFail", "binaryTypeFail"]) {
+    ok(`计数键已登记 ${k}`, W.COUNTER.keys.includes(k));
+  }
+}
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

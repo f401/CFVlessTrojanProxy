@@ -115,7 +115,11 @@ export class Meter {
         try {
           await this.save();
           for (const k of ["c", "e", "s", "g"]) await this.state.storage.delete(k);
-        } catch (e) {}
+        } catch (e) {
+          // 迁移写失败：老键还在（删除在同一段里、只有 save 成功才会执行），下次启动会再试；
+          // 但必须留痕，否则「用量在迁移后回到 0」看起来像账本错了而不是迁移没成（7.478）
+          cnt("meterMigrateFail");
+        }
         // 老布局的分片同样要读：从 7.218 起事实表可能只存在于 f1/f2/f3 里
         await this.loadShards();
       }

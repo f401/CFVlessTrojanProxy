@@ -159,7 +159,11 @@ async function cronOnce(env: Env): Promise<void> {
   // 定时持久化的唯一入口：每轮 cron 最多各写 1 次
   try {
     await PEND.flush(env, true, plan.pend);
-  } catch (e) {}
+  } catch (e) {
+    // 待上报账本刷不出去 = 用量/事实一直堆在内存里等下一轮，静默吞掉就没人知道它卡了（7.478）
+    cnt("pendFlushFail");
+    logErr(`pend flush: ${errMsg(e)}`);
+  }
   // cronScan 内部已经落过一次 seed（且自带 55 分钟节流），这里只补写脏数据
   try {
     if (NODE_MEMORY.statisticsDirty) {
@@ -171,7 +175,11 @@ async function cronOnce(env: Env): Promise<void> {
         logErr(`seed write: ${fx.err || "unknown"}`);
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    // flushPx 本身只用返回值报错；能走到这里说明是异常（例如 seed 文档结构损坏）
+    cnt("seedWriteFail");
+    logErr(`seed flush: ${errMsg(e)}`);
+  }
   try {
     // 先把快照续回 DO（重建脚本后不会从 0 开始），再写新快照。
     // 用户一多时 50 个 /set 同时飞出去会把 cron 的 CPU 拉满，限 8 并发。
@@ -192,10 +200,18 @@ async function cronOnce(env: Env): Promise<void> {
     // 这些用户的历史用量整份抹掉，宁可这一轮不写
     if (users.ok !== false) await usageSnapWrite(env, users.list, plan.snap, snap);
     else cnt("snapUsersFail"); // 用户表读失败 → 这轮不写快照（防抹掉用量），但要能看见
-  } catch (e) {}
+  } catch (e) {
+    // 这一块是「续回用量 + 写灾备快照」：抛错时快照与恢复都停了，必须留痕（7.478）
+    cnt("usageRunFail");
+    logErr(`usage run: ${errMsg(e)}`);
+  }
   // 不传 force：让 flushSnap 走「1h/2h + 全局 45 分钟闸门」的节奏
   try {
     await flushSnap(env);
-  } catch (e) {}
+  } catch (e) {
+    // commitSnap 内部已按写失败计过数；能抛到这里的多是读快照/解封失败，同样不能静默
+    cnt("snapRunFail");
+    logErr(`snap run: ${errMsg(e)}`);
+  }
 }
 

@@ -74,10 +74,9 @@ export class ProxySession {
     this.clientWS = clientWS;
     this.serverWS = serverWS;
     serverWS.accept();
-    // 新版兼容日期下 message 事件默认给 Blob：不设这行会让二进制帧被 toU8() 当空数组丢掉（→ 400 / SSLError）
     try {
       serverWS.binaryType = "arraybuffer";
-    } catch (e) {}
+    } catch (e) { cnt("binaryTypeFail"); /* Blob ⇒ toU8 当空数组 ⇒ 400/SSLError，必须可见 */ }
 
     const q = this.queryParams();
     this.ipTag = (q.get("ip") || "").slice(0, 48); // 标签只用于统计，别让超长 ?ip= 把快照撑大
