@@ -1,11 +1,13 @@
-import { secretPwd, enc, sha224Bytes, toHex } from "../core/util";
+import { secretPwd, enc, sha224Bytes, toHex, VERSION } from "../core/util";
 /**
  * 用户表：**唯一权威副本在计量 DO 里**（7.483 起没有任何 KV 副本）。
  *
  * 为什么单独一个文件：这里回答的是「表从哪来、怎么和 env 合并、怎么写回」，
  * 与 `protocol.ts` 的「线上字节格式怎么解析」是两件事；混在一起时 protocol.ts 会撞 560 行上限。
  */
+import { cnt } from "../core/counter";
 import { doFetch } from "../store/meter-client";
+import { seal, unseal } from "../store/crypto";
 
 
 /**
@@ -13,6 +15,133 @@ import { doFetch } from "../store/meter-client";
  * 下一个请求立刻再试，不会因 TTL 未到而长期停在旧表。
  */
 export const USERS_TTL = 300000;
+
+/**
+ * 用户表在**机房缓存**里的存活时间（秒）。
+ *
+ * 为什么要有它：`loadUsers` 是每条代理连接都要走的鉴权输入，线上约 1.3 万次 DO 读/天全部来自这里。
+ * 机房缓存（Cache API）是机房级的，isolate 被回收也不丢，同一机房内的并发连接可以共用一次读。
+ * 1 秒的陈旧窗口对「面板增删用户」这种人工操作等价于立刻生效，且 `saveUsers` 之后会主动删掉本机房那份。
+ * 想要零窗口：把环境变量 `usersTtl` 设成 `0`，此时一次缓存都不查（回到每连接一次 DO 读）。
+ */
+export const USERS_CACHE_TTL = 1;
+
+/** Cache API 的最小接口：Node 测试环境没有 `caches`，一律回源 DO */
+interface UsersCacheLike {
+  /**
+   * 功能：按键取缓存响应。
+   * @param req 缓存键（由 `usersCacheUrl` 包成 Request）
+   * @returns 命中的响应；未命中为 `undefined`
+   */
+  match(req: Request): Promise<Response | undefined>;
+  /**
+   * 功能：写入缓存响应。
+   * @param req 缓存键
+   * @param resp 要缓存的响应（正文是密封串）
+   * @returns 无
+   */
+  put(req: Request, resp: Response): Promise<void>;
+  /**
+   * 功能：删掉一个键（保存后立刻失效用）。
+   * @param req 缓存键
+   * @returns 是否删掉了
+   */
+  delete?(req: Request): Promise<boolean>;
+}
+
+/**
+ * 功能：缓存键（带脚本版本，部署换版本即整体换键，不需要逐个删）。
+ * @returns {string} 形如 `https://kv-edge.local/users/7.484` 的键
+ */
+function usersCacheUrl(): string {
+  // 用 https 形态是为了能包成 Request：Cache API 只认 URL/Request 作为键
+  return "https://kv-edge.local/users/" + VERSION;
+}
+
+/**
+ * 功能：取机房缓存句柄；运行时没有 Cache API 时返回 null（调用方一律回源）。
+ * @returns {object | null} 缓存句柄或 null
+ */
+function usersCache(): UsersCacheLike | null {
+  // `caches.default` 只在 Worker 运行时存在；Node 单测里是 undefined
+  const box = (globalThis as unknown as { caches?: { default?: UsersCacheLike } }).caches;
+  const cache = box && box.default;
+  if (!cache || typeof cache.match !== "function" || typeof cache.put !== "function") return null;
+  return cache;
+}
+
+/**
+ * 功能：这一次读要不要用缓存、多久算新鲜。
+ * @param env Worker 环境
+ * @returns {number} 秒数；`0` 表示关闭缓存（零陈旧窗口）
+ */
+function usersCacheTtl(env: Env): number {
+  // `usersTtl=0` 是「零窗口」开关：面板改完必须立刻生效时用它，代价是恢复每连接一次 DO 读
+  const raw = String(env.usersTtl ?? "").trim();
+  if (!raw) return USERS_CACHE_TTL;
+  const sec = Number(raw);
+  // 非法值一律按默认处理：配置写错不该让鉴权路径报错
+  if (!Number.isFinite(sec) || sec < 0) return USERS_CACHE_TTL;
+  return sec;
+}
+
+/**
+ * 功能：从机房缓存取用户表（存的是密封串，解不开就当没命中）。
+ * @param env Worker 环境
+ * @param cache 缓存句柄
+ * @param ttl 新鲜秒数
+ * @returns 命中的表与版本号；未命中/已过期返回 null
+ */
+async function usersCached(env: Env, cache: UsersCacheLike, ttl: number): Promise<{ ver: number; users: UserRec[] } | null> {
+  const hit = await cache.match(new Request(usersCacheUrl()));
+  if (!hit) return null;
+  // 年龄自己判：Cache API 会按 s-maxage 淘汰，但我们要的是「比 TTL 更旧就别用」
+  const at = Number(hit.headers.get("x-edged-at") || 0);
+  if (!at || Date.now() - at > ttl * 1000) return null;
+  try {
+    // `unseal` 对没加密的串会直接 JSON.parse，所以有 kek / 没 kek 两种存法都能读回同一个对象
+    const body = await unseal<{ ver?: number; users?: UserRec[] }>(env, await hit.text());
+    // 结构不对宁可回源：缓存里的东西不可能是权威，读坏了不该让整条鉴权路径失败
+    if (!body || !Array.isArray(body.users)) return null;
+    return { ver: Number(body.ver) || 1, users: body.users };
+  } catch {
+    // 解不开（换过 kek / 结构变了）：当作没命中，下一次直接回源
+    return null;
+  }
+}
+
+/**
+ * 功能：把刚读到的用户表写进机房缓存（先密封，缓存里不落明文密码）。
+ * @param env Worker 环境
+ * @param cache 缓存句柄
+ * @param body DO 回的表与版本号
+ * @returns {Promise<void>} 无
+ */
+async function usersCachedStore(env: Env, cache: UsersCacheLike, body: { ver: number; users: UserRec[] }): Promise<void> {
+  const sealed = await seal(env, JSON.stringify({ ver: body.ver, users: body.users }));
+  // `x-edged-at` 是我们自己的年龄标记：Cache API 的 `age` 头在 Workers 里不可靠
+  const resp = new Response(sealed, { headers: { "content-type": "text/plain", "x-edged-at": String(Date.now()) } });
+  await cache.put(new Request(usersCacheUrl()), resp);
+}
+
+/**
+ * 功能：删掉本机房的用户表缓存（保存成功后立刻生效；跨机房最坏等一个 TTL）。
+ * @param env Worker 环境
+ * @returns {Promise<void>} 无
+ */
+export async function usersCacheDrop(env: Env): Promise<void> {
+  const cache = usersCache();
+  if (!cache || !cache.delete) return;
+  // `usersTtl=0` 时缓存从来没写过，不必删
+  if (usersCacheTtl(env) <= 0) return;
+  try {
+    await cache.delete(new Request(usersCacheUrl()));
+  } catch {
+    // 删不掉只会让本机房多陈旧 ≤ttl 秒，不影响正确性，但要留下痕迹
+    cnt("usersCacheFail");
+  }
+}
+
 
 
 export const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -237,14 +366,42 @@ export async function loadUsers(env: Env): Promise<Auth> {
     // 没有 DO 绑定（本地测试桩 / 老部署）：托管表视为不可读，env 用户仍然可用
     readOk = false;
   } else {
-    try {
-      const resp = await doFetch(env, "users", "https://meter/users");
-      const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
-      if (resp.ok && body && body.ok && Array.isArray(body.users)) managed = body.users;
-      else readOk = false;
-    } catch (e) {
-      // DO 抖动不等于「没有用户」：标 readOk=false，下面用上一份表兜底，面板据此拒绝写
-      readOk = false;
+    const cache = usersCache();
+    const ttl = usersCacheTtl(env);
+    let cached: { ver: number; users: UserRec[] } | null = null;
+    if (cache && ttl > 0) {
+      try {
+        cached = await usersCached(env, cache, ttl);
+      } catch {
+        // 缓存读异常不影响权威路径：记一笔，当作没命中
+        cnt("usersCacheFail");
+        cached = null;
+      }
+    }
+    if (cached) {
+      // 命中：本机房刚才已经问过 DO，省掉这次往返（TTL 决定最多差几秒）
+      cnt("usersCacheHit");
+      managed = cached.users;
+    } else {
+      if (cache && ttl > 0) cnt("usersCacheMiss");
+      try {
+        const resp = await doFetch(env, "users", "https://meter/users");
+        const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
+        if (resp.ok && body && body.ok && Array.isArray(body.users)) {
+          managed = body.users;
+          // 写回缓存顺手失败只影响命中率，不影响这次读的结果
+          if (cache && ttl > 0) {
+            try {
+              await usersCachedStore(env, cache, { ver: Number(body.ver) || 1, users: body.users });
+            } catch {
+              cnt("usersCacheFail");
+            }
+          }
+        } else readOk = false;
+      } catch (e) {
+        // DO 抖动不等于「没有用户」：标 readOk=false，下面用上一份表兜底，面板据此拒绝写
+        readOk = false;
+      }
     }
   }
   if (!readOk && USERS.v && prevSig === sig) {
@@ -266,7 +423,7 @@ export async function loadUsers(env: Env): Promise<Auth> {
 }
 
 /**
- * 清空用户表缓存，使下一次 loadUsers 重新读 KV（面板改完立刻生效）。
+ * 清空用户表的兜底缓存，使下一次 loadUsers 重新问 DO（面板改完立刻生效）。
  * @returns {void}
  */
 export function invalidateUsers() {
@@ -311,4 +468,6 @@ export async function saveUsers(env: Env, list: UserRec[]) {
   if (!body || !body.ok) throw new Error("users DO write rejected");
   // 请求白跑一次 DO 往返（保存后的第一个请求仍然要重新问 DO 才能确认没别的 isolate 改过）
   USERS.invalidate();
+  // 机房缓存也要立刻删：否则本机房其余 isolate 在 TTL 内仍会用旧表鉴权
+  await usersCacheDrop(env);
 }

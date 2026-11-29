@@ -3751,6 +3751,47 @@ const restoreBody = snapSrc482.slice(snapSrc482.indexOf("export async function r
 eq("续回用量的两条失败出口都计数", (restoreBody.match(/cnt\("restoreFail"\)/g) || []).length, 2);
 ok("计数键已登记", W.COUNTER.keys.includes("restoreFail"), "check-wire 要求登记后才能写入");
 
+// [423] 7.484：用户表机房缓存（1 秒 TTL）与保存后立即失效
+const usersSrc484 = fs.readFileSync("src/proxy/users.ts", "utf8");
+ok("缓存 TTL 默认一秒", usersSrc484.includes("export const USERS_CACHE_TTL = 1;"), "默认必须是 1 秒");
+ok("缓存键带脚本版本", usersSrc484.includes('"https://kv-edge.local/users/" + VERSION'), "部署换版本即换键");
+ok("保存后删掉本机房缓存", usersSrc484.includes("await usersCacheDrop(env);"), "saveUsers 必须让本机房立刻失效");
+ok("缓存三路计数已登记", ["usersCacheHit", "usersCacheMiss", "usersCacheFail"].every((k) => W.COUNTER.keys.includes(k)), "check-wire 要求登记后才能写");
+// 行为：注入假 Cache API，两次 loadUsers 只能问一次 DO；保存后必须重新问
+const cacheBox = new Map();
+globalThis.caches = {
+  default: {
+    match: async (req) => cacheBox.get(String(req.url)),
+    put: async (req, resp) => {
+      cacheBox.set(String(req.url), new Response(await resp.text(), { headers: resp.headers }));
+    },
+    delete: async (req) => cacheBox.delete(String(req.url)),
+  },
+};
+let doReads = 0;
+const managedRow = { id: "33333333-3333-4333-8333-333333333333", pwd: "p3", note: "n3", enabled: true, managed: true };
+const usersEnv = {
+  uuid: "11111111-1111-4111-8111-111111111111",
+  METER: {
+    idFromName: () => ({}),
+    get: () => ({
+      fetch: async (url) => {
+        // 只数「读用户表」的往返：保存走的是 /meter/usu，不该算进命中率
+        if (String(url).endsWith("/users")) doReads += 1;
+        return new Response(JSON.stringify({ ok: true, ver: 3, users: [managedRow] }), { status: 200 });
+      },
+    }),
+  },
+};
+const firstLoad = await W.loadUsers(usersEnv);
+await W.loadUsers(usersEnv);
+eq("第二次读命中机房缓存", doReads, 1);
+ok("缓存命中的表仍然可用", firstLoad.list.some((x) => x.id === managedRow.id), "托管用户必须在结果里");
+await W.saveUsers(usersEnv, [{ ...managedRow }]);
+await W.loadUsers(usersEnv);
+eq("保存后必须重新问 DO", doReads, 2);
+delete globalThis.caches;
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

@@ -34,6 +34,11 @@ interface Env {
   STATS: KVNamespace;
   METER: DurableObjectNamespace;
   kek?: string;
+  /**
+   * 用户表在机房缓存里的存活秒数（缺省 1）。设 `0` 关闭缓存 ⇒ 每条连接都读一次计量 DO（零陈旧窗口）。
+   * 单位是秒，允许小数会被截断；非法值按缺省处理。
+   */
+  usersTtl?: string;
 
   // —— 付费计划/自建调优（免费计划不用配）——
   /**

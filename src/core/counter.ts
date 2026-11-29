@@ -108,6 +108,9 @@ export class Counter {
     
   "usersSaveBig",
   "usersSaveFail",
+  "usersCacheHit",
+  "usersCacheMiss",
+  "usersCacheFail",
   "pendFlushFail",
   "seedMarkFail",
   "poolAnchorFail",
