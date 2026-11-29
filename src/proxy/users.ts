@@ -242,13 +242,22 @@ export async function loadUsers(env: Env): Promise<Auth> {
   } else {
     // 慢路径：先问 DO（权威副本 + 版本号），DO 不可达才回落 KV 镜像
     let fromDo: UserRec[] | null = null;
+    // DO 可达、但这张表**从没被写过**（版本号 0）：那不是「权威表是空的」，
+    // 而是「权威表还没初始化」。脚本重建（522 的常规恢复手段）之后就是这个状态，
+    // 若把它当权威空表，所有托管用户会在升级瞬间一起消失。
+    let doVirgin = false;
     if (env.METER) {
       try {
         const resp = await doFetch(env, "users", "https://meter/users");
         const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
         if (resp.ok && body && body.ok && Array.isArray(body.users)) {
-          fromDo = body.users;
-          USERS_TABLE.take(body.users, Number(body.ver) || 0, sig);
+          const ver = Number(body.ver) || 0;
+          if (ver >= 1) {
+            fromDo = body.users;
+            USERS_TABLE.take(body.users, ver, sig);
+          } else {
+            doVirgin = true;
+          }
         }
       } catch (e) {
         // DO 抖动不等于"没有用户"：下面还有 KV 镜像，再不行才用旧表兜底
@@ -262,6 +271,9 @@ export async function loadUsers(env: Env): Promise<Auth> {
         // 拿「只含 env 变量的 sig」当正向缓存键的老 bug 在这里已经不可能复现 ——
         // 托管用户的变化由 DO 的版本号与 30 秒闸门共同保证，签名不参与命中判断。
         managed = (await kvGetStrict<UserRec[]>(env, "users")) || [];
+        // 迁移写穿：权威表还没初始化而镜像里有托管用户 ⇒ 用镜像把它初始化一次。
+        // 这样老部署升级上来、或 DO 被重建之后，第一个读到镜像的 isolate 就把表搬回去了。
+        if (doVirgin && managed.length) await seedUsersDo(env, managed, sig);
       } catch (e) {
         // KV 抖动不等于"没有用户"：有旧缓存就继续用，别让所有托管用户被踢下线
         readOk = false;
@@ -294,6 +306,34 @@ export async function loadUsers(env: Env): Promise<Auth> {
 export function invalidateUsers() {
   USERS.invalidate();
   USERS_TABLE.invalidate();
+}
+
+/**
+ * 功能：把 KV 镜像里的托管用户写进计量 DO，完成「权威表初始化」。
+ *
+ * 为什么读路径也要写：7.468 把用户表搬进 DO 之后，DO 里的表是空的（版本号 0），
+ * 而 worker 侧却把「空表」当权威 ⇒ 升级/重建后的第一次读会把托管用户判成不存在。
+ * 这一条写穿只在「DO 从未写过」时发生，成功后版本号 ≥ 1，下一次读就走权威路径。
+ * @param env Worker 环境
+ * @param rows KV 镜像里的托管用户
+ * @param sig 当前 env 签名（写成功后本地副本立刻可用）
+ * @returns {Promise<void>} 失败静默：下一次请求还会看到版本号 0，再试一遍
+ */
+async function seedUsersDo(env: Env, rows: Partial<UserRec>[], sig: string): Promise<void> {
+  if (!env.METER) return;
+  try {
+    const resp = await doFetch(env, "users", "https://meter/usu", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ users: rows }),
+    });
+    if (!resp.ok) return;
+    const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number } | null;
+    // 只有 DO 真的收下了才让本地副本生效：否则副本会替一个「没写成的表」做担保
+    if (body && body.ok) USERS_TABLE.take(rows, Number(body.ver) || 1, sig);
+  } catch (e) {
+    // 写穿失败不影响本次读取（已按镜像装配好），只是下次还要再试
+  }
 }
 
 /**

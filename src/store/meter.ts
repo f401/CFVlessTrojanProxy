@@ -148,7 +148,10 @@ export class Meter {
    */
   async replaceUsers(list: UserRec[]): Promise<number> {
     this.users = Array.isArray(list) ? list : [];
-    this.usersVer += 1;
+    // 版本号从 1 起：`0` 留给「这份 DO 从来没写过用户表」，读取方据此区分
+    // 「权威表是空的」与「权威表还没初始化」—— 后者必须回落 KV 镜像，否则
+    // 脚本重建（522 恢复的常规手段）之后所有托管用户会一起消失。
+    this.usersVer = Math.max(1, this.usersVer + 1);
     await this.state.storage.put("u", await seal(this.env, this.users));
     await this.state.storage.put("uv", this.usersVer);
     return this.usersVer;

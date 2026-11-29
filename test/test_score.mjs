@@ -3584,6 +3584,20 @@ ok("写用户表先 DO 后 KV 镜像", usersSrc.indexOf("https://meter/usu") < u
 ok("DO 有用户表读写端点", meterSrc.includes('endsWith("/users")') && meterSrc.includes('endsWith("/usu")'));
 ok("事实同步捎带用户表版本号", meterSrc.includes("uv: this.users.usersVersion()"));
 ok("版本号变大就让本地副本失效", tableSrc.includes("observe(ver: number)") && tableSrc.includes("ver > this.ver"));
+// 7.469：空表 ≠ 权威表（脚本重建后 DO 里版本号 0），以及「按版本监听」必须真的有人听
+const syncSrc = fs.readFileSync("src/store/verdictsync.ts", "utf8");
+const ut = new W.UsersTable();
+ut.take([{ id: "u1" }], 5, "sig469");
+ok("副本在版本号未变时可用", ut.fresh("sig469", 30000) !== null);
+ut.observe(6);
+ok("听到更大的版本号就让副本失效", ut.fresh("sig469", 30000) === null);
+ut.take([{ id: "u1" }], 6, "sig469");
+ut.observe(5);
+ok("更旧的版本号不打扰副本", ut.fresh("sig469", 30000) !== null);
+ok("事实同步真的听用户表版本号", syncSrc.includes("USERS_TABLE.observe(Number(jj.uv))"));
+ok("DO 说没写过就别当权威空表", usersSrc.includes("doVirgin") && usersSrc.includes("ver >= 1"));
+ok("迁移写穿用镜像初始化 DO", usersSrc.includes("seedUsersDo(env, managed, sig)"));
+ok("DO 用户表版本号从 1 起", meterSrc.includes("Math.max(1, this.usersVer + 1)"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
