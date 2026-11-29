@@ -6,7 +6,7 @@ import { errMsg } from "../core/util";
 
 import { SEED_WRITE_GAP } from "../core/const";
 import { PX_TTL, SEED_KEY, SEED_MAX, SEED_READ_MS, SEED_VER } from "./const";
-import { cntDelta, cntUnsend } from "../core/counter";
+import { cnt, cntDelta, cntUnsend } from "../core/counter";
 import { costOf } from "../nodes/score";
 import { splitRelay } from "../core/relay-addr";
 import { kvGetStrictCached, kvSet } from "../store/index";
@@ -257,12 +257,33 @@ export class SeedStore {
 /** seed 表本地状态的进程内唯一实例 */
 export const SEED_STORE = new SeedStore();
 
-/** 变化驱动的落盘节流：90 分钟地板，避免每条连接都打 KV */
+/**
+ * 变化驱动的落盘节流：90 分钟地板，避免每条连接都打 KV。
+ *
+ * 7.479：写失败不能把本地节流基线一起推进 —— 那样下一次尝试要再等满 `SEED_WRITE_GAP`，
+ * 新探到的节点会在这 90 分钟里从共享名单里「消失」，而且没有任何痕迹（`write()` 的失败
+ * 只回到调用方，`markSeedDirty` 是即发即忘的）。失败时把基线退回 60 秒前：
+ * 既不会每个连接都重试，也不会把一个抖动放大成 90 分钟的缺席。
+ * @param env Worker 环境
+ * @returns 无
+ */
 export function markSeedDirty(env: Env) {
   if (!env || !env.STATS) return;
   const last = Math.max(SEED_STORE.nodeWrittenAt, SEED_STORE.document.ts || 0);
   if (Date.now() - last < SEED_WRITE_GAP) return;
-  SEED_STORE.nodeWrittenAt = Date.now();
-  SEED_STORE.write(env).catch(() => {});
+  const stamp = Date.now();
+  // 先占坑：同一 isolate 里并发调用时只让第一条真的去写（write() 不是单飞）
+  SEED_STORE.nodeWrittenAt = stamp;
+  const give = (): void => {
+    // 只在「还是自己那次占坑」时回退：期间若已有成功写入推进了基线，不能把它拉回去
+    if (SEED_STORE.nodeWrittenAt === stamp) SEED_STORE.nodeWrittenAt = stamp - 60000;
+    cnt("seedMarkFail");
+  };
+  SEED_STORE.write(env)
+    .then((r) => {
+      if (r && r.ok) return;
+      give();
+    })
+    .catch(give);
 }
 

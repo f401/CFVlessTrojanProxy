@@ -1,4 +1,5 @@
 import { ISOLATE } from "../core/state";
+import { cnt } from "../core/counter";
 import { SELECTION_MEMORY } from "./selection-memory";
 import { NODE_MEMORY } from "../core/node-memory";
 // 候选池的对外门面：KV 快照、游标、面板明细与落盘节流。
@@ -99,8 +100,17 @@ export async function flushPx(env: Env, force?: boolean) {
     // 两次落盘至少隔 SEED_WRITE_GAP：KV 写额度是硬指标，脏数据可以等下一轮
     if (Date.now() - last < SEED_WRITE_GAP) return { ok: true, skipped: true };
   }
-  SEED_STORE.nodeWrittenAt = Date.now();
-  return SEED_STORE.write(env, ISOLATE.colo ? undefined : true, !!force);
+  // 7.479：写失败要把本地节流基线退回去 —— 否则 markSeedDirty 会以为刚写过，
+  // 新探到的节点在下一个 SEED_WRITE_GAP（90 分钟）里进不了共享名单。
+  // 回退 60 秒而不是清零：不让一次抖动变成每连接一次重试。
+  const stamp = Date.now();
+  SEED_STORE.nodeWrittenAt = stamp;
+  const res = await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, !!force);
+  if (!res || !res.ok) {
+    if (SEED_STORE.nodeWrittenAt === stamp) SEED_STORE.nodeWrittenAt = stamp - 60000;
+    cnt("seedMarkFail");
+  }
+  return res;
 }
 
 /**

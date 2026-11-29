@@ -3745,6 +3745,16 @@ const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
 }
 }
 
+// [421] 7.479：落盘失败不能推进本地节流基线（否则新节点缺席 90 分钟且无痕迹）
+const seedSrc479 = fs.readFileSync("src/px/seed.ts", "utf8");
+const poolSrc479 = fs.readFileSync("src/px/pool.ts", "utf8");
+ok("种子落盘失败后退回 60 秒", seedSrc479.includes("SEED_STORE.nodeWrittenAt = stamp - 60000;"), "markSeedDirty 必须回退节流基线");
+ok("种子落盘失败有计数", seedSrc479.includes('cnt("seedMarkFail")'), "失败必须可见");
+ok("回退只认自己那次占坑", seedSrc479.includes("if (SEED_STORE.nodeWrittenAt === stamp)"), "期间有成功写入时不能把基线拉回去");
+ok("池子落盘失败同样回退", poolSrc479.includes("SEED_STORE.nodeWrittenAt = stamp - 60000;"), "flushPx 也要回退");
+ok("池子落盘失败有计数", poolSrc479.includes('cnt("seedMarkFail")'), "flushPx 的失败必须可见");
+ok("计数键已登记", W.COUNTER.keys.includes("seedMarkFail"), "check-wire 要求登记后才能写入");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
