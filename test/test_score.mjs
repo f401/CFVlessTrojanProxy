@@ -3918,6 +3918,13 @@ eq("正常时带回内容", ring200.rows.length, 1);
 const ringNone = await W.meterRing({}, "u", "https://meter/cl", "cl");
 eq("没绑定计量 DO 时是 none", ringNone.src, "none");
 
+// [434] 7.497：`?diag=&do=1` 的封锁环也走 meterRing（读失败不再伪装成「没有跨 isolate 证据」）
+const dnSrc497 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+ok("封锁环走统一读取出口", dnSrc497.includes('meterRing<{ k: string; n: number; at: number }>(env, id, "https://meter/vt", "blk2")'), "读失败必须能和空环区分");
+ok("封锁环返回来源标记", dnSrc497.includes("return { rows: out, src: got.src };"), "调用方要拿到 ok/fail/none");
+ok("诊断响应带 ringSrc", dnSrc497.includes("ringSrc: ringBlk.src,"), "面板要能看出这次是没查、查失败还是真的空");
+ok("不再直接解 blk2", !dnSrc497.includes("jj.blk2"), "旧实现不判状态码");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

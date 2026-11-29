@@ -1,4 +1,4 @@
-- 线上 **7.495**（已部署、可跑）｜仓库 **7.496**（诊断环读失败不再伪装成空环：`?hl=1` 与 `?cl=1` 两个读取点收进 `meterRing`，响应带 `ringSrc` 区分没绑定/读失败/正常，并计 `ringDoFail`；共 268 个缺陷皆已修复）：两者差 1 个版本
+- 线上 **7.496**（已部署、可跑）｜仓库 **7.497**（诊断里那条跨 isolate 封锁环也收进 `meterRing`：`?diag=&do=1` 的读失败不再伪装成「没有证据」，响应带 `ringSrc`；共 269 个缺陷皆已修复）：两者差 1 个版本
 
 # AGENTS.md
 
@@ -129,7 +129,7 @@ Account-level traps (all have happened):
 
 ## 9. Current state
 
-- Repo **7.496**; **live 7.495**（both runnable; 7.496 routes the two diagnostic-ring reads through `meterRing` so a DO failure stops looking like an empty ring）
+- Repo **7.497**; **live 7.496**（both runnable; 7.497 sends the diagnostic block-ring through `meterRing` as well, so a failed DO read reports `ringSrc: fail` instead of an empty ring）
 - The panel lists all alive ∪ seed nodes, groups by country, and shows quality badge / IP kind / family / proxy-VPN flags / eg-ps-dead-blk-dns facts / optional per-site RTT (`?site=`). `?format=json` keeps the old JSON contract. POST writes the user's own `regions` / `regionTopN` / `targetHost` through the shared `regionConfigList()` helper in `src/proxy/protocol.ts` (also used by admin `op=config`); GET is read-only over in-memory tables. Specified-site probes and per-node quality rechecks are available by POST and each has a 60 s cooldown. Template lives in `src/views/html/regions.html` (esbuild text loader).
 - Architecture phase is closed: 120 source files, 121 exported classes, 58 module-level singleton names / 59 declarations (`DNS` exists in two layers; `FAM` added in 7.389). `docs/ARCHITECTURE.md` lists every class and who owns it; `docs/命名约定.md` holds the naming rules and the ratcheted singleton admission test (`tools/check-singletons.mjs`).
 - Deliberately not done: merging the six fact tables (`VT`/`PS`/`EG`/`DNS`/`DEAD`/`BLK`) behind one root object. They appear ~540 times in `tests/` and `tools/`; the only gain is one less global. Rationale is recorded in `docs/命名约定.md`.

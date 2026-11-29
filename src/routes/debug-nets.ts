@@ -9,7 +9,7 @@ import { probeSni, probeProxy } from "../px/probe";
 import { aliveList } from "../px/pool";
 import { BLK_TTL } from "../facts/commitfact";
 import { VT, VT_TTL_MS } from "../facts/verdict";
-import { doFetch } from "../store/index";
+import { doFetch, meterRing } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
 import { HTTP80_TRANSPORT, probeTf } from "../core/transport";
 import { BudgetLedger } from "../core/budget-ledger";
@@ -145,7 +145,8 @@ export class DebugDiag {
       alive: alive.length,
       cfVerdict,
       relayBlocked,
-      ringBlk,
+      ringBlk: ringBlk.rows,
+      ringSrc: ringBlk.src,
       note: "这段说明的是「中转腿」：隧道里是端到端 TLS，只能拿到连接结果；要看真状态码用 cached（本 isolate 直连会话缓存）或 /debug?tfb=",
     });
   }
@@ -292,25 +293,23 @@ export class DebugDiag {
     id: string,
     url: URL,
     host: string,
-  ): Promise<Array<{ node: string; n: number; left: number }>> {
-    if (url.searchParams.get("do") !== "1" || !env.METER) return [];
-    try {
-      const rr = await doFetch(env, id, "https://meter/vt");
-      const jj = (await rr.json()) as { blk2?: Array<{ k: string; n: number; at: number }> };
-      const now2 = Date.now();
-      const out: Array<{ node: string; n: number; left: number }> = [];
-      for (const r of jj.blk2 || []) {
-        if (!r || !r.k.startsWith(host + "|")) continue;
-        const left = Math.round((r.at + BLK_TTL - now2) / 1000);
-        if (left <= 0) continue;
-        out.push({ node: r.k.slice(host.length + 1), n: r.n, left });
-      }
-      out.sort((a, b) => b.left - a.left);
-      return out;
-    } catch (e) {
-      // 读不到就当「这一轮没有跨 isolate 证据」：诊断不该因为一次 DO 往返失败而整体报错
-      return [];
+  ): Promise<{ rows: Array<{ node: string; n: number; left: number }>; src: "ok" | "fail" | "none" }> {
+    // 没开 `&do=1` 就不该花一次子请求，也不该把「没查」说成「查了是空」（none）
+    if (url.searchParams.get("do") !== "1" || !env.METER) return { rows: [], src: "none" };
+    // 7.497：原来这里是「doFetch + json() + 不判状态码」，5xx 的错误体也是合法 JSON ⇒
+    // 批数表变空，与「这一轮确实没有跨 isolate 证据」同形（与 7.496 的 /hl、/cl 同一族，
+    // 也印证 src/store/verdictsync.ts 里那句「不检查状态码是旧实现的根部问题」）。
+    const got = await meterRing<{ k: string; n: number; at: number }>(env, id, "https://meter/vt", "blk2");
+    const now2 = Date.now();
+    const out: Array<{ node: string; n: number; left: number }> = [];
+    for (const r of got.rows) {
+      if (!r || typeof r.k !== "string" || !r.k.startsWith(host + "|")) continue;
+      const left = Math.round((r.at + BLK_TTL - now2) / 1000);
+      if (left <= 0) continue;
+      out.push({ node: r.k.slice(host.length + 1), n: r.n, left });
     }
+    out.sort((a, b) => b.left - a.left);
+    return { rows: out, src: got.src };
   }
 }
 
