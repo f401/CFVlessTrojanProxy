@@ -70,14 +70,30 @@ export class DebugActions {
    * 为什么需要手动入口：这条探测平时只在 cron 里跑，部署后要等最多 30 分钟才知道
    * 「探测 → 事实表 → 选路」这条路是不是通的；没有它就只能靠等，而等来的结果还分不清
    * 「cron 没跑」和「跑了但探不到」。返回值里带上存活表大小与事实表内容，一眼能分开这两种。
+   * 加 `&rx=<host:port>` 则只探指定那一条：同时回 `sniff`（不写事实的原始回包）与 `fam`（写事实后的结果）。
    * @param c 路由上下文
-   * @param url 请求 URL（`?fam=1`）
+   * @param url 请求 URL（`?fam=1`，可带 `&rx=<host:port>`）
    * @returns 命中时返回本轮探测结果与当前事实表，否则 `null`
    */
   async famProbe(c: DebugCtx, url: URL): Promise<Response | null> {
     if (url.searchParams.get("fam") !== "1") return null;
     const deny = await adminOnly(c);
     if (deny) return deny;
+    // 指定中继单探：`?fam=1&rx=45.147.250.39:443` 先 sniff（不写事实）再 probeOne（写事实），
+    // 两个结果一起回，才能区分「中继连不上」「回包不是地址字面量」「写不进事实表」三种失败。
+    const one = url.searchParams.get("rx") || "";
+    if (one) {
+      let sniff: { fam: number; status: number; bytes: number; head: string } | null = null;
+      let fam = 0;
+      let err = "";
+      try {
+        sniff = await RELAY_FAMILY.sniff(c.env, one);
+        fam = await RELAY_FAMILY.probeOne(c.env, one);
+      } catch (e) {
+        err = errMsg(e);
+      }
+      return json({ ok: !err, rx: one, sniff: sniff || undefined, fam, err: err || undefined, eg: EG.snap() });
+    }
     let probed = 0;
     // 探测失败不能只回 500：这条链路失败有两种性质完全不同的原因（存活表空 / 中继连不上），
     // 把错误文本和 `probed` 一起回给请求方，才能一次分清

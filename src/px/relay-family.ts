@@ -185,6 +185,19 @@ export class RelayFamilyProbe {
     }
 
     /**
+     * 功能：只问「这条中继的出口是什么」，不写事实（`?fam=1&rx=<host:port>` 的诊断入口用）。
+     * 为什么单独留一个：`probeOne` 探不到时只回 0，分不清「中继连不上」与「回包不是地址字面量」；
+     * 排障时必须看到 DO 回包的 `status/bytes/head` 才能判断是哪一种。
+     * @param env 环境变量（握手要借计量 DO 的 CPU）
+     * @param key 中继键 `host:port`
+     * @returns 族号与 DO 回包的三项原始字段（族号 0 = 回包不是纯地址字面量）
+     */
+    async sniff(env: Env, key: string): Promise<{ fam: number; status: number; bytes: number; head: string }> {
+        const out = await this.probeViaDo(env, FAM_HOST, key);
+        return { fam: familyOfText(out.head), status: out.status, bytes: out.bytes, head: out.head };
+    }
+
+    /**
      * 功能：借计量 DO 的 CPU 真做一次握手（Worker 请求里跑不完 userland TLS）。
      * @param env 环境变量
      * @param host 目标主机
