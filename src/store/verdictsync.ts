@@ -95,7 +95,8 @@ export async function vtLoad(env: Env): Promise<void> {
 type WireBody = FactsBody & {
   vt?: VtRow[];
   hl?: Array<{ i: string; o: number; b: number; d: number; t?: number }>;
-  /** 用户表版本号（7.468 起 `/meter/vt` 捎带；7.469 起真正有人听） */
+  /** 用户表版本号（`/meter/vt` 从 7.468 起捎带）—— 7.483 把用户表只留在 DO 里之后
+   *  已经没有读端，保留字段是因为老包还会发它；这里只做形状兼容，不再参与任何判断 */
   uv?: number;
 };
 
@@ -165,23 +166,25 @@ async function vtFetch(env: Env): Promise<void> {
       cnt("vtDO", rows.length);
     }
     if (Array.isArray(jj.hl)) HEALTH.merge(jj.hl);
-    // 用户表版本号随事实同步捎回：别的 isolate 改过用户表时，本 isolate 的副本
-    // 必须在这次同步后作废（7.468 只把 `uv` 发了出来，没有任何人听 —— 于是
-    // 「按版本监听」只剩 30 秒 TTL 在兜底，文档与实现不一致）。
-    // 只有真的拿到 DO 的回答才算「读过」：否则失败的 isolate 会一直带着空事实选路
-    VT_SYNC.loaded = true;
+    // 解析全部成功之后才算「读过」。以前这行写在 `VT.import` 之前：只要后面任何一步
+    // 抛错（行的形状不对、表里有一行的字段不是字符串），catch 里设的 60 秒冷却就永远
+    // 轮不到 —— `loaded` 已是 true，本 isolate 余生再也读不到任何事实，而外观只是
+    // 「这个 isolate 什么都不信」。提交点放在最后一个可能失败的动作之后（与 7.481 的
+    // 池子锚点、7.476 的分片提交记录同一条规则）。
     const nf = FactsStore.load(jj);
     cnt("egDO", nf.eg);
     cnt("psDO", nf.ps);
     cnt("deadDO", nf.dead);
     cnt("blkDO", nf.blk2);
     cnt("dnsDO", nf.dns);
+    // 只有真的拿到 DO 的回答并全部装进表里，才算「读过」：否则失败的 isolate 会一直带着空事实选路
+    VT_SYNC.loaded = true;
   } catch {
     // 读不到就当作没有事实（不阻塞连接），但记下冷却时间，60 秒后允许重试
     VT_SYNC.coolUntil = Date.now() + 60000;
   } finally {
-    // 订阅层（views）不能 import route，所以把「哪些中继已知是 v4 出口」放进 S，供渲染直接取用
-
+    // 单飞标记必须无条件清掉：否则一次失败会让同波次的后到者永远挂在同一个已 reject 的 Promise 上。
+    // （旧版本这里还顺手把「已知 v4 出口」塞进 S 供订阅渲染用，那条链路 7.483 删掉了，注释一并删掉。）
     VT_SYNC.flight = null;
   }
 }

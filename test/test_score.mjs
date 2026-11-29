@@ -3792,6 +3792,15 @@ await W.loadUsers(usersEnv);
 eq("保存后必须重新问 DO", doReads, 2);
 delete globalThis.caches;
 
+// [424] 7.485：事实同步的「读过」标记必须放在解析之后（否则一次坏行会让 isolate 余生不重读）
+const vtSrc485 = fs.readFileSync("src/store/verdictsync.ts", "utf8");
+const idxLoaded485 = vtSrc485.indexOf("VT_SYNC.loaded = true;");
+const idxParse485 = vtSrc485.indexOf("const nf = FactsStore.load(jj);");
+ok("读过标记在装载事实之后", idxLoaded485 > idxParse485 && idxParse485 > 0, "顺序写反时冷却分支永远不可达");
+ok("失败路径只设冷却不设读过", vtSrc485.includes("VT_SYNC.coolUntil = Date.now() + 60000;"), "失败必须留重试机会");
+ok("单飞标记无条件清掉", vtSrc485.includes("VT_SYNC.flight = null;"), "否则后到者挂死在已 reject 的 Promise 上");
+ok("不再宣称 uv 有读端", !vtSrc485.includes("7.469 起真正有人听"), "7.483 起用户表只在 DO 里读，注释不能继续撒谎");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
