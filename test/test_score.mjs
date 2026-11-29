@@ -3755,6 +3755,17 @@ ok("池子落盘失败同样回退", poolSrc479.includes("SEED_STORE.nodeWritten
 ok("池子落盘失败有计数", poolSrc479.includes('cnt("seedMarkFail")'), "flushPx 的失败必须可见");
 ok("计数键已登记", W.COUNTER.keys.includes("seedMarkFail"), "check-wire 要求登记后才能写入");
 
+// [422] 7.480：没配 adminKey 时不能签发/认可会话令牌（空密钥等于公开令牌）
+const authSrc480 = fs.readFileSync("src/edge/auth.ts", "utf8");
+eq("空 adminKey 不签发会话令牌", await W.sessionToken({ adminKey: "" }), "");
+const forgedExp = Date.now() + 3600000;
+const forgedSig = await W.sha256Hex(`adm|${Math.floor(forgedExp)}|`);
+const forgedCookie = `${Math.floor(forgedExp).toString(36)}.${forgedSig.slice(0, 40)}`;
+const forgedReq = new Request("https://x.test/", { headers: { cookie: `adm=${forgedCookie}` } });
+ok("空 adminKey 伪造的 cookie 过不了鉴权", (await W.adminAuthed(forgedReq, new URL("https://x.test/"), {})) === false, "空密钥下任何 cookie 都不该通过");
+ok("有 adminKey 时会话令牌可用", (await W.sessionToken({ adminKey: "k".repeat(16) })).length > 20, "正常部署必须仍能签发");
+ok("鉴权先看有没有密钥", authSrc480.includes("if (!env.adminKey) return false;"), "三个分支都以 adminKey 为密文");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

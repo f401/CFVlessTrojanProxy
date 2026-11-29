@@ -35,9 +35,13 @@ export async function sha256Hex(str: string) {
 /** 会话令牌：exp 参与签名，过期即失效（以前是永久不变的静态值）。 */
 export async function sessionToken(env: Env, exp?: number) {
   const e = Math.floor(exp || Date.now() + 12 * 3600e3);
+  // 没配 adminKey 就没有密文可用：此时签名只取决于 exp，任何人算得出同样的串。
+  // 7.480 之前这里是 `adminKey || ""`，等于「空密钥 = 公开令牌」（debug 端点的
+  // `adminOnly` 只校验签名，于是没配密钥的部署对所有人开放预算写操作）。
+  if (!env.adminKey) return "";
   // 只用 adminKey：adminHash 从来没参与过认证（见 types/env.d.ts 的说明），留在签名里只会让
   // 「配了 adminHash 但没配 adminKey」的部署得到一个签名不同、却谁也进不去的会话。
-  const sig = await sha256Hex(`adm|${e}|${env.adminKey || ""}`);
+  const sig = await sha256Hex(`adm|${e}|${env.adminKey}`);
   return `${e.toString(36)}.${sig.slice(0, 40)}`;
 }
 
@@ -56,6 +60,10 @@ async function adminDigest(env: Env): Promise<string> {
  * @returns 通过为 true
  */
 export async function adminAuthed(request: Request, url: URL, env: Env) {
+  // 没配 adminKey 就一律不认证：三个分支都以它为密文，缺了它只剩「谁都能算的串」。
+  // 面板本身在读到这里之前就 503 了，但 `adminOnly` 守的是一堆花预算的调试端点
+  // （`?refill=1`、`?reset=1`、`?fam=1`…），它们不能因为「没配密钥」而变成公开接口。
+  if (!env.adminKey) return false;
   // 优先用请求头：URL 里的 k= 会留在访问日志、浏览器历史、Referer 里，等于明文外泄
   const hdr = request.headers.get("x-admin-key") || "";
   // 剥 "Bearer " 前缀：这里曾经写成 /^Bearers+/i（`\s` 掉了反斜杠），于是只匹配
