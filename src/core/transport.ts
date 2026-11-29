@@ -141,16 +141,24 @@ export class GatewayFetchTransport implements ProbeTransport {
    * @param relay 中继（本实现会忽略它）
    * @param path 请求路径
    * @param timeoutMs 整段预算
+   * @param gate 额度对象（子请求必须走它取号，裸 `fetch` 会绕开账本）
    * @returns 探测结果
    */
-  async probe(host: string, relay: string, path: string, timeoutMs: number): Promise<TransportOutcome> {
+  async probe(
+    host: string,
+    relay: string,
+    path: string,
+    timeoutMs: number,
+    gate: BudgetedIO = BudgetedIO.unlimited(),
+  ): Promise<TransportOutcome> {
     const startedAt = Date.now();
     // 不静默忽略：中继传进来了却用不了，必须让调用方看得出这条结论代表的是直连
     if (relay) return { ok: false, err: "gateway transport cannot dial a relay", ms: Date.now() - startedAt };
     let work: Promise<{ status: number; server: string; body: ArrayBuffer }> | null = null;
     try {
       work = (async () => {
-        const response = await fetch(`https://${host}${path}`, { redirect: "manual" });
+        // 经额度对象取号：平台按调用计 50 次子请求，裸 fetch 在账本里看不见（7.491 的门禁就是为此）
+        const response = await gate.fetch(`https://${host}${path}`, { redirect: "manual" });
         const body = await response.arrayBuffer();
         return { status: response.status, server: response.headers.get("server") || "", body };
       })();

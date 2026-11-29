@@ -3875,7 +3875,7 @@ ok("国码查询收额度参数", aliveSrc491.includes("fillCountries(budget: Bu
 ok("扫描轮把 gate 传给抓源", scanSrc491.includes("refillPool(this.env, POOL_MEMORY.rows.length, this.gate)"), "PoolScan 自己有账本");
 ok("面板把额度传给国码与 SOCKS", panelSrc491.includes("geoLabel(need, undefined, budget)") && panelSrc491.includes("SOCKS.refill(this.c.env, this.c.budget)"), "管理端也要计账");
 eq("子请求门禁进 preflight", pfSrc491.includes('["子请求门禁", ["tools/check-fetch.mjs"]]'), true);
-eq("豁免清单只留两处", fetchAllow491.length, 2);
+eq("豁免清单只剩管理端 bench", fetchAllow491.length, 1);
 ok("豁免都写了理由", fetchAllow491.every((x) => String(x.why || "").trim().length > 20), "没有理由的豁免等于没门槛");
 
 // [431] 7.492：冷启动灌入要能区分「灌进来 0 条」与「这段没跑」（`?fam=1` 的 alive:0 才可归因）
