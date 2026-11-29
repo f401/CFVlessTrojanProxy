@@ -97,7 +97,7 @@ export {
   CandidateBoard,
   ScoreModel,
 } from "./nodes/score";
-export { commitPool, ensurePool, nsOf, pxGet, flushPx, noteProbe, bumpProbeBad } from "./px/pool";
+export { commitPool, ensurePool, nsOf, pxGet, flushPx, noteProbe, bumpProbeBad, rosterRelay } from "./px/pool";
 export { ALIVE_MAX, AliveBoard, ProbeCooldown, COOLDOWN, PoolScan, SEED_COLD_N, aliveList, cronScan } from "./px/pool";
 export { ScanAlive, ScanHouse, ScanProbe, probeBatch, probeOne, RetestQueue, RETEST } from "./px/scan";
 export type { ProbeHit } from "./px/scan";

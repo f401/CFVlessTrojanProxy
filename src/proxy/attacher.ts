@@ -17,6 +17,7 @@ import { logErr, rttMark } from "../nodes/metrics";
 import { stamp } from "./channel";
 import { NodeStatsTable } from "../nodes/stat";
 import { SEL } from "../px/selector";
+import { rosterRelay } from "../px/pool";
 import { kickFlush } from "../store/pend";
 import { checkTarget, expandV6, isV6Literal, parseProxyIp } from "./dial";
 import { dialAnother } from "./fallback";
@@ -218,7 +219,12 @@ export class Attacher {
    */
   private async tryProxyip(o: AttachOpts): Promise<void> {
     const { env, clientSocket, conn, host } = o;
-    const px = parseProxyIp(await SEL.current(env, o.mode, conn, host, conn.cf));
+    // 存活表是「本 isolate 扫过一轮」才有的，冷 isolate / 刚部署完时是空的 ——
+    // 那时 `SEL.current` 回空串，以前直接判「没有候选」把连接关掉。共享名单里还有名字
+    // （只有名字与端口，不传统计），补一条比直接放弃强：直连已经空关闭了，这是唯一的出路。
+    let key = await SEL.current(env, o.mode, conn, host, conn.cf);
+    if (!key) key = rosterRelay("", null, !!conn.cf);
+    const px = parseProxyIp(key);
     // 这里只判「没有候选」：conn.retried 为真时 onClose 已经走了 viaRelayFailed，
     // 以前写成 `!px || conn.retried` 的那半截条件永远不生效（7.169 删掉）。
     if (!px) {

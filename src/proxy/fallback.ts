@@ -5,6 +5,7 @@ import { DIALER } from "./dialer";
 import { stamp } from "./channel";
 import type { RegionPicker } from "./region";
 import { SEL } from "../px/selector";
+import { rosterRelay } from "../px/pool";
 import { cnt } from "../core/counter";
 import { kickFlush } from "../store/index";
 import { SOCKET_DIALER } from "./socket-dialer";
@@ -48,8 +49,12 @@ export async function dialAnother(
   const failedHost = splitRelay(st.node || "", 443)[0];
   let avoid = st.node;
   for (let n = 0; n < ALT_TRIES; n++) {
-    const alt = CANDS.next(mode, avoid, cc);
-    if (!alt || alt === avoid) return null;
+    // 候选表（本 isolate 已验证的存活中继）优先；空了就从共享名单里补一条。
+    // 冷 isolate / 刚部署完时存活表本来就是空的，7.456 线上 4/10 的失败全死在这一步：
+    // `CANDS.next` 回空串，补救链直接认输，客户端干等收尾。
+    let alt = CANDS.next(mode, avoid, cc);
+    if (!alt || alt === avoid) alt = rosterRelay(avoid, cc, !!st.cf);
+    if (!alt) return null;
     avoid = alt;
     const skip = st.node;
     const [host, port] = splitRelay(alt, 443);

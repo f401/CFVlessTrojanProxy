@@ -3516,6 +3516,17 @@ await views.case320({ readView, ok });
   ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
 ok("补救跳用更短的读等待上限", attSrc.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));
 ok("读等待上限是 4 秒", W.FIRST_BYTE_RETRY_MS === 4000 && W.FIRST_BYTE_MS === 10000);
+// 7.457：补救链的候选来源补一层「共享名单」。存活表要靠一轮扫描才建立，冷 isolate
+// 里它是空的 ⇒ `CANDS.next` 回空串、补救链直接认输（7.456 线上 4/10 的失败形状：
+// `empty close -> proxyip X` 之后没有第二跳，客户端干等收尾）。
+ok("补救链能从共享名单补候选", fbSrc.includes("rosterRelay(avoid, cc, !!st.cf)"));
+ok("第一条中继缺失时也走共享名单", attSrc.includes('if (!key) key = rosterRelay("", null, !!conn.cf);'));
+W.POOL_MEMORY.rows = [{ h: "198.51.100.7", p: 443 }, { h: "198.51.100.8", p: 8443 }];
+const rosterKey = W.rosterRelay("", null, false);
+ok("名单里的条目能被取到", rosterKey === "198.51.100.7:443" || rosterKey === "198.51.100.8:8443", rosterKey);
+ok("按主机避开刚失败的那条", W.rosterRelay("198.51.100.7:443", null, false) === "198.51.100.8:8443");
+W.POOL_MEMORY.rows = [];
+ok("名单为空时回空串", W.rosterRelay("", null, false) === "");
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
