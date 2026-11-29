@@ -63,10 +63,12 @@ export async function usageSnapGet(env: Env) {
  * @param max 本轮最多读几个用户的用量（每人一次 DO 往返，由 `planRound` 的 snap 分账传入）
  * @returns 无
  */
-export async function usageSnapWrite(env: Env, users?: UserRec[], max: number = SC.SNAP_MAX) {
+export async function usageSnapWrite(env: Env, users?: UserRec[], max: number = SC.SNAP_MAX, prevSnap?: UsageSnap | null) {
   // 没有 KV 或没有计量 DO 时这两件事都无处可写，早退比逐用户失败便宜
   if (!env.STATS || !env.METER) return;
-  const prev = await loadPrevUsageSnap(env);
+  // 同一轮 cron 里调用方通常已经读过一次（`restoreUsage` 要用），再读一遍就是同一请求内的重复 KV 读；
+  // 传 `undefined` 表示「我没读过」，`null` 表示「读过，KV 里就是没有」——两者不能合并
+  const prev = prevSnap === undefined ? await loadPrevUsageSnap(env) : prevSnap;
   // 读失败：整轮不写（拿空表覆盖 = 抹掉所有人的历史用量），这里已经在读取处计数
   if (!prev) return;
   // 灾备快照，2 小时一次足够（cron 是 30 分钟一轮，别每轮都写一遍）

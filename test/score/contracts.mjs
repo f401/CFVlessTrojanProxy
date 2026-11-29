@@ -2115,7 +2115,7 @@ export async function case166({ W, eq, ok, fs }) {
   ok("budget 不再把上报/快照当固定支出", !bud242.includes("pend: 1,") && !bud242.includes("snap: 4,"));
   ok("budget 有分账常量", bud242.includes("export const SHARE_PEND = 0.5;") && bud242.includes("export const SHARE_SNAP = 0.3;"));
   ok("planRound 按占比切并夹到各自上限", bud242.includes("cap(sub * SHARE_PEND, SC.PEND_MAX)") && bud242.includes("cap(sub * SHARE_SNAP, SC.SNAP_MAX)"));
-  ok("cron 把三个额度分别传下去", cron242.includes("PEND.flush(env, true, plan.pend)") && cron242.includes("usageSnapWrite(env, users.list, plan.snap)") && cron242.includes("restorePick(allIds, plan.restore)"));
+  ok("cron 把三个额度分别传下去", cron242.includes("PEND.flush(env, true, plan.pend)") && cron242.includes("usageSnapWrite(env, users.list, plan.snap, snap)") && cron242.includes("restorePick(allIds, plan.restore)"));
   ok("cron 不再自己夹 RESTORE_MAX", !cron242.includes("RESTORE_MAX"));
   ok("pendFlush 尊重传入额度", pend242.includes("Math.min(SC.PEND_MAX, max)"));
   ok("usageSnapWrite 尊重传入额度", snap242.includes("Math.min(SC.SNAP_MAX, max)"));

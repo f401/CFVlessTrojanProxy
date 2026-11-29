@@ -3607,6 +3607,11 @@ ok("写穿闸门：首次放行 / 一分钟内挡住 / 过了间隔又放行", s
 ok("写穿闸门用常量而不是魔法数", usersSrc.includes("SEED_DO_GAP_MS = 60_000") && usersSrc.includes("USERS_TABLE.seedDue(Date.now(), SEED_DO_GAP_MS)") && tableSrc.includes("seedDue(now: number, ms: number)"));
 const saveUsersBody = usersSrc.slice(usersSrc.indexOf("export async function saveUsers"));
 ok("保存后不做废刚对齐的副本", saveUsersBody.includes("USERS.invalidate();") && !saveUsersBody.includes("invalidateUsers();"));
+// 7.471：同一轮 cron 里 `usage:snap` 被读了两次（恢复用量一次、写快照又一次）——同一请求内的重复 KV 读
+const snapSrc = fs.readFileSync("src/store/snapshot.ts", "utf8");
+ok("cron 复用同一轮的用量快照", cronSrc.includes("usageSnapWrite(env, users.list, plan.snap, snap)"));
+ok("快照写入不重复读 KV", snapSrc.includes("prevSnap === undefined ? await loadPrevUsageSnap(env) : prevSnap"));
+ok("没读过与读过但没有要分开", snapSrc.includes("prevSnap?: UsageSnap | null"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
