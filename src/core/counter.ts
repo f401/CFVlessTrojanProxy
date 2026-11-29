@@ -119,6 +119,7 @@ export class Counter {
   "seedMarkFail",
   "seedColdFill",
   "seedColdEmpty",
+  "relayKeyAmbiguous",
   "poolAnchorFail",
   "restoreFail",
   "usageRunFail",

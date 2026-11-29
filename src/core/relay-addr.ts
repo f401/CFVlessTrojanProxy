@@ -1,4 +1,5 @@
 // 中继地址解析：`host:port` / `[v6]:port` / 裸 IPv6 一律由这里拆。
+import { cnt } from "./counter";
 //
 // 7.361 之前这个文件叫 `http80.ts`，因为它还装着「明文 HTTP/80 探测」那份实现；那份实现
 // 本质就是一种探测传输，已并入 `src/core/transport.ts` 的 `Http80Transport`（注册名
@@ -45,5 +46,12 @@ export function splitRelay(raw: string, defPort: number): [string, number] {
  * @returns 不含方括号与端口的 IP；空串原样返回
  */
 export function relayIpOf(node: string): string {
-  return splitRelay(node, 443)[0];
+  const raw = String(node || "").trim();
+  const [host] = splitRelay(raw, 443);
+  // 观测「拆不出来的形态」而不是猜：`keyOf` 对 IPv6 主机产出的是无方括号键（`2a06:98c0::1:443`），
+  // 而 `[2a06:98c0::1]:443` 与裸 `2a06:98c0::1` 在 splitRelay 眼里都是「整串是主机」。
+  // 前者是要修的键写法，后两者本来就该原样返回 —— 三者在字符串上无法可靠区分，
+  // 所以这里只记次数（`relayKeyAmbiguous`），留证据给键规范化的那一版（docs/LIMITS.md §N）。
+  if (host === raw && raw.includes(":")) cnt("relayKeyAmbiguous");
+  return host;
 }

@@ -3885,6 +3885,12 @@ ok("冷启动记一条都没有", aliveSrc492.includes('cnt("seedColdEmpty"'), "
 ok("填充量以调用前为基准", aliveSrc492.includes("Math.max(0, NODE_MEMORY.alive.size - before)"), "必须用 before 差值");
 ok("两个计数键已登记", W.COUNTER.keys.includes("seedColdFill") && W.COUNTER.keys.includes("seedColdEmpty"), "check-wire 要求先登记");
 
+// [432] 7.495：`relayIpOf` 对「拆不出来的形态」只观测不猜（见 docs/LIMITS.md §N）
+eq("方括号 v6 键能取出 IP", W.relayIpOf("[2a06:98c0::1]:443"), "2a06:98c0::1");
+eq("v4 键能取出 IP", W.relayIpOf("45.1.2.3:443"), "45.1.2.3");
+eq("无方括号 v6 键原样返回（已知盲区，不猜）", W.relayIpOf("2a06:98c0::1:443"), "2a06:98c0::1:443");
+ok("拆不出来的形态有计数", W.COUNTER.keys.includes("relayKeyAmbiguous"), "要能量出盲区出现的频率，才能决定迁移优先级");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
