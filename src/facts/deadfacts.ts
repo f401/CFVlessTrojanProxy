@@ -97,7 +97,13 @@ export class DeadFacts extends FactTable<DeadRow, DeadWire> {
     if (!ip) return;
     if (ok) {
       // 连上了就把失败计数清掉；清掉一行也算一次观测（面板要能看出「康复」）
-      if (this.forget(ip)) cnt("deadClear");
+      if (this.forget(ip)) {
+        // 待上报队列里可能还躺着这条「判死」证据：不一并撤掉，下一轮 delta() 会把
+        // 「这条中继续不上」推给计量 DO，别的 isolate 收下后又把它按死藏回队尾 ——
+        // 我们刚刚亲手证明它活着（7.489）。
+        this.unpend(ip);
+        cnt("deadClear");
+      }
       return;
     }
     // `get` 会把过期的行就地删掉 ⇒ 过了复活期就自然从头数：

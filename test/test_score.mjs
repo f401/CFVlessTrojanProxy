@@ -3834,6 +3834,16 @@ ok("cron 落盘失败要计数", scanSrc488.includes('cnt("seedWriteFail")'), "�
 ok("cron 落盘失败要留日志", scanSrc488.includes("seed persist ${"), "错因要能查");
 ok("落盘失败计数键已登记", W.COUNTER.keys.includes("seedWriteFail"), "check-wire 要求登记后才能写入");
 
+// [428] 7.489：判死表「康复」时要撤掉待上报的旧证据（否则别的 isolate 又把它按死）
+const deadTable489 = new W.DeadFacts();
+deadTable489.note("5.6.7.8", false, 1000);
+deadTable489.note("5.6.7.8", false, 2000);
+eq("判死证据进待上报", deadTable489.delta().length, 1);
+deadTable489.note("5.6.7.8", true, 3000);
+eq("康复后旧证据必须撤掉", deadTable489.delta().length, 0);
+const deadSrc489 = fs.readFileSync("src/facts/deadfacts.ts", "utf8");
+ok("康复路径里有 unpend", deadSrc489.includes("this.unpend(ip);"), "与 blkfacts 的纪律一致");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
