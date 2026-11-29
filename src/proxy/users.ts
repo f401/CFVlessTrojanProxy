@@ -510,7 +510,14 @@ export async function saveUsers(env: Env, list: UserRec[]) {
     // 机房缓存也必须失效：同机房别的 isolate 30 秒内仍会命中旧表（面板刚改完却看不到变化）
     await usersEdgeDrop();
   }
-  await kvSet(env, "users", clean);
+  // 镜像写失败不能让面板看到「保存失败」：权威表已经在 DO 里生效（上面几行才是真结果），
+  // 这里失败只影响「冷启动 / DO 不可达」时的兜底 —— 与 7.475 修的那条同族（写失败
+  // 却被当成整体失败，于是调用方的会话语义与真实状态不一致）：计一笔、记进错误环，继续。
+  try {
+    await kvSet(env, "users", clean);
+  } catch (e) {
+    cnt("usersMirrorFail");
+  }
   // 只作废「旧表兜底缓存」：`USERS_TABLE` 刚刚被对齐到 DO 的新版本，再作废它就是让下一个
   // 请求白跑一次 DO 往返（保存后的第一个请求仍然要重新问 DO 才能确认没别的 isolate 改过）
   USERS.invalidate();

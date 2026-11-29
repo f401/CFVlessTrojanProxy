@@ -3695,6 +3695,39 @@ const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
   ok("分片先写、提交记录最后写", f1At > 0 && commitAt > f1At);
   ok("单键布局仍是一次 put", shardSrc476.includes('await st.put("a", await seal(env as Env, { ...whole, fs: 0 }))'));
 }
+// 7.477：KV 镜像是兜底，不该把「权威表已生效」的保存变成失败
+{
+  const src477 = fs.readFileSync("src/proxy/users.ts", "utf8");
+  const save477 = src477.slice(src477.indexOf("export async function saveUsers"));
+  ok("镜像写失败只计数不抛出", save477.includes('cnt("usersMirrorFail")'));
+  ok("镜像失败后仍作废旧缓存", save477.indexOf("USERS.invalidate();") > save477.indexOf('await kvSet(env, "users", clean);'));
+  ok("镜像失败计数已登记", W.COUNTER.keys.includes("usersMirrorFail"));
+  // 行为断言：DO 写成功、KV 镜像写失败时，saveUsers 不能把异常抛给面板
+  const one477 = { id: "22222222-2222-2222-2222-222222222222", pwd: "", note: "", enabled: true, managed: true };
+  const env477 = {
+    uuid: "22222222-2222-2222-2222-222222222222",
+    STATS: {
+      get: async () => null,
+      put: async () => {
+        throw new Error("kv write quota 477");
+      },
+    },
+    METER: {
+      idFromName: (n) => n,
+      get: () => ({
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, ver: 7, count: 1 }), { status: 200, headers: { "content-type": "application/json" } }),
+      }),
+    },
+  };
+  let threw477 = false;
+  try {
+    await W.saveUsers(env477, [one477]);
+  } catch (e) {
+    threw477 = true;
+  }
+  ok("镜像写失败不让保存报错", threw477 === false);
+}
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
