@@ -3574,37 +3574,17 @@ ok("cron 开场与收尾都写心跳", cronSrc.split("kvSet(env, CRON_HEART_KEY"
 ok("cron 失败也落心跳", cronSrc.includes('stage = "fail"') && cronSrc.includes("logErr(`cron ${stage}: ${errMsg(e)}`)"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
 ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
-// 7.468：用户表搬进计量 DO（每请求读 KV 24 小时 3.2 万次、额度 10 万，已用 32%）
+// 7.483：用户表只存 DO —— 没有 KV 镜像、没有本地定时副本，每次 loadUsers 都问 DO
 const usersSrc = fs.readFileSync("src/proxy/users.ts", "utf8");
-const tableSrc = fs.readFileSync("src/store/users-table.ts", "utf8");
 const meterSrc = fs.readFileSync("src/store/meter.ts", "utf8");
-ok("用户表先问 DO 再回落 KV", usersSrc.includes("https://meter/users") && usersSrc.includes('kvGetStrict<UserRec[]>(env, "users")'));
-ok("本地副本有 30 秒闸门", usersSrc.includes("USERS_FRESH_MS") && usersSrc.includes("USERS_TABLE.fresh("));
-ok("写用户表先 DO 后 KV 镜像", usersSrc.indexOf("https://meter/usu") < usersSrc.indexOf('kvSet(env, "users"'));
+ok("用户表只问 DO，不再回落 KV", usersSrc.includes("https://meter/users") && !usersSrc.includes("kvGetStrict<UserRec[]>"));
+ok("读路径没有定时副本", !usersSrc.includes("USERS_TABLE") && !usersSrc.includes("usersEdgeGet"));
+ok("写用户表只写 DO", usersSrc.includes("https://meter/usu") && !usersSrc.includes('kvSet(env, "users"'));
 ok("DO 有用户表读写端点", meterSrc.includes('endsWith("/users")') && meterSrc.includes('endsWith("/usu")'));
 ok("事实同步捎带用户表版本号", meterSrc.includes("uv: this.users.usersVersion()"));
-ok("版本号变大就让本地副本失效", tableSrc.includes("observe(ver: number)") && tableSrc.includes("ver > this.ver"));
-// 7.469：空表 ≠ 权威表（脚本重建后 DO 里版本号 0），以及「按版本监听」必须真的有人听
-const syncSrc = fs.readFileSync("src/store/verdictsync.ts", "utf8");
-const ut = new W.UsersTable();
-ut.take([{ id: "u1" }], 5, "sig469");
-ok("副本在版本号未变时可用", ut.fresh("sig469", 30000) !== null);
-ut.observe(6);
-ok("听到更大的版本号就让副本失效", ut.fresh("sig469", 30000) === null);
-ut.take([{ id: "u1" }], 6, "sig469");
-ut.observe(5);
-ok("更旧的版本号不打扰副本", ut.fresh("sig469", 30000) !== null);
-ok("事实同步真的听用户表版本号", syncSrc.includes("USERS_TABLE.observe(Number(jj.uv))"));
-ok("DO 说没写过就别当权威空表", usersSrc.includes("doVirgin") && usersSrc.includes("ver >= 1"));
-ok("迁移写穿用镜像初始化 DO", usersSrc.includes("seedUsersDo(env, managed, sig)"));
+ok("用户表没有 KV 镜像兜底", usersSrc.includes("users table needs the metering DO") && !usersSrc.includes("seedUsersDo") && !usersSrc.includes("doVirgin"));
+ok("计数里没有镜像失败这一项", !W.COUNTER.keys.includes("usersMirrorFail"));
 ok("DO 用户表版本号从 1 起", meterSrc.includes("Math.max(1, this.usersVer + 1)"));
-// 7.470：两处「做了但白做」——保存后立刻作废刚对齐的副本、读路径上的写穿没有闸门
-const gateTable = new W.UsersTable();
-const seedFirst = gateTable.seedDue(1_000_000, 60_000);
-const seedSecond = gateTable.seedDue(1_001_000, 60_000);
-const seedThird = gateTable.seedDue(1_070_000, 60_000);
-ok("写穿闸门：首次放行 / 一分钟内挡住 / 过了间隔又放行", seedFirst === true && seedSecond === false && seedThird === true);
-ok("写穿闸门用常量而不是魔法数", usersSrc.includes("SEED_DO_GAP_MS = 60_000") && usersSrc.includes("USERS_TABLE.seedDue(Date.now(), SEED_DO_GAP_MS)") && tableSrc.includes("seedDue(now: number, ms: number)"));
 const saveUsersBody = usersSrc.slice(usersSrc.indexOf("export async function saveUsers"));
 ok("保存后不做废刚对齐的副本", saveUsersBody.includes("USERS.invalidate();") && !saveUsersBody.includes("invalidateUsers();"));
 // 7.471：同一轮 cron 里 `usage:snap` 被读了两次（恢复用量一次、写快照又一次）——同一请求内的重复 KV 读
@@ -3624,15 +3604,13 @@ ok("没有 Cache API 时回源 KV", kvSrc.includes("const cache = edgeCache();")
 ok("缓存命中/未中/失败都有计数", kvSrc.includes('cnt("kvEdgeHit")') && kvSrc.includes('cnt("kvEdgeMiss")') && kvSrc.includes('cnt("kvEdgeFail")'));
 ok("缓存键带脚本版本", kvSrc.includes('"https://kv-edge.local/" + VERSION + "/"'));
 ok("缓存计数已登记", W.COUNTER.keys.includes("kvEdgeHit") && W.COUNTER.keys.includes("kvEdgeMiss") && W.COUNTER.keys.includes("kvEdgeFail"));
-// 7.474：用户表的权威读取也进机房缓存 —— 冷 isolate 每请求都问一次 DO（单实例、单线程）
+// 7.483：用户表既没有机房缓存、也没有本地副本 —— 每次 loadUsers 都问 DO（鉴权输入宁可多一次往返）
 const usersSrc474 = fs.readFileSync("src/proxy/users.ts", "utf8");
 const load474 = usersSrc474.slice(usersSrc474.indexOf("export async function loadUsers"));
-ok("用户表先查机房缓存再问 DO", load474.indexOf("await usersEdgeGet()") > 0 && load474.indexOf("await usersEdgeGet()") < load474.indexOf("https://meter/users"));
-ok("机房缓存命中就不问 DO", load474.includes("} else if (env.METER) {"));
-ok("DO 回表后写进机房缓存", load474.includes("await usersEdgePut(body.users, ver);"));
-ok("保存用户后让机房缓存失效", usersSrc474.includes("await usersEdgeDrop();"));
-ok("用户表缓存计数已登记", W.COUNTER.keys.includes("usersEdgeHit") && W.COUNTER.keys.includes("usersEdgeMiss") && W.COUNTER.keys.includes("usersEdgeFail"));
-ok("用户表缓存键带脚本版本", usersSrc474.includes('"https://kv-edge.local/users/" + VERSION'));
+ok("用户表读路径没有机房缓存", !usersSrc474.includes("usersEdgeGet") && !usersSrc474.includes("usersEdgePut"));
+ok("每次 loadUsers 都问 DO", load474.includes("https://meter/users") && !load474.includes("USERS_TABLE"));
+ok("保存后只作废旧表兜底", usersSrc474.includes("USERS.invalidate();"));
+ok("用户表缓存计数已删除", !W.COUNTER.keys.includes("usersEdgeHit"));
 // 7.475：用户表落盘「先写存储、后改内存」+ 单值上限前置拒绝（写失败不能改变行为）
 const meterSrc475 = fs.readFileSync("src/store/meter.ts", "utf8");
 const replace475 = meterSrc475.slice(meterSrc475.indexOf("async replaceUsers(list: UserRec[])"));
@@ -3695,39 +3673,40 @@ const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
   ok("分片先写、提交记录最后写", f1At > 0 && commitAt > f1At);
   ok("单键布局仍是一次 put", shardSrc476.includes('await st.put("a", await seal(env as Env, { ...whole, fs: 0 }))'));
 }
-// 7.477：KV 镜像是兜底，不该把「权威表已生效」的保存变成失败
+// 7.483：用户表只存 DO（没有 KV 镜像），DO 拒写必须让面板看到失败
 {
-  const src477 = fs.readFileSync("src/proxy/users.ts", "utf8");
-  const save477 = src477.slice(src477.indexOf("export async function saveUsers"));
-  ok("镜像写失败只计数不抛出", save477.includes('cnt("usersMirrorFail")'));
-  ok("镜像失败后仍作废旧缓存", save477.indexOf("USERS.invalidate();") > save477.indexOf('await kvSet(env, "users", clean);'));
-  ok("镜像失败计数已登记", W.COUNTER.keys.includes("usersMirrorFail"));
-  // 行为断言：DO 写成功、KV 镜像写失败时，saveUsers 不能把异常抛给面板
-  const one477 = { id: "22222222-2222-2222-2222-222222222222", pwd: "", note: "", enabled: true, managed: true };
-  const env477 = {
+  const src483 = fs.readFileSync("src/proxy/users.ts", "utf8");
+  const save483 = src483.slice(src483.indexOf("export async function saveUsers"));
+  ok("写表只走 DO", save483.includes("https://meter/usu") && !save483.includes('kvSet(env, "users"'));
+  ok("没有 DO 绑定就明确拒绝", save483.includes("users table needs the metering DO"));
+  const one483 = { id: "22222222-2222-2222-2222-222222222222", pwd: "", note: "", enabled: true, managed: true };
+  const env483 = (status, body) => ({
     uuid: "22222222-2222-2222-2222-222222222222",
-    STATS: {
-      get: async () => null,
-      put: async () => {
-        throw new Error("kv write quota 477");
-      },
-    },
+    STATS: { get: async () => null, put: async () => 0 },
     METER: {
       idFromName: (n) => n,
       get: () => ({
         fetch: async () =>
-          new Response(JSON.stringify({ ok: true, ver: 7, count: 1 }), { status: 200, headers: { "content-type": "application/json" } }),
+          new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
       }),
     },
-  };
-  let threw477 = false;
+  });
+  let threw483 = false;
   try {
-    await W.saveUsers(env477, [one477]);
+    await W.saveUsers(env483(413, { ok: false, err: "users table too large: 200000 > 131072" }), [one483]);
   } catch (e) {
-    threw477 = true;
+    threw483 = true;
   }
-  ok("镜像写失败不让保存报错", threw477 === false);
+  ok("DO 拒写时面板必须看到失败", threw483 === true);
+  let okThrew483 = false;
+  try {
+    await W.saveUsers(env483(200, { ok: true, ver: 3, count: 1 }), [one483]);
+  } catch (e) {
+    okThrew483 = true;
+  }
+  ok("DO 写成功就不抛", okThrew483 === false);
 }
+
 // 7.478：静默吞错的几处后台/入口路径改成可观测
 {
   const cron478 = fs.readFileSync("src/routes/cron.ts", "utf8");

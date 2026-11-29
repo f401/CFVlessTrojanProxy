@@ -4221,7 +4221,7 @@ export async function case222({ fs, eq, ok, W }) {
       "三个渲染入口",
     );
     const files311 = fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length;
-    ok("文件数降到 123 以内", files311 <= 123, `实际 ${files311}`);
+    ok("文件数降到 122 以内", files311 <= 122, `实际 ${files311}`);
     ok(
       "三个观测单例都还在",
       W.FO instanceof W.FirstObs && W.LAT instanceof W.LatObs && typeof W.spdSnapshot === "function",
@@ -4299,7 +4299,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("计量探测的规格表是六个只读端点", W.DEBUG.probes.specs.length, 6);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
-  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 123, "");
+  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 122, "");
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -6714,20 +6714,21 @@ export async function case272({ fs, ok, W, eq }) {
 
   // 结构：读 KV 之前不能再拿 sig 命中的旧表直接 return（跨 isolate 的根因）
   ok("[367] loadUsers 不再用 sig 命中正向缓存", !/if \(USERS\.v && USERS\.sig === sig/.test(lu367));
-  ok("[367] 先问 DO 再回落 KV 的 users 键", lu367.includes("https://meter/users") && lu367.includes('kvGetStrict<UserRec[]>(env, "users")'));
-  ok("[367] 旧表只在 KV 失败时兜底", lu367.includes("!readOk && USERS.v && prevSig === sig"));
+  ok("[367] 只问 DO，不再回落 KV", lu367.includes("https://meter/users") && !lu367.includes("kvGetStrict<UserRec[]>"));
+  ok("[367] DO 读失败时用旧表兜底", lu367.includes("!readOk && USERS.v && prevSig === sig"));
 
-  // 行为：KV 里新增托管用户后，env 不变（sig 相同）、也不调 invalidateUsers，
-  // 下一次 loadUsers 必须立刻看到新用户 —— 这就是面板 A isolate 加用户、
-  // 订阅落到 B isolate 的真实场景（旧代码在这里命中 5 分钟旧缓存 ⇒ 404）。
+  // 行为：DO 里新增托管用户后，下一次 loadUsers 必须立刻看到（每次问 DO，不存在陈旧窗口）
   const OLD367 = "aaaaaaaa-0000-4000-8000-000000000001";
   const NEW367 = "aaaaaaaa-0000-4000-8000-000000000002";
-  const box367 = new Map();
+  const doRows367 = [];
   const env367 = {
     uuid: OLD367,
-    STATS: {
-      get: async (k) => box367.get(k) ?? null,
-      put: async (k, v) => { box367.set(k, v); },
+    METER: {
+      idFromName: () => "id367",
+      get: () => ({
+        fetch: async () =>
+          new Response(JSON.stringify({ ok: true, ver: 1, users: doRows367 }), { status: 200, headers: { "content-type": "application/json" } }),
+      }),
     },
   };
   W.USERS.v = null; W.USERS.t = 0;
@@ -6735,22 +6736,17 @@ export async function case272({ fs, ok, W, eq }) {
   const first367 = await W.loadUsers(env367);
   ok("[367] 初始只有老用户", first367.uuids.has(OLD367) && !first367.uuids.has(NEW367));
 
-  // 模拟面板在另一个 isolate 上 saveUsers：只写 KV，不动本 isolate 的 USERS 缓存
-  box367.set("users", JSON.stringify([
-    { id: NEW367, pwd: "newpass367", note: "", enabled: true, managed: true, ts: 1 },
-  ]));
+  // 模拟面板在另一个 isolate 上 saveUsers：DO 里的表变了，本 isolate 下一读必须看到
+  doRows367.push({ id: NEW367, pwd: "newpass367", note: "", enabled: true, managed: true, ts: 1 });
   const second367 = await W.loadUsers(env367);
-  ok("[367] 同一 sig 下新增用户立即生效", second367.uuids.has(NEW367), "新用户仍 404");
+  ok("[367] DO 里新增的用户立即生效", second367.uuids.has(NEW367), "新用户仍 404");
   eq("[367] 新用户的 Trojan 密码可取", W.trojanPasswordOf(env367, NEW367, second367), "newpass367");
 
-  // 兜底契约仍在：KV 读失败时返回上一份，且 ok 为假（不谎称已落盘）
-  const failEnv367 = {
-    uuid: OLD367,
-    STATS: { get: async () => { throw new Error("kv down 367"); } },
-  };
-  const third367 = await W.loadUsers(failEnv367);
-  ok("[367] KV 故障仍返回上一份用户表", third367.uuids.has(NEW367));
-  eq("[367] KV 故障时 ok 为假", third367.ok, false);
+  // 兜底契约仍在：DO 不可达时返回上一份，且 ok 为假（不谎称读成功）
+  const env367Down = { uuid: OLD367, METER: { idFromName: () => "id367", get: () => ({ fetch: async () => { throw new Error("do down 367"); } }) } };
+  const third367 = await W.loadUsers(env367Down);
+  ok("[367] DO 故障仍返回上一份用户表", third367.uuids.has(NEW367));
+  eq("[367] DO 故障时 ok 为假", third367.ok, false);
 
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";

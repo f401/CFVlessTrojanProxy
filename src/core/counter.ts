@@ -103,12 +103,11 @@ export class Counter {
     "kvEdgeHit",
     "kvEdgeMiss",
     "kvEdgeFail",
-    "usersEdgeHit",
-    "usersEdgeMiss",
-    "usersEdgeFail",
+    
+    
+    
   "usersSaveBig",
   "usersSaveFail",
-  "usersMirrorFail",
   "pendFlushFail",
   "seedMarkFail",
   "poolAnchorFail",

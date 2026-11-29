@@ -29,7 +29,6 @@ export { MeterState } from "./store/meter-state";
 export { MeterEndpoints } from "./store/meter";
 export { FirstFrame, parseVLESS, parseTrojan, loadUsers, saveUsers, regionConfigList, normAtyp, readAddr, UserIndex, UserCache, USERS } from "./proxy/protocol";
 // 用户表副本（7.469）：单测要能直接验证「听到更大的版本号就让副本失效」
-export { USERS_TABLE, UsersTable } from "./store/users-table";
 export { DOH_ENDPOINTS, DNS as DNS_CACHE, DnsCache, checkTarget, isPrivateHost, isV4Literal, nat64FromV4 } from "./proxy/dial";
 export { isPxHost, pxHostList } from "./core/hostmem";
 export { isCfIp } from "./core/net";

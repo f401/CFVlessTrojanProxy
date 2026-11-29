@@ -1,7 +1,7 @@
 import { dec, uuidFromBytes } from "../core/util";
 
 // 用户表相关（7.468 起实现在 ./users）：这里再导出一次，调用方的 import 路径保持不变
-export { USERS, USERS_FRESH_MS, USERS_TTL, UserCache, UserIndex, RE_UUID, invalidateUsers, loadUsers, saveUsers } from "./users";
+export { USERS, USERS_TTL, UserCache, UserIndex, RE_UUID, invalidateUsers, loadUsers, saveUsers } from "./users";
 
 /**
  * 功能：把用户在地区面板勾选的配置写回托管用户表 —— admin 的 op=config 与用户自助面板共用。

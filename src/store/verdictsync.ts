@@ -3,7 +3,6 @@
 import { VT, VT_TTL_MS, VT_SYNC } from "../facts/verdict";
 import { HEALTH } from "../facts/relay-health";
 import { FactsStore, type FactsBody } from "../facts/factsstore";
-import { USERS_TABLE } from "./users-table";
 import { cnt } from "../core/counter";
 import { dropExpired, trimAged } from "../core/hostmem";
 import { doFetch } from "./meter-client";
@@ -169,7 +168,6 @@ async function vtFetch(env: Env): Promise<void> {
     // 用户表版本号随事实同步捎回：别的 isolate 改过用户表时，本 isolate 的副本
     // 必须在这次同步后作废（7.468 只把 `uv` 发了出来，没有任何人听 —— 于是
     // 「按版本监听」只剩 30 秒 TTL 在兜底，文档与实现不一致）。
-    if (Number.isFinite(jj.uv)) USERS_TABLE.observe(Number(jj.uv));
     // 只有真的拿到 DO 的回答才算「读过」：否则失败的 isolate 会一直带着空事实选路
     VT_SYNC.loaded = true;
     const nf = FactsStore.load(jj);

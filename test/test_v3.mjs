@@ -330,10 +330,17 @@ eq("都没有返回空串", W.PEND.id({}), "");
 
 /* ---------- 用户表：托管启用状态 / 密码覆盖 ---------- */
 {
-  const kv = (users) => ({ get: async (k) => (k === "users" ? JSON.stringify(users) : null) });
+  /** 功能：造一个只回答 `/meter/users` 的计量 DO 桩（7.483 起用户表只在 DO 里） */
+  const kv = (users) => ({
+    idFromName: (n) => "id-" + n,
+    get: () => ({
+      fetch: async () =>
+        new Response(JSON.stringify({ ok: true, ver: 1, users }), { status: 200, headers: { "content-type": "application/json" } }),
+    }),
+  });
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";
-  const envD = { uuid: UUID, STATS: kv([{ id: UUID, pwd: "pw-managed", enabled: false, managed: true }]) };
+  const envD = { uuid: UUID, METER: kv([{ id: UUID, pwd: "pw-managed", enabled: false, managed: true }]) };
   const aD = await W.loadUsers(envD);
   eq("托管禁用覆盖 env 启用状态", aD.uuids.has(UUID), false);
   eq("禁用用户不注册 Trojan", aD.trojan.size, 0);
@@ -343,7 +350,7 @@ eq("都没有返回空串", W.PEND.id({}), "");
   const envE = {
     uuid: UUID,
     pwd: "pw-env",
-    STATS: kv([{ id: UUID, pwd: "pw-managed", enabled: true, managed: true }]),
+    METER: kv([{ id: UUID, pwd: "pw-managed", enabled: true, managed: true }]),
   };
   const aE = await W.loadUsers(envE);
   eq("托管启用后恢复 UUID", aE.uuids.has(UUID), true);
@@ -353,20 +360,20 @@ eq("都没有返回空串", W.PEND.id({}), "");
   const U2 = "df1af8dd-3efe-407b-a5b6-4950afa4ac6f";
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";
-  const shared = { uuids: UUID + "," + U2, pwd: "same-pwd", STATS: kv([]) };
+  const shared = { uuids: UUID + "," + U2, pwd: "same-pwd", METER: kv([]) };
   const aS = await W.loadUsers(shared);
   eq("共享密码只注册一个哈希", aS.trojan.size, 1);
   eq("共享密码归属第一个用户", [...aS.trojan.values()][0], UUID);
 
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";
-  const sharedOff = { uuids: UUID + "," + U2, pwd: "same-pwd", STATS: kv([{ id: U2, enabled: false, managed: true }]) };
+  const sharedOff = { uuids: UUID + "," + U2, pwd: "same-pwd", METER: kv([{ id: U2, enabled: false, managed: true }]) };
   const aOff = await W.loadUsers(sharedOff);
   eq("禁用共享用户之一不撤掉另一人", [...aOff.trojan.values()][0], UUID);
   eq("另一个用户仍在 uuids", aOff.uuids.has(UUID), true);
 }
 
-/* ---------- KV 读失败时沿用旧用户表，不能把托管用户全踢下线 ---------- */
+/* ---------- DO 读失败时沿用旧用户表，不能把托管用户全踢下线 ---------- */
 {
   const fake = {
     uuids: new Set([UUID]),
@@ -378,10 +385,13 @@ eq("都没有返回空串", W.PEND.id({}), "");
   const envFailUsers = {
     uuid: UUID,
     pwd: "pw",
-    STATS: {
-      get: async () => {
-        throw new Error("kv down");
-      },
+    METER: {
+      idFromName: (n) => "id-" + n,
+      get: () => ({
+        fetch: async () => {
+          throw new Error("do down");
+        },
+      }),
     },
   };
   const a = await W.loadUsers(envFailUsers);
@@ -738,20 +748,23 @@ eq("NAT64 编码", W.nat64FromV4("1.2.3.4"), "[2001:67c:2960:6464::0102:0304]");
   for (const h of pub) ok(`公网放行 ${h}`, !W.isPrivateHost(h), h);
 }
 
-/* ---------- KV 读失败且无缓存：loadUsers 必须标记 ok=false ---------- */
+/* ---------- DO 不可达且无缓存：loadUsers 必须标记 ok=false ---------- */
 {
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";
   const a = await W.loadUsers({
     uuid: UUID,
     pwd: "pw",
-    STATS: {
-      get: async () => {
-        throw new Error("kv down");
-      },
+    METER: {
+      idFromName: (n) => "id-" + n,
+      get: () => ({
+        fetch: async () => {
+          throw new Error("do down");
+        },
+      }),
     },
   });
-  eq("KV 失败无缓存时 ok=false", a.ok, false);
+  eq("DO 不可达且无缓存时 ok=false", a.ok, false);
   ok("仍然保留 env 用户", a.uuids.has(UUID));
   W.USERS.v = null; W.USERS.t = 0;
   W.USERS.sig = "";

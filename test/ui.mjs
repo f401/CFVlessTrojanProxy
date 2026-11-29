@@ -79,7 +79,19 @@ for (const match of saveFormHtml.matchAll(/<input\b([^>]+)>/g)) {
   form.append(name[1], value[1].replaceAll('&amp;', '&'));
 }
 const postCtx = context();
-postCtx.env = { STATS: { put: async (_key, value) => { stored = JSON.parse(value); } } };
+// 7.483 起用户表只存计量 DO：POST 保存走 `https://meter/usu`，所以桩要把请求体里的 users 接住
+postCtx.env = {
+  METER: {
+    idFromName: (name) => 'id-' + name,
+    get: () => ({
+      fetch: async (url, init) => {
+        // doFetch 传的是 (url, init)：请求体在 init.body 里，不是 Request 对象
+        stored = JSON.parse(String(init?.body || "{}")).users;
+        return new Response(JSON.stringify({ ok: true, ver: 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    }),
+  },
+};
 postCtx.request = new Request(postCtx.url, { method: 'POST', body: form });
 const post = await W.regions(postCtx);
 check('POST still redirects with 303', post.status === 303);

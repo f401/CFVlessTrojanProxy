@@ -733,14 +733,33 @@ export async function case279({ fs, ok, readView, W, eq }) {
   const htmlTpl374 = readView("src/views/html/admin.html");
   ok("[374] admin 模板有 {{rows}} 占位", htmlTpl374.includes("{{rows}}"));
   // renderAdmin 每行带 config 表单
-  // 内存 KV 桩：put 必须真的存，否则 saveUsers→loadUsers 永远读不到刚写的配置
-  const kvStore374 = {};
-  // loadUsers 的 UserIndex.add 用 RE_UUID 过滤，测试 id 必须是真 UUID 才能落库回读
+  // 用户表只存计量 DO（7.483）：这里用可变数组模拟 DO 里的权威表
   const uuidEnv374 = "37400000-0000-4000-8000-000000000001";
   const uuidMgr374 = "37400000-0000-4000-8000-000000000002";
+  const doUsers374 = [];
   const env374 = {
     uuid: uuidEnv374,
-    STATS: { get: async (k) => kvStore374[k] ?? null, put: async (k, v) => { kvStore374[k] = v; } },
+    METER: {
+      idFromName: (n) => n,
+      get: () => ({
+        fetch: async (input, init) => {
+          const url = typeof input === "string" ? input : String(input.url);
+          if (url.endsWith("/usu")) {
+            const body = JSON.parse(String(init.body));
+            doUsers374.length = 0;
+            doUsers374.push(...body.users);
+            return new Response(JSON.stringify({ ok: true, ver: 1, count: doUsers374.length }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true, ver: 1, users: doUsers374 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      }),
+    },
   };
   W.USERS.invalidate();
   const rec374 = [

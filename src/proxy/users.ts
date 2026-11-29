@@ -1,131 +1,12 @@
+import { secretPwd, enc, sha224Bytes, toHex } from "../core/util";
 /**
- * 用户表：权威副本在计量 DO（7.468 起），KV 只是镜像。
+ * 用户表：**唯一权威副本在计量 DO 里**（7.483 起没有任何 KV 副本）。
  *
  * 为什么单独一个文件：这里回答的是「表从哪来、怎么和 env 合并、怎么写回」，
  * 与 `protocol.ts` 的「线上字节格式怎么解析」是两件事；混在一起时 protocol.ts 会撞 560 行上限。
  */
-import { kvGetStrict, kvSet } from "../store/index";
 import { doFetch } from "../store/meter-client";
-import { USERS_TABLE } from "../store/users-table";
-import { VERSION, secretPwd, enc, sha224Bytes, toHex } from "../core/util";
-import { cnt } from "../core/counter";
 
-/**
- * 用户表的机房缓存 URL。
- *
- * 为什么要它（7.474）：`loadUsers` 每个请求都要问一次权威表，而线上几乎每个请求都落在
- * 新 isolate 上（30 秒本地副本命中不了）⇒ 每请求一次 DO 往返。DO 是单实例、单线程，
- * 这类「每请求一次」的往返既吃 CPU 也吃它的队列。用户表变化极慢（只有面板增删改），
- * 放在机房缓存里：同机房 30 秒内只问一次 DO，语义与本地副本一致（TTL 同样是 30 秒）。
- * 键里带 `VERSION`，部署即整体失效；`saveUsers` 写完 DO 后主动删掉本机房这份。
- * @returns 缓存键 URL
- */
-function usersEdgeUrl(): string {
-  return "https://kv-edge.local/users/" + VERSION;
-}
-
-/** Cache API 的最小接口（Node 测试环境没有，直接回源）。 */
-interface UsersEdgeCache {
-  /**
-   * 功能：查缓存。
-   * @param req 缓存键
-   * @returns 命中的响应，未命中是 undefined
-   */
-  match(req: Request): Promise<Response | undefined>;
-  /**
-   * 功能：写缓存。
-   * @param req 缓存键
-   * @param resp 要缓存的响应
-   * @returns 无
-   */
-  put(req: Request, resp: Response): Promise<void>;
-}
-
-/**
- * 功能：取 `caches.default`，没有就返回 null。
- * @returns 可用的机房缓存或 null
- */
-function usersEdge(): UsersEdgeCache | null {
-  const holder = globalThis as unknown as { caches?: { default?: UsersEdgeCache } };
-  const c = holder.caches?.default;
-  return c && typeof c.match === "function" && typeof c.put === "function" ? c : null;
-}
-
-/**
- * 功能：读机房缓存里的用户表。
- * @returns 命中时返回表与版本号；未命中/过期/解析失败返回 null
- */
-async function usersEdgeGet(): Promise<{ users: UserRec[]; ver: number } | null> {
-  // 测试环境（Node）没有 Cache API：直接当未命中，走后面的 DO / KV 路径
-  const cache = usersEdge();
-  if (!cache) return null;
-  try {
-    const hit = await cache.match(new Request(usersEdgeUrl()));
-    if (!hit) {
-      cnt("usersEdgeMiss");
-      return null;
-    }
-    // 命中只说明「机房里有这一份」，是否够新要看自己写的时间头：
-    // Cache API 的 age 头在 Workers 上不可靠，而且同机房多 isolate 共享同一份
-    const at = Number(hit.headers.get("x-edged-at") || 0);
-    if (!at || Date.now() - at > USERS_FRESH_MS) {
-      cnt("usersEdgeMiss");
-      return null;
-    }
-    const body = (await hit.json()) as { users?: UserRec[]; ver?: number };
-    // 结构不对就当没有：宁可回去问 DO，也不要把半份表交给鉴权
-    if (!body || !Array.isArray(body.users)) {
-      cnt("usersEdgeFail");
-      return null;
-    }
-    cnt("usersEdgeHit");
-    return { users: body.users, ver: Number(body.ver) || 0 };
-  } catch (e) {
-    // 缓存本身出错不该影响可用性：记一笔然后回源
-    cnt("usersEdgeFail");
-    return null;
-  }
-}
-
-/**
- * 功能：把 DO 回的表写进机房缓存（写失败不影响本次结果）。
- * @param users 托管用户表
- * @param ver DO 的版本号
- * @returns 无
- */
-async function usersEdgePut(users: UserRec[], ver: number): Promise<void> {
-  const cache = usersEdge();
-  if (!cache) return;
-  try {
-    // 时间头自己写：读的时候按它判新鲜度（见 usersEdgeGet）
-    await cache.put(
-      new Request(usersEdgeUrl()),
-      new Response(JSON.stringify({ users, ver }), {
-        headers: { "x-edged-at": String(Date.now()), "cache-control": "max-age=30" },
-      }),
-    );
-  } catch (e) {
-    // 写缓存失败只影响下次命中率，不影响本次请求
-    cnt("usersEdgeFail");
-  }
-}
-
-/**
- * 功能：让本机房的用户表缓存失效（面板增删改之后必须调用，否则同机房 30 秒内继续用旧表）。
- * @returns 无
- */
-export async function usersEdgeDrop(): Promise<void> {
-  const cache = usersEdge();
-  if (!cache) return;
-  try {
-    const holder = cache as unknown as { delete?: (r: Request) => Promise<boolean> };
-    if (typeof holder.delete === "function") await holder.delete(new Request(usersEdgeUrl()));
-  } catch (e) {
-    cnt("usersEdgeFail");
-  }
-}
-
-export const USERS_FRESH_MS = 30_000;
 
 /**
  * KV 读失败后的重试冷却基准（5 分钟量级）：`UserCache.stale()` 把时间戳打成「已过期」，
@@ -133,18 +14,11 @@ export const USERS_FRESH_MS = 30_000;
  */
 export const USERS_TTL = 300000;
 
-/**
- * 「用 KV 镜像写穿 DO」的重试间隔（60 秒）。
- *
- * 这条写发生在**读路径**上：DO 写失败时若每个请求都重试，一个已经吃力的计量 DO 会收到
- * 与业务请求同量级的额外写入 —— 「把重试放在热路径且只在一处执行」这一族缺陷的典型形态。
- */
-export const SEED_DO_GAP_MS = 60_000;
 
 export const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * 功能：用户表装配器：把 env 里的 `uuid`/`trojan` 与 KV 托管用户合并成一张表。
+ * 功能：用户表装配器：把 env 里的 `uuid`/`trojan` 与 DO 托管用户合并成一张表。
  *
  * 为什么值得成类：装配过程要同时维护四张互相引用的结构（按 id 索引、启用集合、
  * 密码摘要 → owner、输出顺序表），而「共享密码归谁」与「托管记录能否覆盖 env 的启用状态」
@@ -358,65 +232,25 @@ export async function loadUsers(env: Env): Promise<Auth> {
 
   let managed: Partial<UserRec>[] = [];
   let readOk = true;
-  const cached = USERS_TABLE.fresh(sig, USERS_FRESH_MS);
-  if (cached) {
-    // 快路径：权威表就在计量 DO 里，本 isolate 30 秒内取过、签名也没变 ⇒ 一个 I/O 都不做。
-    // 这就是「每请求读一次 KV」的替代：线上 24 小时实测那 32 546 次读几乎全来自这个函数。
-    managed = cached;
+  // 只有一处权威：计量 DO。没有 KV 镜像、没有本地定时副本 —— 少一份副本就少一处不一致。
+  if (!env.METER) {
+    // 没有 DO 绑定（本地测试桩 / 老部署）：托管表视为不可读，env 用户仍然可用
+    readOk = false;
   } else {
-    // 慢路径：机房缓存 → DO（权威副本 + 版本号）→ KV 镜像。三级顺序是刻意的：
-    // 机房缓存让「同机房的其它 isolate」不必各问一次 DO（7.474），
-    // DO 给出权威版本号，KV 镜像只在 DO 不可达时兜底。
-    const edge = await usersEdgeGet();
-    let fromDo: UserRec[] | null = null;
-    // DO 可达、但这张表**从没被写过**（版本号 0）：那不是「权威表是空的」，
-    // 而是「权威表还没初始化」。脚本重建（522 的常规恢复手段）之后就是这个状态，
-    // 若把它当权威空表，所有托管用户会在升级瞬间一起消失。
-    let doVirgin = false;
-    if (edge) {
-      managed = edge.users;
-      USERS_TABLE.take(edge.users, edge.ver, sig);
-    } else if (env.METER) {
-      try {
-        const resp = await doFetch(env, "users", "https://meter/users");
-        const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
-        if (resp.ok && body && body.ok && Array.isArray(body.users)) {
-          const ver = Number(body.ver) || 0;
-          if (ver >= 1) {
-            fromDo = body.users;
-            USERS_TABLE.take(body.users, ver, sig);
-            // 写进机房缓存：同一机房的后续 isolate 就不必再问 DO 了
-            await usersEdgePut(body.users, ver);
-          } else {
-            doVirgin = true;
-          }
-        }
-      } catch (e) {
-        // DO 抖动不等于"没有用户"：下面还有 KV 镜像，再不行才用旧表兜底
-      }
-    }
-    if (fromDo) {
-      managed = fromDo;
-    } else if (!edge) {
-      try {
-        // KV 只是镜像（saveUsers 每次写、冷启动/DO 故障时用）：
-        // 拿「只含 env 变量的 sig」当正向缓存键的老 bug 在这里已经不可能复现 ——
-        // 托管用户的变化由 DO 的版本号与 30 秒闸门共同保证，签名不参与命中判断。
-        managed = (await kvGetStrict<UserRec[]>(env, "users")) || [];
-        // 迁移写穿：权威表还没初始化而镜像里有托管用户 ⇒ 用镜像把它初始化一次。
-        // 这样老部署升级上来、或 DO 被重建之后，第一个读到镜像的 isolate 就把表搬回去了。
-        if (doVirgin && managed.length) await seedUsersDo(env, managed, sig);
-      } catch (e) {
-        // KV 抖动不等于"没有用户"：有旧缓存就继续用，别让所有托管用户被踢下线
-        readOk = false;
-      }
+    try {
+      const resp = await doFetch(env, "users", "https://meter/users");
+      const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
+      if (resp.ok && body && body.ok && Array.isArray(body.users)) managed = body.users;
+      else readOk = false;
+    } catch (e) {
+      // DO 抖动不等于「没有用户」：标 readOk=false，下面用上一份表兜底，面板据此拒绝写
+      readOk = false;
     }
   }
   if (!readOk && USERS.v && prevSig === sig) {
-    // 读失败且上一份缓存还是同一套 env：继续用旧表，并保持"过期"时间戳，
-    // 让下一个请求立刻再试 KV（不再因 TTL 未到而长期停在旧表）。
-    // 关键：兜表必须标 ok=false —— 面板 usersOp 靠它拒绝增删改。旧表可能
-    // 缺别的 isolate 刚加的用户，若当完整表写回 KV 会把新用户整份删掉。
+    // 读失败且上一份缓存还是同一套 env：继续用旧表，并保持「已过期」时间戳，
+    // 让下一个请求立刻再试（不因 TTL 未到而长期停在旧表）。
+    // 关键：兜表必须标 ok=false —— 面板 usersOp 靠它拒绝增删改。
     const stale = USERS.stale();
     if (stale) return stale;
   }
@@ -426,7 +260,7 @@ export async function loadUsers(env: Env): Promise<Auth> {
   index.fromEnv(env);
   index.fromManaged(managed);
   const out = index.result(readOk);
-  // 只保留最近一次成功读到的表，供 KV 故障时兜底（正常路径不会命中它）
+  // 只保留最近一次成功读到的表，供 DO 抖动时兜底（正常路径不会命中它）
   USERS.remember(out, readOk);
   return out;
 }
@@ -437,44 +271,13 @@ export async function loadUsers(env: Env): Promise<Auth> {
  */
 export function invalidateUsers() {
   USERS.invalidate();
-  USERS_TABLE.invalidate();
 }
 
 /**
- * 功能：把 KV 镜像里的托管用户写进计量 DO，完成「权威表初始化」。
- *
- * 为什么读路径也要写：7.468 把用户表搬进 DO 之后，DO 里的表是空的（版本号 0），
- * 而 worker 侧却把「空表」当权威 ⇒ 升级/重建后的第一次读会把托管用户判成不存在。
- * 这一条写穿只在「DO 从未写过」时发生，成功后版本号 ≥ 1，下一次读就走权威路径。
- * @param env Worker 环境
- * @param rows KV 镜像里的托管用户
- * @param sig 当前 env 签名（写成功后本地副本立刻可用）
- * @returns {Promise<void>} 失败静默：下一次请求还会看到版本号 0，再试一遍
- */
-async function seedUsersDo(env: Env, rows: Partial<UserRec>[], sig: string): Promise<void> {
-  if (!env.METER) return;
-  // 读路径上的写必须节流：DO 一直在拒写时，每分钟一次而不是每个请求一次（见 `SEED_DO_GAP_MS`）
-  if (!USERS_TABLE.seedDue(Date.now(), SEED_DO_GAP_MS)) return;
-  try {
-    const resp = await doFetch(env, "users", "https://meter/usu", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ users: rows }),
-    });
-    if (!resp.ok) return;
-    const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number } | null;
-    // 只有 DO 真的收下了才让本地副本生效：否则副本会替一个「没写成的表」做担保
-    if (body && body.ok) USERS_TABLE.take(rows, Number(body.ver) || 1, sig);
-  } catch (e) {
-    // 写穿失败不影响本次读取（已按镜像装配好），只是下次还要再试
-  }
-}
-
-/**
- * 把托管用户列表写回 KV（只序列化 managed=true 的用户）。
+ * 把托管用户列表写回计量 DO（**唯一权威副本**；7.483 起不再写 KV）。
  * @param {object} env Worker 环境
  * @param {Array<object>} list 完整用户列表
- * @returns {Promise<void>}
+ * @returns {Promise<void>} DO 拒写/不可达时抛出（面板必须看到失败）
  */
 export async function saveUsers(env: Env, list: UserRec[]) {
   const clean = list
@@ -492,33 +295,20 @@ export async function saveUsers(env: Env, list: UserRec[]) {
       ...(x.targetHost ? { targetHost: x.targetHost } : {}),
       ...(x.pinnedNodes && x.pinnedNodes.length ? { pinnedNodes: x.pinnedNodes } : {}),
     }));
-  // 先写权威副本（DO），再写 KV 镜像：镜像只给「冷启动 + DO 不可达」用，
-  // 因此它的失败不能挡住面板保存 —— 但 DO 写失败必须挡住（否则面板显示成功、别处读不到）。
-  if (env.METER) {
-    const resp = await doFetch(env, "users", "https://meter/usu", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ users: clean }),
-    });
-    // 先读 body 再判状态：DO 的 413/500 正文里写着原因（例如「表太大」），
-    // 只抛状态码会让面板管理员看不出该删用户还是该重试
-    const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number; err?: string } | null;
-    if (!resp.ok) throw new Error(`users DO write failed: ${resp.status} ${body?.err || ""}`.trim());
-    if (!body || !body.ok) throw new Error("users DO write rejected");
-    // 顺手把本地副本对齐到新版本：面板保存完的同一 isolate 立即拿到新表
-    USERS_TABLE.take(clean, Number(body.ver) || 0, `${env.uuids || env.uuid || ""}|${secretPwd(env)}`);
-    // 机房缓存也必须失效：同机房别的 isolate 30 秒内仍会命中旧表（面板刚改完却看不到变化）
-    await usersEdgeDrop();
-  }
-  // 镜像写失败不能让面板看到「保存失败」：权威表已经在 DO 里生效（上面几行才是真结果），
-  // 这里失败只影响「冷启动 / DO 不可达」时的兜底 —— 与 7.475 修的那条同族（写失败
-  // 却被当成整体失败，于是调用方的会话语义与真实状态不一致）：计一笔、记进错误环，继续。
-  try {
-    await kvSet(env, "users", clean);
-  } catch (e) {
-    cnt("usersMirrorFail");
-  }
-  // 只作废「旧表兜底缓存」：`USERS_TABLE` 刚刚被对齐到 DO 的新版本，再作废它就是让下一个
+  // 只写权威副本（DO）。7.483 起不再有 KV 镜像：一份表放在两个地方就会出现
+  // 「到底哪份是权威」的分歧，而不一致时没有任何一方能自称权威（7.475 的超限拒写、
+  // 7.477 的镜像写失败降级，都是这份分歧的副产品）。
+  if (!env.METER) throw new Error("users table needs the metering DO (no METER binding)");
+  const resp = await doFetch(env, "users", "https://meter/usu", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ users: clean }),
+  });
+  // 先读 body 再判状态：DO 的 413/500 正文里写着原因（例如「表太大」），
+  // 只抛状态码会让面板管理员看不出该删用户还是该重试
+  const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number; err?: string } | null;
+  if (!resp.ok) throw new Error(`users DO write failed: ${resp.status} ${body?.err || ""}`.trim());
+  if (!body || !body.ok) throw new Error("users DO write rejected");
   // 请求白跑一次 DO 往返（保存后的第一个请求仍然要重新问 DO 才能确认没别的 isolate 改过）
   USERS.invalidate();
 }
