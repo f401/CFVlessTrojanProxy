@@ -97,6 +97,9 @@ export class Counter {
     "famDetail",
     "famDetailFail",
     "egDisagree",
+    "famRound",
+    "snapQualOk",
+    "snapQualSkip",
   ];
   /** 本进程累计计数（键见 cntKeys），只增不减 */
   values: Record<string, number> = {};

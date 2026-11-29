@@ -3487,7 +3487,7 @@ await views.case320({ readView, ok });
   const qs = fs.readFileSync("src/store/qual-snap.ts", "utf8");
   ok("快照只灌探测权威行", qs.includes("if (r.p !== 1) continue;"));
   ok("快照灌入走 observe", qs.includes("EG.observe(r.i, r.f, det"));
-  ok("快照写空表不覆盖", qs.includes("if (!rows.length) return;"));
+  ok("快照写空表不覆盖", qs.includes('if (!rows.length) return "empty";'));
   // 族探测必须把明细一起落库（族与明细来自同一次探测，分开存就有两个 TTL）
   ok("探测写明细", fs.readFileSync("src/px/relay-family.ts", "utf8").includes("EG.observe(ip, fam, det)"));
   // 质量倍率只能当最后一级：它乘在 factMul 的末尾，不能被提到族偏置之前
@@ -3540,6 +3540,17 @@ ok("补救链认输时留下盘点", fbSrc.includes("no alt relay from="));
 // 说明「看四个」被过滤器吃完，一次都没拨；只看拨号上限会把过滤器当成候选耗尽。
 ok("补救链的扫描与拨号分开计数", fbSrc.includes("ALT_SCAN") && fbSrc.includes("tally.failed < ALT_DIAL"));
 ok("被全部判封锁时仍试最不坏的一条", fbSrc.includes('let spare = "";') && fbSrc.includes("if (spare) {"));
+// 7.463：族快照写不出去时必须能看见 —— 之前读与写共用一个闸门，请求 isolate 读过快照后
+// 同一 isolate 的 cron 永远写不进 KV，且 cron 的 catch 是空的，线上表现为「KV 里从没有 qual:snap」。
+const qsSrc = fs.readFileSync("src/store/qual-snap.ts", "utf8");
+const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8");
+ok("快照读写的闸门分开记", qsSrc.includes("readAt = 0;") && qsSrc.includes("writeAt = 0;"));
+ok("读快照只推读的时刻", qsSrc.includes("QUAL_SNAP.readAt = now;"));
+ok("写快照只推写的时刻", qsSrc.includes("QUAL_SNAP.writeAt = now;"));
+ok("写快照会说明为什么没写", qsSrc.includes('return "nokv";') && qsSrc.includes('return "empty";'));
+ok("cron 记录族探测的条数", cronSrc.includes('cnt("famRound", probedNow)'));
+ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
+ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

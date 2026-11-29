@@ -21,8 +21,16 @@ const QUAL_GAP_MS = 60 * 60_000;
  * 出口快照的进程内状态：只管「上次读写是什么时候」，跨请求可变所以必须进类。
  */
 export class QualSnapState {
-  /** 上次读或写的时刻（读写共用一个闸门：一轮里读到就不必再写） */
-  at = 0;
+  /**
+   * 上次**读**的时刻（毫秒）。
+   *
+   * 与写分开记：7.463 之前读写共用 `at`，于是一个请求 isolate 只要读过快照，
+   * 同一 isolate 里随后跑的 cron 就再也写不进去（写被读的闸门挡掉），
+   * 线上表现为 `qual:snap` 一直不存在、而日志里没有任何痕迹。
+   */
+  readAt = 0;
+  /** 上次**写**的时刻（毫秒）：每小时最多一次，上限 24 写/天 */
+  writeAt = 0;
 }
 
 /** 出口快照模块的进程内唯一实例 */
@@ -35,20 +43,23 @@ export const QUAL_SNAP = new QualSnapState();
  * 只能盲挑；而盲挑在 x.com 这类站点上约 70% 会撞 737B 的 `IPv6` 页。
  * 一次 KV 读就能拿到历史结论，写侧每小时最多一次 = 24 写/天（KV 免费额度 1000 写/天）。
  * @param {Env} env 环境变量
- * @returns {Promise<void>} 无
+ * @returns {Promise<"ok" | "gap" | "empty" | "nokv" | "fail">} 写入结果（`gap` 是节流跳过，属正常）
  */
-export async function qualSnapWrite(env: Env): Promise<void> {
-  if (!env || !env.STATS) return;
+export async function qualSnapWrite(env: Env): Promise<"ok" | "gap" | "empty" | "nokv" | "fail"> {
+  if (!env || !env.STATS) return "nokv";
   const now = Date.now();
-  if (now - QUAL_SNAP.at < QUAL_GAP_MS) return;
+  if (now - QUAL_SNAP.writeAt < QUAL_GAP_MS) return "gap";
   const rows = EG.snap();
-  // 空表不写：否则会把上一次的好快照覆盖成空，冷启动反而更糟
-  if (!rows.length) return;
+  // 空表不写：否则会把上一次的好快照覆盖成空，冷启动反而更糟。
+  // 但也必须能看见 —— 7.450–7.462 一直写不出快照，就是因为这里静默返回。
+  if (!rows.length) return "empty";
   try {
     await kvSet(env, QUAL_SNAP_KEY, rows, { expirationTtl: QUAL_SNAP_TTL });
-    QUAL_SNAP.at = now;
+    QUAL_SNAP.writeAt = now;
+    return "ok";
   } catch (e) {
     // 写失败不影响任何功能：下个 tick 再试，冷启动退回「没有快照」的旧行为
+    return "fail";
   }
 }
 
@@ -63,8 +74,8 @@ export async function qualSnapWrite(env: Env): Promise<void> {
 export async function qualSnapGet(env: Env): Promise<number> {
   if (!env || !env.STATS) return 0;
   const now = Date.now();
-  if (now - QUAL_SNAP.at < QUAL_GAP_MS) return 0;
-  QUAL_SNAP.at = now;
+  if (now - QUAL_SNAP.readAt < QUAL_GAP_MS) return 0;
+  QUAL_SNAP.readAt = now;
   try {
     const rows = await kvGet<EgRow[]>(env, QUAL_SNAP_KEY);
     if (!Array.isArray(rows)) return 0;

@@ -106,15 +106,25 @@ async function cronOnce(env: Env): Promise<void> {
     // 探活刚刷新完存活表：趁这一轮额度还在，把「族未知」的中继问到答案。
     // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
     try {
-      await RELAY_FAMILY.round(env);
+      // 返回 0 有两种可能：存活表空、或都已有结论。两者都会让快照写不出来，所以要留痕
+      const probedNow = await RELAY_FAMILY.round(env);
+      cnt("famRound", probedNow);
+      if (!probedNow) logErr("fam round 0 (存活表空或都已探过)");
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }
     // 探测刚更新完事实表：顺手把「族+国家+网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
     // 放在这里而不是每个请求里，是因为它每天最多 24 次写（KV 免费额度 1000 写/天）。
     try {
-      await qualSnapWrite(env);
-    } catch (e) {} 
+      const snapResult = await qualSnapWrite(env);
+      // 只有 ok 才算真写了：其余三种都要在日志里看得见（7.463 之前这里是静默 catch）。
+      // 计数必须写成两条字面量调用 —— 三元表达式里的键名 check-wire 扫不到（7.445 踩过）。
+      if (snapResult === "ok") cnt("snapQualOk");
+      else cnt("snapQualSkip");
+      if (snapResult !== "ok" && snapResult !== "gap") logErr(`qual snap ${snapResult}`);
+    } catch (e) {
+      logErr(`qual snap: ${errMsg(e)}`);
+    }
     await tfbRound(env);
     await dnsRound(gate);
     SEL.afterScan(env);
