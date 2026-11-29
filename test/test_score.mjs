@@ -3827,6 +3827,13 @@ ok("一条都没探通要计数", warmSrc487.includes('cnt("seedAliveZero")'), "
 ok("起搏整轮抛错要计数", pickSrc487.includes('cnt("warmFail")'), "后台 void 的失败也要可见");
 ok("起搏计数键已登记", W.COUNTER.keys.includes("seedAliveZero") && W.COUNTER.keys.includes("warmFail"), "check-wire 要求登记后才能写入");
 
+// [427] 7.488：cron 的名单落盘点不能吞掉失败（`write` 只回 {ok:false}，自己不计数）
+const scanSrc488 = fs.readFileSync("src/px/scan.ts", "utf8");
+ok("cron 落盘拿到结果", scanSrc488.includes("const r = await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, true);"), "persistSeed 必须看返回值");
+ok("cron 落盘失败要计数", scanSrc488.includes('cnt("seedWriteFail")'), "否则「名单停更」与「刚写过」同形");
+ok("cron 落盘失败要留日志", scanSrc488.includes("seed persist ${"), "错因要能查");
+ok("落盘失败计数键已登记", W.COUNTER.keys.includes("seedWriteFail"), "check-wire 要求登记后才能写入");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

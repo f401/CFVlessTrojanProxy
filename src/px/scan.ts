@@ -3,6 +3,7 @@ import { SELECTION_MEMORY } from "./selection-memory";
 import { ISOLATE } from "../core/state";
 import { NODE_MEMORY } from "../core/node-memory";
 import { POOL_MEMORY } from "./pool-memory";
+import { cnt } from "../core/counter";
 import { logErr } from "../nodes/metrics";
 import { NodeStatsTable, isBlack, isFrozen, CANDS } from "../nodes/score";
 import { COOLDOWN, pxGet, bumpProbeBad, noteProbe, AliveBoard, ALIVE_MAX } from "./alive";
@@ -374,7 +375,14 @@ export class ScanHouse {
    */
   async persistSeed(env: Env): Promise<void> {
     if (Date.now() - (SEED_STORE.document.ts || 0) >= 55 * 60000) {
-      await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, true);
+      // 失败必须可见：`write` 读失败/写失败都只回 `{ok:false}`（它自己不再计数），
+      // 而这里是 cron 唯一的名单落盘点 —— 丢掉结果就等于「共享名单停更」与
+      // 「55 分钟内刚写过」同形（与 7.487 的起搏节流、7.479 的 markSeedDirty 同族）。
+      const r = await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, true);
+      if (!r || !r.ok) {
+        cnt("seedWriteFail");
+        logErr(`seed persist ${r && r.err ? r.err : "failed"}`);
+      }
     }
   }
 }
