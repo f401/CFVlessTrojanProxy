@@ -10,12 +10,19 @@ import { USERS_TABLE } from "../store/users-table";
 import { secretPwd, enc, sha224Bytes, toHex } from "../core/util";
 export const USERS_FRESH_MS = 30_000;
 
-/* 协议解析：VLESS / Trojan 首包 */
 /**
  * KV 读失败后的重试冷却基准（5 分钟量级）：`UserCache.stale()` 把时间戳打成「已过期」，
  * 下一个请求立刻再试，不会因 TTL 未到而长期停在旧表。
  */
 export const USERS_TTL = 300000;
+
+/**
+ * 「用 KV 镜像写穿 DO」的重试间隔（60 秒）。
+ *
+ * 这条写发生在**读路径**上：DO 写失败时若每个请求都重试，一个已经吃力的计量 DO 会收到
+ * 与业务请求同量级的额外写入 —— 「把重试放在热路径且只在一处执行」这一族缺陷的典型形态。
+ */
+export const SEED_DO_GAP_MS = 60_000;
 
 export const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -321,6 +328,8 @@ export function invalidateUsers() {
  */
 async function seedUsersDo(env: Env, rows: Partial<UserRec>[], sig: string): Promise<void> {
   if (!env.METER) return;
+  // 读路径上的写必须节流：DO 一直在拒写时，每分钟一次而不是每个请求一次（见 `SEED_DO_GAP_MS`）
+  if (!USERS_TABLE.seedDue(Date.now(), SEED_DO_GAP_MS)) return;
   try {
     const resp = await doFetch(env, "users", "https://meter/usu", {
       method: "POST",
@@ -373,5 +382,7 @@ export async function saveUsers(env: Env, list: UserRec[]) {
     USERS_TABLE.take(clean, Number(body.ver) || 0, `${env.uuids || env.uuid || ""}|${secretPwd(env)}`);
   }
   await kvSet(env, "users", clean);
-  invalidateUsers();
+  // 只作废「旧表兜底缓存」：`USERS_TABLE` 刚刚被对齐到 DO 的新版本，再作废它就是让下一个
+  // 请求白跑一次 DO 往返（保存后的第一个请求仍然要重新问 DO 才能确认没别的 isolate 改过）
+  USERS.invalidate();
 }

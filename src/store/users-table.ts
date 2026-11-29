@@ -16,6 +16,8 @@ export class UsersTable {
   at = 0;
   /** 副本对应的 env 签名（换了 uuid/密码之后旧副本必须作废） */
   sig = "";
+  /** 上一次「用 KV 镜像写穿 DO」的尝试时刻（毫秒），`0` = 本 isolate 还没试过 */
+  seedAt = 0;
 
   /**
    * 功能：这份副本还能不能直接用。
@@ -55,6 +57,23 @@ export class UsersTable {
     // `ver` 缺省/非法时不动：老 DO 的响应里没有这个字段，不能因此把副本全清掉
     if (!Number.isFinite(ver)) return;
     if (ver > this.ver) this.invalidate();
+  }
+
+  /**
+   * 功能：问一次「现在该不该再试着用 KV 镜像写穿 DO」。
+   *
+   * 为什么要闸门：写穿发生在**读路径**上。DO 写失败（或 DO 被打满）时，如果每个请求都
+   * 重试一次，就会让一个已经吃力的 DO 收到「与业务请求同量级」的写入 —— 这是典型的
+   * 「把重试放在热路径上、且只在一条路径上执行」。闸门按 isolate 计，一分钟一次足够
+   * 把「跨 isolate 初始化」这件事推进完，又不会在故障时放大压力。
+   * @param {number} now 当前时刻（毫秒）
+   * @param {number} ms 两次尝试之间的最小间隔（毫秒）
+   * @returns {boolean} 允许尝试时返回 `true`，并就地记下本次尝试时刻
+   */
+  seedDue(now: number, ms: number): boolean {
+    if (this.seedAt && now - this.seedAt < ms) return false;
+    this.seedAt = now;
+    return true;
   }
 
   /**

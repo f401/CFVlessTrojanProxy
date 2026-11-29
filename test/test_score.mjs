@@ -3598,6 +3598,15 @@ ok("事实同步真的听用户表版本号", syncSrc.includes("USERS_TABLE.obse
 ok("DO 说没写过就别当权威空表", usersSrc.includes("doVirgin") && usersSrc.includes("ver >= 1"));
 ok("迁移写穿用镜像初始化 DO", usersSrc.includes("seedUsersDo(env, managed, sig)"));
 ok("DO 用户表版本号从 1 起", meterSrc.includes("Math.max(1, this.usersVer + 1)"));
+// 7.470：两处「做了但白做」——保存后立刻作废刚对齐的副本、读路径上的写穿没有闸门
+const gateTable = new W.UsersTable();
+const seedFirst = gateTable.seedDue(1_000_000, 60_000);
+const seedSecond = gateTable.seedDue(1_001_000, 60_000);
+const seedThird = gateTable.seedDue(1_070_000, 60_000);
+ok("写穿闸门：首次放行 / 一分钟内挡住 / 过了间隔又放行", seedFirst === true && seedSecond === false && seedThird === true);
+ok("写穿闸门用常量而不是魔法数", usersSrc.includes("SEED_DO_GAP_MS = 60_000") && usersSrc.includes("USERS_TABLE.seedDue(Date.now(), SEED_DO_GAP_MS)") && tableSrc.includes("seedDue(now: number, ms: number)"));
+const saveUsersBody = usersSrc.slice(usersSrc.indexOf("export async function saveUsers"));
+ok("保存后不做废刚对齐的副本", saveUsersBody.includes("USERS.invalidate();") && !saveUsersBody.includes("invalidateUsers();"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
