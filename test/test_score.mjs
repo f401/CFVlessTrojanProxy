@@ -3687,6 +3687,14 @@ ok("保存失败的错误带回 DO 正文", usersSrc474.includes("body?.err || \
   eq("超限后版本号不动", mA.usersVersion(), 1);
   eq("超限后表仍是旧表", mA.listUsers().length, 1);
 }
+// 7.476：分片落盘的提交记录最后写 —— 否则「save() 抛错 ⇒ 调用方回滚内存」这个契约不成立
+const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
+{
+  const f1At = shardSrc476.indexOf('await st.put("f1"');
+  const commitAt = shardSrc476.indexOf('await st.put("a", await seal(env as Env, { ...hot, fs }))');
+  ok("分片先写、提交记录最后写", f1At > 0 && commitAt > f1At);
+  ok("单键布局仍是一次 put", shardSrc476.includes('await st.put("a", await seal(env as Env, { ...whole, fs: 0 }))'));
+}
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

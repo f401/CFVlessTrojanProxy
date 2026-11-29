@@ -161,10 +161,15 @@ export async function saveState(env: Env | null, st: MiniStore, parts: MeterStor
   fitBag(env, f3);
   // 每片与 `a` 必须同号：删残片失败、或写完 `a` 就被杀，靠代号把上一轮的分片判成过期
   const fs = Date.now();
-  await st.put("a", await seal(env as Env, { ...hot, fs }));
+  // 顺序：先分片、后 `a`。`a` 里的 `fs` 就是这次写入的提交记录 —— `readShards()` 只认
+  // 代号等于 `a.fs` 的分片，所以「写完分片但还没写 `a`」被杀时，恢复看到的仍是上一份
+  // 热状态（用量没变），不会出现「用量已经加上了、事实却丢了」。7.475 之前反着写：
+  // `a` 先落盘，后面任一片失败，`save()` 抛错让调用方回滚内存 —— 但 `a` 已经在磁盘上
+  // 加了用量，`pendFlush` 重发同一批就把用量算两遍。
   await st.put("f1", await seal(env as Env, { fs, ...f1 }));
   await st.put("f2", await seal(env as Env, { fs, ...f2 }));
   await st.put("f3", await seal(env as Env, { fs, ...f3 }));
+  await st.put("a", await seal(env as Env, { ...hot, fs }));
   return fs;
 }
 
