@@ -12,9 +12,10 @@ import { VT, VT_TTL_MS } from "../facts/verdict";
 import { doFetch } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
 import { HTTP80_TRANSPORT, probeTf } from "../core/transport";
+import { BudgetLedger } from "../core/budget-ledger";
+import { BudgetedIO } from "../core/budgeted-io";
 import { adminOnly } from "../edge/auth";
 import { SOCKET_DIALER } from "../proxy/socket-dialer";
-import { BudgetedIO } from "../core/budgeted-io";
 import { DIRECT, chanKey } from "../facts/channel";
 import type { Chan } from "../facts/channel";
 import { runTfb } from "../route/tfb";
@@ -44,13 +45,17 @@ export class DebugBench {
     let err = "";
     let aborted = false;
     const ac = new AbortController();
+    // 自己带一本 request 形态的账本：一次 bench 就是一次请求（一条子请求），
+    // 走 `gate.fetch` 只是为了不让它成为「裸 fetch 的白名单成员」—— 白名单一旦非空，
+    // 后来的改动就会往里加；零豁免的门禁才有意义（7.494）。
+    const gate = new BudgetedIO(new BudgetLedger("request"));
     // 源站很慢时不能把这次调用拖死：20 秒后中止，已读到的字节照样报出来
     const timer = setTimeout(() => {
       aborted = true;
       ac.abort();
     }, 20000);
     try {
-      const r = await fetch(benchUrl, { signal: ac.signal });
+      const r = await gate.fetch(benchUrl, { signal: ac.signal });
       status = r.status;
       if (r.body) {
         const rd = r.body.getReader();
