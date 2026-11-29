@@ -106,6 +106,8 @@ export class Counter {
     "usersEdgeHit",
     "usersEdgeMiss",
     "usersEdgeFail",
+  "usersSaveBig",
+  "usersSaveFail",
   ];
   /** 本进程累计计数（键见 cntKeys），只增不减 */
   values: Record<string, number> = {};

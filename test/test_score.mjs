@@ -3633,6 +3633,60 @@ ok("DO 回表后写进机房缓存", load474.includes("await usersEdgePut(body.u
 ok("保存用户后让机房缓存失效", usersSrc474.includes("await usersEdgeDrop();"));
 ok("用户表缓存计数已登记", W.COUNTER.keys.includes("usersEdgeHit") && W.COUNTER.keys.includes("usersEdgeMiss") && W.COUNTER.keys.includes("usersEdgeFail"));
 ok("用户表缓存键带脚本版本", usersSrc474.includes('"https://kv-edge.local/users/" + VERSION'));
+// 7.475：用户表落盘「先写存储、后改内存」+ 单值上限前置拒绝（写失败不能改变行为）
+const meterSrc475 = fs.readFileSync("src/store/meter.ts", "utf8");
+const replace475 = meterSrc475.slice(meterSrc475.indexOf("async replaceUsers(list: UserRec[])"));
+const put475 = replace475.indexOf('await this.state.storage.put("u", sealed);');
+const mem475 = replace475.indexOf("this.users = next;");
+ok("用户表先落盘再改内存", put475 > 0 && mem475 > put475);
+ok("用户表超限前置拒绝", replace475.includes("if (sealed.length > VALUE_MAX) throw new Error("));
+ok("用户表端点区分超限与写失败", meterSrc475.includes("if (tooBig) cnt(\"usersSaveBig\");") && meterSrc475.includes("status: tooBig ? 413 : 500"));
+ok("用户表写失败计数已登记", W.COUNTER.keys.includes("usersSaveBig") && W.COUNTER.keys.includes("usersSaveFail"));
+ok("保存失败的错误带回 DO 正文", usersSrc474.includes("body?.err || \"\""));
+{
+  // 行为断言：超限时既抛错又不改内存（旧代码会先改内存再看存储脸色）
+  const makeState = () => {
+    const store = new Map();
+    return {
+      store,
+      state: {
+        storage: {
+          get: async (k) => store.get(k),
+          put: async (k, v) => {
+            store.set(k, v);
+          },
+          delete: async (k) => {
+            store.delete(k);
+          },
+          list: async () => new Map(store),
+          setAlarm: async () => {},
+          deleteAlarm: async () => {},
+        },
+        blockConcurrencyWhile: async () => {},
+      },
+    };
+  };
+  const a = makeState();
+  const mA = new W.Meter(a.state, { kek: "" });
+  await mA.replaceUsers([{ id: "11111111-1111-1111-1111-111111111111", pwd: "", note: "a", enabled: true, managed: true }]);
+  eq("小表写入后版本为 1", mA.usersVersion(), 1);
+  const big = Array.from({ length: 4000 }, (_, i) => ({
+    id: `11111111-1111-1111-1111-${String(i).padStart(12, "0")}`,
+    pwd: "x".repeat(60),
+    note: "y".repeat(40),
+    enabled: true,
+    managed: true,
+  }));
+  let threw = false;
+  try {
+    await mA.replaceUsers(big);
+  } catch (e) {
+    threw = String(e && e.message).startsWith("users table too large");
+  }
+  ok("超限写入抛错", threw);
+  eq("超限后版本号不动", mA.usersVersion(), 1);
+  eq("超限后表仍是旧表", mA.listUsers().length, 1);
+}
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

@@ -4,7 +4,7 @@ import { seal } from "./crypto";
 import { MeterAdd } from "./meteradd";
 import { cnt } from "../core/counter";
 import { MeterDiagnostics } from "./meter-diagnostics";
-import { readShards, saveState } from "./metershard";
+import { readShards, saveState, VALUE_MAX } from "./metershard";
 import { MeterState } from "./meter-state";
 
 /**
@@ -143,18 +143,31 @@ export class Meter {
    *
    * 用「整体替换」而不是增删改三条路径：面板本来就整表提交，多几条路径只多几种
    * 「两条路径算出不同表」的可能。版本号在同一事务里 +1，读端因此不会读到半张表。
+   *
+   * 顺序是「先落盘、后改内存」：落盘可能失败（Durable Object 单值上限 128 KB，
+   * 而用户表随 `pinnedNodes` / `regions` 增长没有天然上界）。7.474 之前是先改内存
+   * 再落盘 —— 落盘一失败，这个实例就带着**没持久化的新表**继续回答 `/meter/users`，
+   * 别的 isolate 会把这张幽灵表当成权威并缓存，而重启后又悄悄回到旧表；管理员看到的
+   * 却是 500。这就是「写失败但行为已改变」，比直接报错难查得多。
    * @param {UserRec[]} list 新的托管用户表
    * @returns {Promise<number>} 新版本号
    */
   async replaceUsers(list: UserRec[]): Promise<number> {
-    this.users = Array.isArray(list) ? list : [];
+    const next = Array.isArray(list) ? list : [];
+    const sealed = await seal(this.env, next);
+    // 超限就直接拒绝：让存储自己抛错的话，报错发生在某个不可预期的 PUT 里，
+    // 调用方只知道「500」，不知道是表太大还是存储坏了。
+    if (sealed.length > VALUE_MAX) throw new Error(`users table too large: ${sealed.length} > ${VALUE_MAX}`);
     // 版本号从 1 起：`0` 留给「这份 DO 从来没写过用户表」，读取方据此区分
     // 「权威表是空的」与「权威表还没初始化」—— 后者必须回落 KV 镜像，否则
     // 脚本重建（522 恢复的常规手段）之后所有托管用户会一起消失。
-    this.usersVer = Math.max(1, this.usersVer + 1);
-    await this.state.storage.put("u", await seal(this.env, this.users));
-    await this.state.storage.put("uv", this.usersVer);
-    return this.usersVer;
+    const nextVer = Math.max(1, this.usersVer + 1);
+    await this.state.storage.put("u", sealed);
+    await this.state.storage.put("uv", nextVer);
+    // 两步都成功之后才认账：失败时内存仍是旧表，读端看到的与存储一致
+    this.users = next;
+    this.usersVer = nextVer;
+    return nextVer;
   }
 
   /**
@@ -284,14 +297,25 @@ export class MeterEndpoints {
   /**
    * 功能：`/usu` —— 整体替换托管用户表。
    * @param {Request} req 请求（body 为 `{ users: UserRec[] }`）
-   * @returns {Promise<Response>} `{ ok, ver, count }`；body 不合法时 400
+   * @returns {Promise<Response>} `{ ok, ver, count }`；body 不合法时 400，表太大时 413
    */
   private async replaceUsers(req: Request): Promise<Response> {
     const d = (await req.json().catch(() => null)) as { users?: UserRec[] } | null;
     // 只认数组：整表替换的语义是「这张表就是全部」，缺字段时报错比默默清空安全得多
     if (!d || !Array.isArray(d.users)) return Response.json({ ok: false, err: "users required" }, { status: 400 });
-    const ver = await this.users.replaceUsers(d.users);
-    return Response.json({ ok: true, ver, count: d.users.length });
+    try {
+      const ver = await this.users.replaceUsers(d.users);
+      return Response.json({ ok: true, ver, count: d.users.length });
+    } catch (e) {
+      // 落盘失败必须让调用方看见并区分原因：`saveUsers` 见到非 2xx 就会抛错，
+      // 于是「面板这次没保存」是确定的，而不是「不知道存没存」
+      const msg = String((e as Error)?.message || e);
+      const tooBig = msg.startsWith("users table too large");
+      // 计数写成两条字面量分支：`check-wire` 只认 `cnt("键")` 字面量，三元里的键名扫不到
+      if (tooBig) cnt("usersSaveBig");
+      else cnt("usersSaveFail");
+      return Response.json({ ok: false, err: msg }, { status: tooBig ? 413 : 500 });
+    }
   }
 
   /**

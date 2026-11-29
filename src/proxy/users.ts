@@ -500,8 +500,10 @@ export async function saveUsers(env: Env, list: UserRec[]) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ users: clean }),
     });
-    if (!resp.ok) throw new Error(`users DO write failed: ${resp.status}`);
-    const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number } | null;
+    // 先读 body 再判状态：DO 的 413/500 正文里写着原因（例如「表太大」），
+    // 只抛状态码会让面板管理员看不出该删用户还是该重试
+    const body = (await resp.json().catch(() => null)) as { ok?: boolean; ver?: number; err?: string } | null;
+    if (!resp.ok) throw new Error(`users DO write failed: ${resp.status} ${body?.err || ""}`.trim());
     if (!body || !body.ok) throw new Error("users DO write rejected");
     // 顺手把本地副本对齐到新版本：面板保存完的同一 isolate 立即拿到新表
     USERS_TABLE.take(clean, Number(body.ver) || 0, `${env.uuids || env.uuid || ""}|${secretPwd(env)}`);
