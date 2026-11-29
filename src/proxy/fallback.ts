@@ -47,16 +47,22 @@ export async function dialAnother(
   // 7.455 线上日志就是 `retry another node 45.147.250.39:443 from=45.147.250.39:443` ——
   // 字面不等、实际同一条：`alt === avoid` 的判据漏掉了「键格式不同」这一层。
   const failedHost = splitRelay(st.node || "", 443)[0];
+  // 盘点补救链为什么认输：7.457 线上 3/10 的失败只有一行 `empty close`，没有任何
+  // `retry another node`，光看日志分不清是「没有候选」「被过滤器全否」还是「拨号全失败」。
+  const tally = { seen: 0, chan: 0, fam6: 0, failed: 0, lastErr: "" };
   let avoid = st.node;
+  // 被「这个站到这个中继已判封锁」否掉的第一条：所有候选都被否时它是唯一还可能通的。
+  let spare = "";
   for (let n = 0; n < ALT_TRIES; n++) {
     // 候选表（本 isolate 已验证的存活中继）优先；空了就从共享名单里补一条。
     // 冷 isolate / 刚部署完时存活表本来就是空的，7.456 线上 4/10 的失败全死在这一步：
     // `CANDS.next` 回空串，补救链直接认输，客户端干等收尾。
     let alt = CANDS.next(mode, avoid, cc);
     if (!alt || alt === avoid) alt = rosterRelay(avoid, cc, !!st.cf);
-    if (!alt) return null;
+    if (!alt) break;
     avoid = alt;
-    const skip = st.node;
+    tally.seen += 1;
+    const from = st.node;
     const [host, port] = splitRelay(alt, 443);
     // 同一个出口再拨一遍只是把失败重演一次：补救链每多等一跳就是 4 秒，宁可回落到直连。
     if (host && host === failedHost) continue;
@@ -64,29 +70,74 @@ export async function dialAnother(
     // 一条被污染的条目不该让整条补救链放弃（调用方回落到直连，等于白丢这次请求）。
     if (checkTarget(host, port)) continue;
     if (st.cf && isCfIp(host)) continue; // 见上：CF 托管目标必须换到非 CF 出口
-    // 与主路径（Dialer.open → Selector.current → Prefs.chan）同一个口径：这个站点到这个中继
-    // 已经被实测判为封锁的，别再花 2.5 秒拨一次 —— 走到补救链时客户端已经等了两三秒。
-    if (Prefs.chan(host, st.host) === 2) continue;
     // CF 托管站点（X 这类）：出口是 v6 的中继必然被拒（737 B 的 `IPv6` 页）。主路径靠
     // factMul 把 v6 乘成 ×40 压到队尾，补救链这里是「下一个候选」没有排序，只能显式跳过 ——
     // 7.453 线上实测补救链挑了 f=6 的 185.253.117.147，白烧一次建连与 3.5 秒首包等待。
-    if (st.cf && EG.famOf(host) === 6) continue;
-    // 建连预算与「迟到关闭」都交给 SOCKET_DIALER：补救链更怕挂死——走到这里客户端已经等了两三秒。
-    try {
-      const socket = await SOCKET_DIALER.open(host, port, budget);
-      st.node = alt;
-      stamp(st, { via: "node" });
-      st.pxTries = (st.pxTries || 1) + 1;
-      // 把「原来那一条」一起写进日志：7.454 线上出现过「补救链又拨回刚失败的那条」的现象，
-      // 只写目标键看不出它是被 avoid 跳过后另选的，还是 avoid 本身就空（顶层首次挑路）。
-      logErr(`retry another node ${alt} from=${skip || "(none)"}`, tag || "");
-      return socket;
-    } catch (e) {
-      if (isBudgetExhausted(e)) throw e;
-      NodeStatsTable.nsFail(alt); // 这条候选连不上：冷却它，下一轮别再挑回来
+    if (st.cf && EG.famOf(host) === 6) {
+      tally.fam6 += 1;
+      continue;
     }
+    // 与主路径（Dialer.open → Selector.current → Prefs.chan）同一个口径：这个站点到这个中继
+    // 已经被实测判为封锁的，别再花 2.5 秒拨一次 —— 走到补救链时客户端已经等了两三秒。
+    if (Prefs.chan(host, st.host) === 2) {
+      tally.chan += 1;
+      if (!spare) spare = alt;
+      continue;
+    }
+    const got = await openAlt(st, alt, from, budget, tag || "");
+    if (got.sock) return got.sock;
+    tally.failed += 1;
+    if (got.err) tally.lastErr = got.err;
   }
+  // 第二层：过滤器把候选全否掉时，宁可试「最不坏」的那一条也不要把连接判死 ——
+  // 与主路径 leastBad 同一个思路：判封锁只说明「这个出口对这个站不行」，
+  // 但冷 isolate + 全池被封的组合下，直接放弃等于必然失败，试一次至少还有机会。
+  if (spare) {
+    const got = await openAlt(st, spare, st.node, budget, tag || "");
+    if (got.sock) return got.sock;
+    tally.failed += 1;
+    if (got.err) tally.lastErr = got.err;
+  }
+  logErr(
+    `no alt relay from=${failedHost || "(none)"} seen=${tally.seen} chan=${tally.chan} fam6=${tally.fam6} dial=${tally.failed}${tally.lastErr ? " err=" + tally.lastErr : ""}`,
+    tag || "",
+  );
   return null;
+}
+
+/**
+ * 功能：拨一条补救候选并在成功时才记账（补救链唯一的拨号点）。
+ * 迁出来是因为「按顺序试」与「兜底再试最不坏的那条」两处都要同一套记账：
+ * 写 `st.node`、盖 `via`、推进 `pxTries`、失败时冷却候选，任何一处漏掉都会让面板撒谎。
+ * @param {Connection} st 连接状态（成功时写 node / via / pxTries）
+ * @param {string} alt 候选键（`host:port`）
+ * @param {string} from 拨这条之前的中继键（只用于日志，分清是不是同一条）
+ * @param {BudgetedIO} budget 本轮预算（建连与迟到关闭都由 SOCKET_DIALER 管）
+ * @param {string} tag 日志标签（通常是目标主机）
+ * @returns {Promise<{ sock: Socket | null; err: string }>} 成功给 socket，失败给错误消息
+ */
+async function openAlt(
+  st: Connection,
+  alt: string,
+  from: string,
+  budget: BudgetedIO,
+  tag: string,
+): Promise<{ sock: Socket | null; err: string }> {
+  const [host, port] = splitRelay(alt, 443);
+  try {
+    const sock = await SOCKET_DIALER.open(host, port, budget);
+    st.node = alt;
+    stamp(st, { via: "node" });
+    st.pxTries = (st.pxTries || 1) + 1;
+    // 把「原来那一条」一起写进日志：7.454 线上出现过「补救链又拨回刚失败的那条」的现象，
+    // 只写目标键看不出它是被 avoid 跳过后另选的，还是 avoid 本身就空（顶层首次挑路）。
+    logErr(`retry another node ${alt} from=${from || "(none)"}`, tag);
+    return { sock, err: "" };
+  } catch (e) {
+    if (isBudgetExhausted(e)) throw e;
+    NodeStatsTable.nsFail(alt); // 这条候选连不上：冷却它，下一轮别再挑回来
+    return { sock: null, err: errMsg(e).slice(0, 80) };
+  }
 }
 
 

@@ -3527,6 +3527,11 @@ ok("名单里的条目能被取到", rosterKey === "198.51.100.7:443" || rosterK
 ok("按主机避开刚失败的那条", W.rosterRelay("198.51.100.7:443", null, false) === "198.51.100.8:8443");
 W.POOL_MEMORY.rows = [];
 ok("名单为空时回空串", W.rosterRelay("", null, false) === "");
+// 7.458：补救链认输必须留下证据（7.457 线上 3/10 的失败只有一行 `empty close`，
+// 分不清是没候选、被过滤器全否、还是拨号全失败），且「全被否决」时仍试最不坏的一条。
+ok("补救链只有一个拨号点", (fbSrc.match(/SOCKET_DIALER\.open\(/g) || []).length === 1);
+ok("补救链认输时留下盘点", fbSrc.includes("no alt relay from="));
+ok("被全部判封锁时仍试最不坏的一条", fbSrc.includes('let spare = "";') && fbSrc.includes("if (spare) {"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
