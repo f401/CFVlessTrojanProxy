@@ -63,7 +63,9 @@ export function pipeBack(
         await doFetch(hbEnv, hbId, "https://meter/add", {
           method: "POST",
           body: JSON.stringify({ up: 0, down: 0, conns: 0, e: [{ t: Date.now(), m: `hb iso=${Math.round(TRAFFIC_MEMORY.egressBytes / 1048576)}MB`, tag: "hb" }] }),
-        }).catch(() => {});
+          // 心跳失败本身不该影响连接，但「心跳停了」与「连接被掐」正是这个调试开关要区分的两件事：
+          // 静默吞掉等于把 `hb=1` 的证据链也变成不可解释（7.500）。
+        }).catch(() => cnt("hbFail"));
       }
     })();
     try {
@@ -162,7 +164,9 @@ export function pipeBack(
           await doFetch(senv, sid, "https://meter/add", {
             method: "POST",
             body: JSON.stringify({ up: 0, down: 0, conns: 0, e: ERROR_MEMORY.rows.slice(-8) }),
-          }).catch(() => {});
+            // 这条是「客户端刚走」时唯一可靠的上报路径（7.420/7.421 两次 terminate 对照都靠它）；
+            // 失败必须留下痕迹，否则「没有错误可报」与「报了但没发出去」又变成同一件事（7.500）。
+          }).catch(() => cnt("errPushFail"));
           await PEND.flush(senv, true, 1).catch(() => {});
           // 单飞期间这次会直接返回（只记 forceSkipped，补排又是 setTimeout）：
           // 再补一次，确保这一行真的发出去了。

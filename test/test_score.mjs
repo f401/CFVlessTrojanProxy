@@ -3951,6 +3951,13 @@ ok("额度耗尽确实被抛出过（桩真的生效）", threw499 > 0, "否则�
 ok("额度耗尽单独计数", pendSrc499.includes("pendBudget"), "与 pendFail 分开，否则「配额小」伪装成「DO 失败」");
 ok("额度耗尽单独识别", pendSrc499.includes("isBudgetExhausted(e)"), "AGENTS 第 5 条：不能当成坏腿");
 ok("额度耗尽也要回滚", pendSrc499.includes("outOfBudget += 1;"), "两种失败都要回滚，数据不丢");
+// [437] 7.500：心跳与「客户端刚走」的上报都是即发即忘，失败必须留痕
+const tunSrc500 = fs.readFileSync("src/proxy/tunnel.ts", "utf8");
+ok("心跳失败有计数", tunSrc500.includes('cnt("hbFail")'), "hb=1 的证据链本身也要可解释");
+ok("错误上报失败有计数", tunSrc500.includes('cnt("errPushFail")'), "「没有错误可报」与「报了没发出去」必须分开");
+ok("两个计数键都已登记", W.COUNTER.keys.includes("hbFail") && W.COUNTER.keys.includes("errPushFail"), "未登记 check-wire 会红");
+const silent500 = tunSrc500.split("\n").filter((l) => l.includes(".catch(() => {})") && !l.includes("PEND.flush"));
+eq("除 PEND.flush 外没有静默吞掉的 catch", silent500.length, 0);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
