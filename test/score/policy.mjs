@@ -807,7 +807,7 @@ export async function case122({ W, eq, ok, storeSrc, debugAll }) {
   eq("freshTop 直接按时间戳降序取", W.freshTop([{ t: 1 }, { t: 3 }, { t: 2 }], (r) => r.t, 2).map((r) => r.t).join(","), "3,2");
   eq("freshTop 不超上限时原样返回", W.freshTop([{ t: 1 }, { t: 3 }], (r) => r.t, 5).length, 2);
   const meterSrc177 = storeSrc();
-  ok("meter 的 /vt 已委托给 factsOut", meterSrc177.includes("Response.json(factsOut(this.ledger))"), "meter.ts");
+  ok("meter 的 /vt 已委托给 factsOut", meterSrc177.includes("...factsOut(this.ledger)"), "meter.ts");
   ok("meter 里不再自己拼 blk2 的插入序切片", !meterSrc177.includes("Object.entries(this.blk2)"), "meter.ts");
   const dbgSrc177 = debugAll();
   ok("诊断默认分支的建连接去拨号器", dbgSrc177.includes("SOCKET_DIALER.open(expandV6(out.aaaa), 443, gate)"), "debug.ts");
@@ -819,7 +819,7 @@ export async function case123({ storeSrc, ok, debugAll, policyAll, eq, W }) {
   const mS = storeSrc();
   ok("计量表里不再有旧封锁表字段", !/this\.blk\b/.test(mS), "meter.ts");
   ok("计量表不再提供 /blk 端点", mS.indexOf('endsWith("/blk")') < 0, "meter.ts");
-  ok("七张事实表的出站仍走 factsOut", mS.indexOf("Response.json(factsOut(this.ledger))") >= 0, "meter.ts");
+  ok("七张事实表的出站仍走 factsOut", mS.indexOf("...factsOut(this.ledger)") >= 0, "meter.ts");
   const dS = debugAll();
   ok("诊断的跨 isolate 封锁改读 /vt 的 blk2", dS.indexOf('doFetch(env, id, "https://meter/vt")') >= 0 && dS.indexOf("jj.blk2") >= 0, "debug.ts");
   ok("诊断用 blk2 的 at 与 BLK_TTL 算剩余寿命", dS.indexOf("r.at + BLK_TTL - now2") >= 0, "debug.ts");

@@ -4221,7 +4221,7 @@ export async function case222({ fs, eq, ok, W }) {
       "三个渲染入口",
     );
     const files311 = fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length;
-    ok("文件数降到 121 以内", files311 <= 121, `实际 ${files311}`);
+    ok("文件数降到 123 以内", files311 <= 123, `实际 ${files311}`);
     ok(
       "三个观测单例都还在",
       W.FO instanceof W.FirstObs && W.LAT instanceof W.LatObs && typeof W.spdSnapshot === "function",
@@ -4299,7 +4299,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("计量探测的规格表是六个只读端点", W.DEBUG.probes.specs.length, 6);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
-  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 121, "");
+  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 123, "");
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -4499,7 +4499,7 @@ export async function case231({ fs, ok, mkDO, eq }) {
 
   // Meter 只剩生命周期：字段 + 构造 + loadShards + save + fetch
   ok("[320] Meter 持有端点类字段", msrc.includes("private readonly endpoints: MeterEndpoints;"));
-  ok("[320] 端点在构造函数里装配", msrc.includes("this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save());"));
+  ok("[320] 端点在构造函数里装配", msrc.includes("this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save(), this);"));
   const meterBody = msrc.slice(msrc.indexOf("export class Meter {"), msrc.indexOf("export class MeterEndpoints"));
   ok("[320] Meter 不再自己实现端点分发", !meterBody.includes("async handle(req: Request)"));
   ok("[320] Meter 不再自己处理 /add", !meterBody.includes("async add(req: Request)"));
@@ -4527,7 +4527,7 @@ export async function case231({ fs, ok, mkDO, eq }) {
   const c320 = await (await d320.m.fetch(new Request("https://m/cnt"))).json();
   eq("[320] /cnt 仍返回四张表", Object.keys(c320).sort(), ["c", "e", "g", "s"]);
   const v320 = await (await d320.m.fetch(new Request("https://m/vt"))).json();
-  eq("[320] /vt 仍返回七张事实表", Object.keys(v320).sort(), ["blk2", "dead", "dns", "eg", "hl", "ps", "vt"]);
+  eq("[320] /vt 仍返回七张事实表并捎带用户表版本", Object.keys(v320).sort(), ["blk2", "dead", "dns", "eg", "hl", "ps", "uv", "vt"]);
   // /set 只在任一维度更大时写：这里 conns=9 比当前 2 大，应当恢复
   await d320.m.fetch(
     new Request("https://m/set", { method: "POST", body: JSON.stringify({ up: 5, down: 10, conns: 9 }) }),
@@ -4906,7 +4906,7 @@ export async function case238({ fs, ok, W, eq }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case239({ fs, ok, W, eq }) {
-  const protoSrc = fs.readFileSync("src/proxy/protocol.ts", "utf8").replace(/\r\n/g, "\n");
+  const protoSrc = fs.readFileSync("src/proxy/users.ts", "utf8").replace(/\r\n/g, "\n");
   const luBody = (() => {
     const i = protoSrc.indexOf("export async function loadUsers(");
     const j = protoSrc.indexOf("\n}\n", i);
@@ -6707,14 +6707,14 @@ export async function case271({ fs, ok, W }) {
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case272({ fs, ok, W, eq }) {
-  const protoSrc367 = fs.readFileSync("src/proxy/protocol.ts", "utf8").replace(/\r\n/g, "\n");
+  const protoSrc367 = fs.readFileSync("src/proxy/users.ts", "utf8").replace(/\r\n/g, "\n");
   const i367 = protoSrc367.indexOf("export async function loadUsers(");
   const j367 = i367 < 0 ? -1 : protoSrc367.indexOf("\n}\n", i367);
   const lu367 = i367 < 0 || j367 < 0 ? "" : protoSrc367.slice(i367, j367);
 
   // 结构：读 KV 之前不能再拿 sig 命中的旧表直接 return（跨 isolate 的根因）
   ok("[367] loadUsers 不再用 sig 命中正向缓存", !/if \(USERS\.v && USERS\.sig === sig/.test(lu367));
-  ok("[367] 每次都读 KV 的 users 键", lu367.includes('kvGetStrict<UserRec[]>(env, "users")'));
+  ok("[367] 先问 DO 再回落 KV 的 users 键", lu367.includes("https://meter/users") && lu367.includes('kvGetStrict<UserRec[]>(env, "users")'));
   ok("[367] 旧表只在 KV 失败时兜底", lu367.includes("!readOk && USERS.v && prevSig === sig"));
 
   // 行为：KV 里新增托管用户后，env 不变（sig 相同）、也不调 invalidateUsers，

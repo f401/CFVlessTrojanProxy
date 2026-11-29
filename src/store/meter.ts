@@ -1,5 +1,6 @@
 import { factsOut } from "./factout";
 import { unseal } from "./index";
+import { seal } from "./crypto";
 import { MeterAdd } from "./meteradd";
 import { cnt } from "../core/counter";
 import { MeterDiagnostics } from "./meter-diagnostics";
@@ -23,6 +24,16 @@ export class Meter {
   ledger: MeterState;
   /** 请求串行队列：/add 与 /set 交错会让内存和 storage 的顺序不一致 */
   q: Promise<unknown> = Promise.resolve();
+  /**
+   * 托管用户表的权威副本（7.468 起住在这里）。
+   *
+   * 为什么搬进来：`loadUsers` 曾经每个请求都读一次 KV `users`，24 小时实测 32 546 次读（免费额度
+   * 10 万/天，已用 32%）—— 流量再翻三倍就撞额度。DO 是单实例、本来就持有跨 isolate 的权威状态，
+   * 用户表放这里之后，Worker 侧只在「版本号变了」或「缓存过期」时才来取一次。
+   */
+  users: UserRec[] = [];
+  /** 用户表版本号：每次写入 +1，Worker 侧靠它判断本地副本是否过期 */
+  usersVer = 0;
   /** 端点分发器：`/add`、`/seed`、`/set` 与四个只读端点的实现都在同一个文件的 `MeterEndpoints` 里 */
   private readonly endpoints: MeterEndpoints;
   /**
@@ -36,8 +47,17 @@ export class Meter {
     this.ledger = new MeterState();
     // 端点拿到的是「账本本体 + DO 状态 + 落盘回调」三样，不持有 Meter 本身：
     // 否则回滚/落盘都要绕回外壳，端点的失败语义就说不清。
-    this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save());
+    this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save(), this);
     this.state.blockConcurrencyWhile(async () => {
+      // 用户表与账本分开存（`u` / `uv` 两个键）：它由面板低频改写、体积与账本无关，
+      // 混进按体积拆片的 `a` 里会出现「用户表把账本挤出分片」这种互相牵连的故障
+      const ub = await this.state.storage.get("u");
+      if (ub) {
+        const list = await unseal<UserRec[]>(env, ub);
+        if (Array.isArray(list)) this.users = list;
+      }
+      const uv = await this.state.storage.get("uv");
+      if (typeof uv === "number") this.usersVer = uv;
       // 单键存储：每次 /add 只写 1 行。
       // 以前是 c/g/s/e 四个键 = 4 行，SQLite DO 的「行写入」额度（免费 10 万/天）
       // 会被吃掉 4 倍；一个持续活跃的 isolate 就要 3.4 万行/天。
@@ -103,6 +123,38 @@ export class Meter {
   }
 
   /**
+   * 功能：取托管用户表的快照（`/meter/users` 用）。
+   * @returns {UserRec[]} 当前用户表（与内部同引用，调用方不得就地修改）
+   */
+  listUsers(): UserRec[] {
+    return this.users;
+  }
+
+  /**
+   * 功能：取用户表版本号（Worker 侧拿它决定要不要重拉）。
+   * @returns {number} 单调递增的版本号，0 表示从未写过
+   */
+  usersVersion(): number {
+    return this.usersVer;
+  }
+
+  /**
+   * 功能：整体替换托管用户表并落盘（`/meter/usu` 用）。
+   *
+   * 用「整体替换」而不是增删改三条路径：面板本来就整表提交，多几条路径只多几种
+   * 「两条路径算出不同表」的可能。版本号在同一事务里 +1，读端因此不会读到半张表。
+   * @param {UserRec[]} list 新的托管用户表
+   * @returns {Promise<number>} 新版本号
+   */
+  async replaceUsers(list: UserRec[]): Promise<number> {
+    this.users = Array.isArray(list) ? list : [];
+    this.usersVer += 1;
+    await this.state.storage.put("u", await seal(this.env, this.users));
+    await this.state.storage.put("uv", this.usersVer);
+    return this.usersVer;
+  }
+
+  /**
    * 把分片里的七张事实表读回内存（只在 `saveState()` 曾因体积拆过片时存在）。
    * 为什么单独一个方法：恢复有两条路径（新布局 `a`、老布局 `c/e/s/g`），分片对两条都适用，
    * 塞在任一条里都会让另一条漏读 —— 表现为「重启后事实全空」。
@@ -145,6 +197,21 @@ export class Meter {
 }
 
 /**
+ * 端点访问用户表的窄接口：只暴露「读快照 / 读版本 / 整体替换」三件事。
+ *
+ * 为什么不用 Meter 本体当参数：端点只需要这三个动作，传整个外壳会让「端点能不能改账本」
+ * 这种问题重新变得靠自觉。
+ */
+export interface UserTableHost {
+  /** 当前用户表（只读语义） */
+  listUsers(): UserRec[];
+  /** 当前版本号（0 = 从未写过） */
+  usersVersion(): number;
+  /** 整体替换并返回新版本号 */
+  replaceUsers(list: UserRec[]): Promise<number>;
+}
+
+/**
  * 端点分发器：每次请求由 `Meter.fetch()` 在串行队列里调用一次。
  *
  * 顺序是契约的一部分：`/add` 必须排在诊断端点之前（诊断端点永远不落盘，
@@ -162,15 +229,17 @@ export class MeterEndpoints {
   private readonly diagnostics = new MeterDiagnostics();
 
   /**
-   * 构造：只保存账本、DO 状态与落盘回调，不做 I/O。
+   * 构造：只保存账本、DO 状态、落盘回调与用户表宿主，不做 I/O。
    * @param {MeterState} ledger 账本本体（`Meter` 持有并负责恢复）
    * @param {DurableObjectState} state DO 状态对象（诊断端点要用 storage）
    * @param {() => Promise<void>} persist 落盘回调（`Meter.save`）
+   * @param {UserTableHost} users 用户表宿主（`/users` 与 `/usu` 两个端点用）
    */
   constructor(
     private readonly ledger: MeterState,
     private readonly state: DurableObjectState,
     private readonly persist: () => Promise<void>,
+    private readonly users: UserTableHost,
   ) {}
 
   /**
@@ -194,12 +263,32 @@ export class MeterEndpoints {
     const read = this.read(p);
     if (read) return read;
 
+    // 用户表：读快照与整体替换。两者都不碰账本，所以放在读账本之前，
+    // 免得一次面板保存要和 /add 排队（面板是低频路径，但它不该等账本落盘）。
+    if (p.endsWith("/users")) {
+      return Response.json({ ok: true, ver: this.users.usersVersion(), users: this.users.listUsers() });
+    }
+    if (p.endsWith("/usu")) return this.replaceUsers(req);
+
     // 灾备回填：只在当前为 0 时回填（天然幂等，重建 DO 后能自动恢复历史用量）
     if (p.endsWith("/seed")) return this.seed(req);
     if (p.endsWith("/set")) return this.set(req);
 
     // 兜底 `/get`：返回当前累计值
     return this.json();
+  }
+
+  /**
+   * 功能：`/usu` —— 整体替换托管用户表。
+   * @param {Request} req 请求（body 为 `{ users: UserRec[] }`）
+   * @returns {Promise<Response>} `{ ok, ver, count }`；body 不合法时 400
+   */
+  private async replaceUsers(req: Request): Promise<Response> {
+    const d = (await req.json().catch(() => null)) as { users?: UserRec[] } | null;
+    // 只认数组：整表替换的语义是「这张表就是全部」，缺字段时报错比默默清空安全得多
+    if (!d || !Array.isArray(d.users)) return Response.json({ ok: false, err: "users required" }, { status: 400 });
+    const ver = await this.users.replaceUsers(d.users);
+    return Response.json({ ok: true, ver, count: d.users.length });
   }
 
   /**
@@ -347,7 +436,7 @@ export class MeterEndpoints {
       return Response.json({ hl: rows.slice(0, 120) });
     }
     // 七张表的出站形状与切片顺序都在 src/store/factout.ts（v7.187）
-    if (p.endsWith("/vt")) return Response.json(factsOut(this.ledger));
+    if (p.endsWith("/vt")) return Response.json({ ...factsOut(this.ledger), uv: this.users.usersVersion() });
     if (p.endsWith("/cnt")) {
       return Response.json({
         g: this.ledger.dayCounter,

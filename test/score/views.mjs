@@ -1019,7 +1019,9 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case291({ fs, regionsSource, ok, W, eq }) {
   const G = 389;
-  const proto389 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
+  const proto389 = fs.readFileSync("src/proxy/users.ts", "utf8");
+  // 用户表的读写在 users.ts，区域配置归一化（regionConfigList）还在 protocol.ts：两处都要看
+  const proto389b = fs.readFileSync("src/proxy/protocol.ts", "utf8");
   const tools389 = regionsSource();
   const sub389 = fs.readFileSync("src/views/sub.ts", "utf8");
   const app389 = fs.readFileSync("types/app.d.ts", "utf8");
@@ -1027,7 +1029,7 @@ export async function case291({ fs, regionsSource, ok, W, eq }) {
   ok(`[${G}] UserRec 有 pinnedNodes 字段`, app389.includes("pinnedNodes?: string[];"));
   ok(`[${G}] protocol 读入 pinnedNodes`, proto389.includes("Array.isArray(cfg.pinnedNodes)"));
   ok(`[${G}] protocol 落盘 pinnedNodes`, proto389.includes("{ pinnedNodes: x.pinnedNodes }"));
-  ok(`[${G}] regionConfigList 有 pinnedNodes 形参`, proto389.includes("pinnedNodes?: string[],"));
+  ok(`[${G}] regionConfigList 有 pinnedNodes 形参`, proto389b.includes("pinnedNodes?: string[],"));
   ok(`[${G}] 面板有节点勾选框`, tools389.includes('name="pinnedNodes"'));
   ok(`[${G}] 面板 post 读 pinnedNodes`, tools389.includes('f.getAll("pinnedNodes")'));
   ok(`[${G}] 自选节点作为手动组成员生成`, sub389.includes("pinNames.length ? \", \" + pinNames.map"));

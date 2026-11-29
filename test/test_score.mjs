@@ -3574,6 +3574,16 @@ ok("cron 开场与收尾都写心跳", cronSrc.split("kvSet(env, CRON_HEART_KEY"
 ok("cron 失败也落心跳", cronSrc.includes('stage = "fail"') && cronSrc.includes("logErr(`cron ${stage}: ${errMsg(e)}`)"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
 ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
+// 7.468：用户表搬进计量 DO（每请求读 KV 24 小时 3.2 万次、额度 10 万，已用 32%）
+const usersSrc = fs.readFileSync("src/proxy/users.ts", "utf8");
+const tableSrc = fs.readFileSync("src/store/users-table.ts", "utf8");
+const meterSrc = fs.readFileSync("src/store/meter.ts", "utf8");
+ok("用户表先问 DO 再回落 KV", usersSrc.includes("https://meter/users") && usersSrc.includes('kvGetStrict<UserRec[]>(env, "users")'));
+ok("本地副本有 30 秒闸门", usersSrc.includes("USERS_FRESH_MS") && usersSrc.includes("USERS_TABLE.fresh("));
+ok("写用户表先 DO 后 KV 镜像", usersSrc.indexOf("https://meter/usu") < usersSrc.indexOf('kvSet(env, "users"'));
+ok("DO 有用户表读写端点", meterSrc.includes('endsWith("/users")') && meterSrc.includes('endsWith("/usu")'));
+ok("事实同步捎带用户表版本号", meterSrc.includes("uv: this.users.usersVersion()"));
+ok("版本号变大就让本地副本失效", tableSrc.includes("observe(ver: number)") && tableSrc.includes("ver > this.ver"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

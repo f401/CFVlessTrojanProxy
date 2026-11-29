@@ -283,6 +283,7 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `VtSyncLedger`（`VT_SYNC`） | `src/facts/verdict.ts` | 判定表的跨 isolate 同步账本：pending/sent/coolUntil/flight 从 `S` 迁入，7.369 起是实例单例（放 verdict.ts 避免 verdict↔verdictsync 循环 import） |
 | `SnapshotState`（`SNAP`） | `src/store/snapshot.ts` | 快照模块的本地状态：cache/written/checked/busy 从 `S` 迁入，7.369 起实例单例 |
 | `QualSnapState`（`QUAL_SNAP`） | `src/store/qual-snap.ts` | 出口族+明细 KV 快照的读写闸门（每小时最多各一次）：只存族/国家/网络类型这些跨 isolate 也成立的客观事实，不存任何率统计 |
+| `UsersTable`（`USERS_TABLE`） | `src/store/users-table.ts` | 托管用户表的 isolate 本地副本（`rows/ver/at/sig`）：权威副本在计量 DO（`/meter/users`、`/meter/usu`），30 秒闸门 + DO 捎回的 `uv` 版本号共同决定何时重拉 |
 | `RelPerfTable` | `src/facts/relperf.ts` | 站点 × 中继的实测性能表（首字节 / 吞吐，只有 ≥1 MB 的样本才记吞吐） |
 | `Prefs` | `src/facts/prefs.ts` | 判定表折成「能打通 / 打不通」两栏，纯静态方法 `of` / `chan` / `json`；7.349 起不再有 `prefsOf`/`chanPref`/`prefsJson` 三个转发函数，7.360 起也不再需要 `PREFS` 实例（`HOOK.chanPref` 槽位注册到 `Prefs.chan`） |
 | `LatObs` | `src/core/obs.ts` | 首字节 / 总耗时 / 抖动三类窗口统计器 |
