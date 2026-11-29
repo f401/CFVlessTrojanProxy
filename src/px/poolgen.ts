@@ -1,5 +1,6 @@
 import { ISOLATE } from "../core/state";
 import { POOL_MEMORY } from "./pool-memory";
+import { cnt } from "../core/counter";
 import { errMsg } from "../core/util";
 
 import { logErr } from "../nodes/metrics";
@@ -42,11 +43,11 @@ export async function ensurePool(env: Env) {
 }
 
 /**
- * 功能：两阶段提交新候选池 —— 先写新代际键，成功后再把锚点写回 seed。
+ * 功能：两阶段提交新候选池 —— 先写新代际键，锚点写回 seed 成功后才 adopt 到内存。
  * @param env Worker 环境
  * @param fresh 新候选（会在落盘前按 POOL_MAX 截断）
  * @param allowShrink 允许池子变小（手动 refill 时才传 true）
- * @returns {Promise<{ok:boolean,gen?:number,n?:number,anchored?:boolean,reason?:string}>} 结果
+ * @returns {Promise<{ok:boolean,gen?:number,n?:number,reason?:string}>} 结果（`ok:false` 表示这次换池没有提交，调用方应保留旧池）
  */
 export async function commitPool(env: Env, fresh: PoolEntry[], allowShrink = false) {
   // 路由手动 refill 可能把多个源的合并结果直接传进来；落 KV/进内存前统一截断
@@ -82,15 +83,29 @@ export async function commitPool(env: Env, fresh: PoolEntry[], allowShrink = fal
   } catch (e) {
     return { ok: false, reason: "kv " + String(errMsg(e)).slice(0, 60) };
   }
-  POOL_MEMORY.adopt(fresh, gen, Date.now());
-  NodeStatsTable.invalidateRank();
+  // 第二阶段：把锚点写回 seed —— **这一步才是提交点**。
+  // 以前这里写失败只记一条日志、照样返回 ok，于是本 isolate 用着新池、别的 isolate 与
+  // 自己的下次冷启动都按旧锚点读回旧代池子（`?why=1` 的 `pool.gen` 也与 KV 不一致）。
+  // KV 没有 CAS，两阶段提交无法原子，但「锚点没写成功 = 这次换池没发生」是可以做到的：
+  // 本地内存要等锚点写成功之后再 adopt，失败时内存与共享锚点仍然一致。
   SEED_STORE.document.poolGen = gen;
-  // 第二阶段：把锚点写回 seed。写失败时新池子只活在本 isolate 里（冷启动会退回旧代际），
-  // 所以失败要重试一次，还不成就记进错误环 —— 不能像以前那样返回 ok 就当已落盘。
+  SEED_STORE.document.poolN = newN;
+  SEED_STORE.document.builtAt = Date.now();
   let w = await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, true);
   if (!w.ok) {
     w = await SEED_STORE.write(env, ISOLATE.colo ? undefined : true, true);
-    if (!w.ok) logErr("pool anchor " + String(w.err || "write").slice(0, 60), "kv");
   }
-  return { ok: true, gen, n: newN, anchored: w.ok };
+  if (!w.ok) {
+    // 提交失败：`write()` 失败时已把 document 回滚成「写之前」的样子（里面带着这次的 gen），
+    // 再显式退回锚点值，避免下次 `poolAnchor()` 把我们没提交成功的号当成共享事实。
+    // 刚写下的 `px:pool:<gen>` 不会被任何人引用，靠 TTL 自然过期。
+    SEED_STORE.document.poolGen = anchorGen;
+    SEED_STORE.document.poolN = anchorN;
+    cnt("poolAnchorFail");
+    logErr("pool anchor " + String(w.err || "write").slice(0, 60), "kv");
+    return { ok: false, reason: "anchor write" };
+  }
+  POOL_MEMORY.adopt(fresh, gen, Date.now());
+  NodeStatsTable.invalidateRank();
+  return { ok: true, gen, n: newN };
 }

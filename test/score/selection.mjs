@@ -954,7 +954,8 @@ export async function case075({ W, eq }) {
   const c1 = await W.commitPool(envP, mk(60, "n"), true);
   eq("代际号以 KV 锚点为准（不是本地 +1）", c1.gen, 10);
   eq("新代际键写进去了", mem.has("px:pool:10"), true);
-  eq("锚点写回成功", c1.anchored, true);
+  // 7.481：锚点写回成功之后才 adopt 到内存，所以这里看到的是新代际
+  eq("锚点提交成功后本 isolate 采用新池", W.POOL_MEMORY.generation, 10);
   // 本地没有池子时，缩水判断必须看 KV 里的真实大小
   W.POOL_MEMORY.rows = []; W.POOL_MEMORY.generation = 10; W.SEED_STORE.document.poolGen = 10;
   putSeed(10, 100);
@@ -966,6 +967,16 @@ export async function case075({ W, eq }) {
   const c3 = await W.commitPool(badEnv, mk(60, "b"), true);
   eq("锚点读失败就不提交", c3.ok, false);
   eq("理由就是 anchor read", c3.reason, "anchor read");
+  // 7.481：锚点**写**失败同样算「没提交」—— 只让 seed 的 put 抛错，代际键照常写成功
+  const putBad = { uuid: "00000000-0000-0000-0000-000000000000", STATS: {
+    get: async (k) => (mem.has(k) ? mem.get(k) : null),
+    put: async (k, v) => { if (k === "px:seed") throw new Error("kv put down"); mem.set(k, v); },
+  } };
+  W.POOL_MEMORY.rows = mk(10, "keep"); W.POOL_MEMORY.generation = 10; W.SEED_STORE.document.poolGen = 10; W.ISOLATE.colo = "TST";
+  const c4 = await W.commitPool(putBad, mk(60, "x"), true);
+  eq("锚点写失败就不算提交", c4.ok, false);
+  eq("理由就是 anchor write", c4.reason, "anchor write");
+  eq("锚点写失败时本 isolate 仍用旧池", W.POOL_MEMORY.generation, 10);
   W.POOL_MEMORY.rows = []; W.POOL_MEMORY.generation = 0; W.SEED_STORE.document.poolGen = 0; W.ISOLATE.colo = "";
 }
 
