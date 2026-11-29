@@ -16,9 +16,15 @@ import { TFB } from "../facts/tfbbook";
 import { DNS } from "../facts/dnsfacts";
 import { probeFam } from "../proxy/dial";
 import { SEL } from "../px/selector";
-import { flushSnap, PEND, qualSnapWrite, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
+import { flushSnap, kvSet, PEND, qualSnapWrite, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
 import { loadUsers } from "../proxy/protocol";
 import { vtLoad } from "../store/verdictsync";
+
+/**
+ * cron 心跳键：值形如 `{ at, stage }`，`stage` 是 `start` / `done` / `fail`。
+ * 放 KV 而不是 isolate 内存，是因为「这个 isolate 有没有跑过 cron」恰恰是外面观察不到的维度。
+ */
+const CRON_HEART_KEY = "cron:last";
 
 /**
  * 定时任务（每 30 分钟）：探活候选池 → 推计量 → 落 seed → 续回并写用量快照。
@@ -34,10 +40,21 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!CRON_LOCK.claim()) return;
   ctx.waitUntil(
     (async () => {
+      // 心跳：cron 是唯一没有请求方的后台路径，产出只有 KV 写入。没有这一行时，
+      // 「调度没触发」与「跑挂了」与「跑完但没得做」在外面完全一样（7.467 就是靠它才可能定论 ——
+      // 当时 `qual:snap` 始终不存在，而调度确实存在）。两次写/30 分钟，额度可忽略。
+      await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage: "start" }).catch(() => 0);
+      let stage = "once";
       try {
         await cronOnce(env);
+        stage = "done";
+      } catch (e) {
+        // 失败也要落心跳：只在日志里留一行的话，部署后 isolate 一换就再也看不到
+        stage = "fail";
+        logErr(`cron ${stage}: ${errMsg(e)}`);
       } finally {
         CRON_LOCK.release();
+        await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage }).catch(() => 0);
       }
     })(),
   );
@@ -110,7 +127,10 @@ async function cronOnce(env: Env): Promise<void> {
       // 学到 0 条有三种可能：存活表空、都已有结论、候选全连不上。三者都会让快照写不出来，所以要留痕
       const famRound = await RELAY_FAMILY.round(env, gate);
       cnt("famRound", famRound.learned);
-      if (famRound.tried && !famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`);
+      // 两种「学到 0」要分开记：`tried:0` 是没得探（存活表空或都已有结论，属正常），
+      // `tried>0` 才是白烧 —— 混成一条日志会把「正常的空轮」看成故障（7.467）。
+      if (!famRound.tried) logErr("fam round 0 (alive 空或都已探过)");
+      else if (!famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`);
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }

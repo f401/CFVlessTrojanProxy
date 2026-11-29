@@ -244,13 +244,28 @@ export class AliveBoard {
 
 
 /**
+ * 功能：确保存活表非空 —— 「冷启动起步」的唯一入口。
+ *
+ * 为什么要收成一个函数：7.466 之前有两个模块各自解决冷启动候选（池子轮换的 `seedCold`
+ * 与族探测的 `coldKeys`），后者拿池子随机片当候选 —— 线上 18 次探测 0 命中，而走这条
+ * 正规路径的六条中继是 4/6 命中。冷启动只该有一个答案：种子名单里的名字（不含任何统计）。
+ * @param env Worker 环境
+ * @returns {Promise<number>} 补齐后的存活表条数（0 = 连种子名单都没有）
+ */
+export async function ensureAlive(env: Env): Promise<number> {
+  await SEED_STORE.read(env);
+  if (!NODE_MEMORY.alive.size) new AliveBoard().seedCold();
+  return NODE_MEMORY.alive.size;
+}
+
+
+/**
  * 功能：取轮换模块的对外快照。冷启动只继承「本机房」的信誉（名单只有名字）。
  * @param env Worker 环境
  * @returns 当前游标、存活条目与面板状态
  */
 export async function pxGet(env: Env) {
-  await SEED_STORE.read(env);
-  if (!NODE_MEMORY.alive.size) new AliveBoard().seedCold();
+  await ensureAlive(env);
   for (const m of MODES) {
     if (!SELECTION_MEMORY.current[m]) {
       const c = CANDS.list(m);

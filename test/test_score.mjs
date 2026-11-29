@@ -3508,8 +3508,13 @@ await views.case320({ readView, ok });
   // CF 托管站点，`ipwho.is` 不在 CF 后面，7.465 的 12 小时计数是 famDetailFail 10 / famDetail 0。
   ok("明细不再经中继去问", famSrc.includes("probeViaDo(env, DETAIL_HOST") === false);
   ok("明细用出口 IP 直连问归属", famSrc.includes("gate.fetch(") && famSrc.includes("encodeURIComponent(ip)"));
-  // 7.466：冷启动候选要跳过已判死的中继（池子里 85% 的公共 proxyip 早就死了，探它们纯烧 connect 名额）
-  ok("冷启动候选跳过判死中继", famSrc.includes("DEAD.isDead(h, now)"));
+  // 7.467：冷启动候选只许来自「存活表（种子名单 → alive）」这一个入口 —— 7.466 的池子随机片
+  // 线上对照是 18 次 0 命中，而 alive 里六条是 4/6 命中，所以那条旁路必须彻底消失
+  ok("族探测不再自己造冷启动候选", famSrc.includes("coldKeys") === false);
+  ok("族探测冷启动走存活表入口", famSrc.includes('import { ensureAlive } from "./alive"') && famSrc.includes("await ensureAlive(env)"));
+  const aliveSrc = fs.readFileSync("src/px/alive.ts", "utf8");
+  // 文件是 CRLF，正则必须容忍 `\r\n`（用字面 "\n" 拼锚点会永远 miss）
+  ok("存活表入口唯一", aliveSrc.includes("export async function ensureAlive(env: Env): Promise<number>") && /export async function pxGet\(env: Env\) \{\r?\n  await ensureAlive\(env\);/.test(aliveSrc));
   ok("探测链路全程带额度", dbg.includes("RELAY_FAMILY.probeOne(c.env, c.budget, one)"));
   // 7.454：补救链不能把「出口是 v6 的中继」当候选（x 这类 CF 托管站点必被拒），
   // 且补救跳的首包上限要比首跳短 —— 两跳各 8 秒就是 21 秒，正好撞上客户端耐心
@@ -3556,14 +3561,17 @@ ok("读快照只推读的时刻", qsSrc.includes("QUAL_SNAP.readAt = now;"));
 ok("写快照只推写的时刻", qsSrc.includes("QUAL_SNAP.writeAt = now;"));
 ok("写快照会说明为什么没写", qsSrc.includes('return "nokv";') && qsSrc.includes('return "empty";'));
 ok("cron 记录族探测学到的条数", cronSrc.includes('cnt("famRound", famRound.learned)'));
-ok("族探测分清试了几条与学到几条", cronSrc.includes("famRound.tried && !famRound.learned"));
+ok("族探测分清试了几条与学到几条", cronSrc.includes('if (!famRound.tried) logErr("fam round 0 (alive 空或都已探过)")') && cronSrc.includes("else if (!famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`)"));
 ok("cron 写快照前先把 DO 事实拉回本地", cronSrc.indexOf("await vtLoad(env)") !== -1 && cronSrc.indexOf("await vtLoad(env)") < cronSrc.indexOf("const snapResult = await qualSnapWrite(env)"));
 const famSrcRound = fs.readFileSync("src/px/relay-family.ts", "utf8");
 ok("一轮探测返回试了几条与学到几条", famSrcRound.includes("Promise<{ tried: number; learned: number }>") && famSrcRound.includes("return { tried: todo.length, learned };"));
 const dbgFam = fs.readFileSync("src/routes/debug.ts", "utf8");
 ok("手动入口分开回 tried 与 probed", dbgFam.includes("tried = famRound.tried") && dbgFam.includes("probed = famRound.learned"));
-ok("手动入口回池子行数", dbgFam.includes("pool: POOL_MEMORY.rows.length"));
-ok("手动入口等池子用 6 秒而不是赛跑", dbgFam.includes("withTimeout(ensurePool(c.env), 6000)") && !dbgFam.includes("setTimeout(r, 1500)"));
+ok("手动入口不再为探测去读池子", dbgFam.includes("ensurePool(c.env)") === false);
+// 7.467：cron 是唯一没有请求方的后台路径，心跳是它唯一能被外部看到的痕迹
+ok("cron 心跳键是独立常量", cronSrc.includes('const CRON_HEART_KEY = "cron:last";'));
+ok("cron 开场与收尾都写心跳", cronSrc.split("kvSet(env, CRON_HEART_KEY").length - 1 === 2);
+ok("cron 失败也落心跳", cronSrc.includes('stage = "fail"') && cronSrc.includes("logErr(`cron ${stage}: ${errMsg(e)}`)"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
 ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
 }

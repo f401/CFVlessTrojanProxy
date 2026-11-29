@@ -11,7 +11,7 @@ import { VT_SYNC } from "../facts/verdict";
 import { errMsg, withTimeout } from "../core/util";
 import { adminOnly } from "../edge/auth";
 import { NodeStatsTable } from "../nodes/score";
-import { commitPool, ensurePool, flushPx, pxSet } from "../px/pool";
+import { commitPool, flushPx, pxSet } from "../px/pool";
 import { EXTRA_HOSTS, refillPool } from "../px/probe";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { EG } from "../facts/egfacts";
@@ -101,11 +101,9 @@ export class DebugActions {
     // 把错误文本、试了几条、学到几条一起回给请求方，才能一次分清
     let err = "";
     try {
-      // 冷 isolate 的存活表是空的，探测器的候选来自共享池名单 —— 得先把名单读进来。
-      // 7.465 之前这里是「1.5 秒赛跑」：池子快照是 1600 行的大 KV 值 + 解密，冷启动常常超时，
-      // 于是探测 0 条、真实原因（池子没读进来）在响应里完全看不出来。这个入口本来就是慢速管理路径，
-      // 直接给它 6 秒，并把池子行数一起回出去。
-      await withTimeout(ensurePool(c.env), 6000).catch(() => 0);
+      // 7.467：不再为探测去读池子。族探测的候选只来自存活表（种子名单 → alive，唯一入口
+      // `ensureAlive`），而 `round` 在存活表空时会自己补这一步；此前这里先花最多 6 秒读
+      // 1600 行的池子快照，读到的名单却根本不被探测使用（7.466 就是拿它当候选，18 次 0 命中）。
       const famRound = await RELAY_FAMILY.round(c.env, c.budget);
       tried = famRound.tried;
       probed = famRound.learned;

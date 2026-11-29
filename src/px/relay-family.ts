@@ -6,17 +6,15 @@
 // 这里换一个信息源：中继到 `icanhazip.com`（CF 托管、TLS 1.3、回包就是一个地址字面量）
 // 请求一次，回包里有 ':' 就是 v6 出口。一次 `connect()` 换一条确定的族事实。
 import { cnt } from "../core/counter";
-import { isCfIp } from "../core/net";
 import { NODE_MEMORY } from "../core/node-memory";
 import { splitRelay } from "../core/relay-addr";
 import { eachLimit } from "../core/util";
 import type { BudgetedIO } from "../core/budgeted-io";
-import { DEAD } from "../facts/deadfacts";
 import { EG, qualityCode } from "../facts/egfacts";
 import type { EgDetail } from "../facts/egfacts";
 import { IpKind } from "../core/enums";
 import { doFetch } from "../store/meter-client";
-import { POOL_MEMORY } from "./pool-memory";
+import { ensureAlive } from "./alive";
 
 /** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
 const FAM_HOST = "icanhazip.com";
@@ -82,34 +80,6 @@ export function familyOfText(text: string): number {
  * 中继出口族探测器：把「这条中继的出口是 v4 还是 v6」写进出口族事实表。
  */
 export class RelayFamilyProbe {
-    /** 冷启动候选游标：每轮前进一批，避免同一批坏中继把每一轮名额吃满 */
-    private coldAt = 0;
-
-    /**
-     * 功能：从共享池名单里取一批候选（只在存活表为空时用 —— 刚部署的 isolate 还没扫过池子）。
-     * @returns {string[]} `host:port` 列表（最多 `FAM_BATCH` 条，跳过 CF 边缘地址）
-     */
-    private coldKeys(): string[] {
-        const rows = POOL_MEMORY.rows;
-        const out: string[] = [];
-        if (!rows.length) return out;
-        // 判定表按时间戳判过期，整轮只取一次时钟：同批候选的「死没死」必须用同一个判据
-        const now = Date.now();
-        for (let i = 0; i < rows.length && out.length < FAM_BATCH; i++) {
-            const row = rows[(this.coldAt + i) % rows.length];
-            const h = String(row?.h || "");
-            // CF 边缘地址（「优选 IP」那一类）探出来的是 CF 自己的出口，对「这条中继的族」没有信息量
-            if (!h || isCfIp(h)) continue;
-            // 已被判死的中继不探：池子名单里混着大量早就死掉的公共 proxyip，7.465 的 12 小时计数是
-            // `famProbe` 66 次里 `famProbeFail` 62 次 —— 85% 的探测白烧 5 秒并占用 `connect()` 名额。
-            // 判定表（`DEAD`）是跨 isolate 的客观事实，用它筛候选不违反「统计不共享」。
-            if (DEAD.isDead(h, now)) continue;
-            out.push(h + ":" + (Number(row?.p) || 443));
-        }
-        this.coldAt = (this.coldAt + FAM_BATCH) % rows.length;
-        return out;
-    }
-
     /**
      * 功能：一轮补事实 —— 先补「族未知」的存活中继，再用剩余名额复验「结论陈旧」的。
      * @param env 环境变量（探测要借计量 DO 的 CPU 做真握手）
@@ -118,6 +88,9 @@ export class RelayFamilyProbe {
      *   （7.464 前只回「试了几条」，于是 6 条候选全失败时调用方以为「探了 6 条」，快照却一行都写不出来）
      */
     async round(env: Env, gate: BudgetedIO): Promise<{ tried: number; learned: number }> {
+        // 冷 isolate 的存活表是空的：先走唯一入口补齐（种子名单 → alive，只搬名字）。
+        // 必须放在取候选之前 —— 否则第一轮永远没候选，`?fam=1` 会一直回 tried:0。
+        if (!NODE_MEMORY.alive.size) await ensureAlive(env);
         // 存活表里 key 是 `host:port`，事实表的键是 IP：先把两者对上，复验时才能按 IP 反查 key
         const alive = new Map<string, string>();
         for (const key of NODE_MEMORY.alive.keys()) {
@@ -145,16 +118,9 @@ export class RelayFamilyProbe {
             }
         }
         if (!todo.length && !alive.size) {
-            // 冷 isolate 的存活表是空的（刚部署、cron 还没扫出活节点），但**共享池名单**在 KV 里。
-            // 名字可以跨 isolate、统计不行（硬约束①）—— 只用名字不违反它。
-            // 没有这条回退，每次部署都要等「扫描 → 探活 → 有候选」才可能产生族事实，
-            // 这期间每个新 isolate 都在盲挑（7.448 实测：`?fam=1` 回 `probed=0 alive=0`）。
-            for (const key of this.coldKeys()) {
-                const ip = splitRelay(key, 443)[0];
-                if (!ip || EG.famOf(ip) !== 0) continue;
-                todo.push(key);
-                if (todo.length >= FAM_BATCH) break;
-            }
+            // 连种子名单都没有：这一轮没得探，也不再自己造候选（7.466 的池子随机片是 0/18）。
+            // 留着这条分支是为了让「一轮什么都没做」与「探了但全失败」在日志里分开。
+            return { tried: 0, learned: 0 };
         }
         if (!todo.length) return { tried: 0, learned: 0 };
         cnt("famProbe", todo.length);
