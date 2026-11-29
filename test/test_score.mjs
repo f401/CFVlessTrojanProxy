@@ -3507,6 +3507,11 @@ await views.case320({ readView, ok });
   // 且补救跳的首包上限要比首跳短 —— 两跳各 8 秒就是 21 秒，正好撞上客户端耐心
   const fbSrc = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   ok("补救链跳过 v6 出口的中继", fbSrc.includes("st.cf && EG.famOf(host) === 6"));
+  // 7.456：补救链不能把「刚失败的那条」再拨一遍。候选键可能带 `:443` 也可能不带，
+  // 7.455 线上日志 `retry another node 45.147.250.39:443 from=45.147.250.39:443`
+  // 就是同一个出口被重拨（字面不等 ⇒ 旧判据 `alt === avoid` 放过）。
+  ok("补救链按主机跳过刚失败的中继", fbSrc.includes('const failedHost = splitRelay(st.node || "", 443)[0];'));
+  ok("同主机候选不再重拨", fbSrc.includes("if (host && host === failedHost) continue;"));
   const attSrc = fs.readFileSync("src/proxy/attacher.ts", "utf8");
   ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
 ok("补救跳用更短的读等待上限", attSrc.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));

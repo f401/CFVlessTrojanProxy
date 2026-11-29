@@ -42,6 +42,10 @@ export async function dialAnother(
   tag?: string | null,
   cc?: string | null,
 ): Promise<Socket | null> {
+  // 刚失败的那条中继：候选键可能是 `ip`，也可能带 `:443`，所以按**主机**比较。
+  // 7.455 线上日志就是 `retry another node 45.147.250.39:443 from=45.147.250.39:443` ——
+  // 字面不等、实际同一条：`alt === avoid` 的判据漏掉了「键格式不同」这一层。
+  const failedHost = splitRelay(st.node || "", 443)[0];
   let avoid = st.node;
   for (let n = 0; n < ALT_TRIES; n++) {
     const alt = CANDS.next(mode, avoid, cc);
@@ -49,6 +53,8 @@ export async function dialAnother(
     avoid = alt;
     const skip = st.node;
     const [host, port] = splitRelay(alt, 443);
+    // 同一个出口再拨一遍只是把失败重演一次：补救链每多等一跳就是 4 秒，宁可回落到直连。
+    if (host && host === failedHost) continue;
     // 池子可能被污染：内网/禁用端口一律不拨。这里是 continue 不是 return ——
     // 一条被污染的条目不该让整条补救链放弃（调用方回落到直连，等于白丢这次请求）。
     if (checkTarget(host, port)) continue;
