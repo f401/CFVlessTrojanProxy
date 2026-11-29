@@ -112,6 +112,9 @@ export class Counter {
   "usersCacheMiss",
   "usersCacheFail",
   "usersCacheBad",
+  // 冷启动起搏：一条都没探通（`seedAlive` 返回 0）与整轮抛错，两者此前都无痕迹
+  "seedAliveZero",
+  "warmFail",
   "pendFlushFail",
   "seedMarkFail",
   "poolAnchorFail",

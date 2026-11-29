@@ -62,7 +62,7 @@ export async function ensureReady(env: Env): Promise<void> {
   // 会把 p50 拖到 6 秒（实测 7.63）。7.67 曾试过「最多等 1500ms」，tput 仍是 10/20 而
   // p50 从 1.9s 涨到 3.1s —— 说明探活成功只证明「TCP 通」，不证明「出口是 v4」，
   // 等它没用。要按出口地址族排中继，得在探测时顺便问中继「你出去是什么地址」。
-  if (!NODE_MEMORY.alive.size) void seedAlive(env).catch(() => {});
+  if (!NODE_MEMORY.alive.size) void seedAlive(env).catch(() => { cnt("warmFail"); });
   // 补游标（`SELECTION_MEMORY.current`）与两代候选的关系：pxGet 是唯一入口，挑路之前必须调过一次
   await pxGet(env);
 }

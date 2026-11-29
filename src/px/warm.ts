@@ -2,6 +2,7 @@ import { NODE_MEMORY } from "../core/node-memory";
 // 冷 isolate 起搏：池子里一条存活中继都没有时，就地探几个候选。
 // 与 pool.ts 分开放，是因为 pool.ts 已经贴着单文件 560 行的架构上限。
 import { SC } from "../core/const";
+import { cnt } from "../core/counter";
 import { isCfIp } from "../core/net";
 import { NodeStatsTable } from "../nodes/score";
 import { chunks, probeProxy } from "./probe";
@@ -30,7 +31,6 @@ export async function seedAlive(env: Env, n = SC.PROBE_CONC): Promise<number> {
   const now = Date.now();
   // 节流 5 分钟：冷启动只该付一次代价，不能让每个冷请求都烧 6 条连接。
   if (now - (WARM.lastProbeAt || 0) < 300000) return 0;
-  WARM.lastProbeAt = now;
   const cand = pool.filter((c) => !COOLDOWN.skip(c.h + ":" + c.p));
   // 非 CF 网段优先：CF 边缘地址做中继时对 CF 托管站点是 CF→CF，改判不了地址族。
   const nonCf = cand.filter((c) => !isCfIp(c.h));
@@ -54,5 +54,11 @@ export async function seedAlive(env: Env, n = SC.PROBE_CONC): Promise<number> {
       got++;
     }
   }
+  // 节流时钟写在「知道结果之后」：一条都没探通时把基线往前推满 5 分钟，
+  // 等于让这个冷 isolate 在 5 分钟里继续没有中继可用（与 7.479 的
+  // markSeedDirty 同族：把失败的尝试当成已经做完的事）。探通就按 5 分钟节流，
+  // 没探通只压到 1 分钟 —— 既不每连接重试，也不把一次抖动放大成 5 分钟空窗。
+  WARM.lastProbeAt = got ? now : now - 240000;
+  if (!got) cnt("seedAliveZero");
   return got;
 }

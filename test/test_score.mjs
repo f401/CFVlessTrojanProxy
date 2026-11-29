@@ -3818,6 +3818,15 @@ const badAfter485 = Number(W.cntView().usersCacheBad || 0);
 eq("坏缓存单独计数", badAfter485 - badBefore485, 1);
 delete globalThis.caches;
 
+// [426] 7.487：冷启动起搏的节流基线写在知道结果之后（失败不能被当成做完）
+const warmSrc487 = fs.readFileSync("src/px/warm.ts", "utf8");
+const pickSrc487 = fs.readFileSync("src/px/pickpath.ts", "utf8");
+ok("起搏节流按结果推进", warmSrc487.includes("WARM.lastProbeAt = got ? now : now - 240000;"), "探不通时只压到 1 分钟，不能按 5 分钟算");
+ok("起搏不再提前占坑", !warmSrc487.includes("WARM.lastProbeAt = now;"), "占坑必须挪到知道结果之后");
+ok("一条都没探通要计数", warmSrc487.includes('cnt("seedAliveZero")'), "否则「冷启动没中继」永远查不到");
+ok("起搏整轮抛错要计数", pickSrc487.includes('cnt("warmFail")'), "后台 void 的失败也要可见");
+ok("起搏计数键已登记", W.COUNTER.keys.includes("seedAliveZero") && W.COUNTER.keys.includes("warmFail"), "check-wire 要求登记后才能写入");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
