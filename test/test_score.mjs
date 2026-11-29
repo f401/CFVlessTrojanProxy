@@ -3612,6 +3612,18 @@ const snapSrc = fs.readFileSync("src/store/snapshot.ts", "utf8");
 ok("cron 复用同一轮的用量快照", cronSrc.includes("usageSnapWrite(env, users.list, plan.snap, snap)"));
 ok("快照写入不重复读 KV", snapSrc.includes("prevSnap === undefined ? await loadPrevUsageSnap(env) : prevSnap"));
 ok("没读过与读过但没有要分开", snapSrc.includes("prevSnap?: UsageSnap | null"));
+// 7.472：冷启动必读的三份共享文档改走机房缓存（Cache API），KV 读从「每请求一次」降到命中即零
+const kvSrc = fs.readFileSync("src/store/kv.ts", "utf8");
+const poolSrc = fs.readFileSync("src/px/poolgen.ts", "utf8");
+const seedSrc = fs.readFileSync("src/px/seed.ts", "utf8");
+ok("池子快照读走机房缓存", poolSrc.includes('kvGetStrictCached<PoolEntry[]>(env, "px:pool:" + gen, 300)'));
+ok("种子表读走机房缓存", seedSrc.includes("kvGetStrictCached<Seed>(env, SEED_KEY, 300)"));
+ok("快照读走机房缓存", snapSrc.includes('kvGetStrictCached<SnapDoc>(env, "snap", 60)'));
+ok("写 KV 后清掉机房缓存", kvSrc.includes("await edgeDrop(key);") && kvSrc.includes("async function edgeDrop("));
+ok("没有 Cache API 时回源 KV", kvSrc.includes("const cache = edgeCache();") && kvSrc.includes("raw = await env.STATS.get(key);"));
+ok("缓存命中/未中/失败都有计数", kvSrc.includes('cnt("kvEdgeHit")') && kvSrc.includes('cnt("kvEdgeMiss")') && kvSrc.includes('cnt("kvEdgeFail")'));
+ok("缓存键带脚本版本", kvSrc.includes('"https://kv-edge.local/" + VERSION + "/"'));
+ok("缓存计数已登记", W.COUNTER.keys.includes("kvEdgeHit") && W.COUNTER.keys.includes("kvEdgeMiss") && W.COUNTER.keys.includes("kvEdgeFail"));
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

@@ -9,7 +9,7 @@ import { PX_TTL, SEED_KEY, SEED_MAX, SEED_READ_MS, SEED_VER } from "./const";
 import { cntDelta, cntUnsend } from "../core/counter";
 import { costOf } from "../nodes/score";
 import { splitRelay } from "../core/relay-addr";
-import { kvGetStrict, kvSet } from "../store/index";
+import { kvGetStrictCached, kvSet } from "../store/index";
 import { QUALITY } from "./regions";
 
 /* 代理节点：信誉表分桶读写 */
@@ -67,7 +67,7 @@ export class SeedStore {
     if (this.readAt && Date.now() - this.readAt < SEED_READ_MS) return this.document;
     let v = null;
     try {
-      v = await kvGetStrict<Seed>(env, SEED_KEY);
+      v = await kvGetStrictCached<Seed>(env, SEED_KEY, 300);
       this.readFailed = false;
     } catch (e) {
       // 读失败 ≠ 空表：记下来，write 绝不能拿空表覆盖别的机房

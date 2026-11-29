@@ -4,7 +4,7 @@ import { errMsg } from "../core/util";
 
 import { logErr } from "../nodes/metrics";
 import { NodeStatsTable } from "../nodes/score";
-import { kvGetStrict, kvSet } from "../store/index";
+import { kvGetStrict, kvGetStrictCached, kvSet } from "../store/index";
 import { PX_TTL, SEED_KEY } from "./const";
 import { POOL_MAX } from "./probe";
 import { SEED_STORE } from "./seed";
@@ -25,7 +25,7 @@ export async function ensurePool(env: Env) {
   // 没有代际号说明从没成功提交过池子：返回空，交给 cronScan 去拉源重建
   if (!gen) return [];
   try {
-    const v = await kvGetStrict<PoolEntry[]>(env, "px:pool:" + gen);
+    const v = await kvGetStrictCached<PoolEntry[]>(env, "px:pool:" + gen, 300);
     if (Array.isArray(v) && v.length) {
       // 截断到当前上限：KV 里的池子可能比配置的 POOL_MAX 大（上限被调小过）
       POOL_MEMORY.adopt(v.slice(0, POOL_MAX), gen);

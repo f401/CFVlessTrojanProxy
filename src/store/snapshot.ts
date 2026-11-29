@@ -3,7 +3,7 @@ import { USAGE_MEMORY } from "./usage-memory";
 import { RTT_MAX, SC } from "../core/const";
 import { eachLimit } from "../core/util";
 import { cnt } from "../core/counter";
-import { kvGet, kvGetStrict, kvSet } from "./kv";
+import { kvGet, kvGetStrict, kvGetStrictCached, kvSet } from "./kv";
 import { doFetch, meterGet, METER_CLIENT } from "./meter-client";
 
 /* 快照：用量灾备（KV）+ 合成快照 */
@@ -490,7 +490,7 @@ async function commitSnap(env: Env, next: SnapDoc, now: number, batch: SnapshotB
 export async function getSnap(env: Env, fresh?: boolean) {
   if (!fresh && SNAP.cache.v && Date.now() - SNAP.cache.t < SNAP_TTL) return SNAP.cache.v;
   // 严格读：抛错路径不碰 SNAP.cache，下一次调用会重新打 KV
-  const v = await kvGetStrict<SnapDoc>(env, "snap");
+  const v = await kvGetStrictCached<SnapDoc>(env, "snap", 60);
   const out: SnapDoc = v || { v: 1, ts: 0, date: "", stats: {}, rtt: {}, errs: [] };
   SNAP.cache = { v: out, t: Date.now() };
   return out;
