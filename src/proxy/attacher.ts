@@ -4,7 +4,15 @@ import type { Connection } from "./connection";
 import { SC } from "../core/const";
 import { trimAged } from "../core/hostmem";
 import { cnt } from "../core/counter";
-import { FIRST_UP_MS, FIRST_UP_RETRY_MS, closeQuietly, releaseAll, WS_OPEN } from "../core/util";
+import {
+  FIRST_BYTE_MS,
+  FIRST_BYTE_RETRY_MS,
+  FIRST_UP_MS,
+  FIRST_UP_RETRY_MS,
+  closeQuietly,
+  releaseAll,
+  WS_OPEN,
+} from "../core/util";
 import { logErr, rttMark } from "../nodes/metrics";
 import { stamp } from "./channel";
 import { NodeStatsTable } from "../nodes/stat";
@@ -80,10 +88,9 @@ export class Attacher {
     // 补救链的这一跳用更短的上限：走到这里客户端已经等了好几秒，再给它 8 秒就是 20 秒以上。
     if (payload.length) await conn.upWrite(payload, conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS);
 
-    // 之后所有收尾都交给 onClose：这里只负责把这一跳接上，不再关心它怎么结束
-    pipeBack(sock, o.clientSocket, conn, async (gotData) => {
-      await this.onClose(o, gotData);
-    });
+    // 之后所有收尾都交给 onClose：这里只负责把这一跳接上，不再关心它怎么结束。
+    // 看门狗上限跟着跳数走（补救跳 4 秒，理由见 FIRST_BYTE_RETRY_MS）。
+    pipeBack(sock, o.clientSocket, conn, async (gotData) => { await this.onClose(o, gotData); }, conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS);
   }
 
   /**

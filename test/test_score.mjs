@@ -2019,6 +2019,7 @@ ok("ustall 已登记（否则计数会被静默丢掉）", srcState211.includes(
 ok("泵里改调 upWrite", srcSess211.includes("st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk))"));
 ok("泵里不再直接写 writer", srcSess211.includes("w.write(chunk)") === false);
 ok("首包写也走 upWrite", srcAtt211.includes("await conn.upWrite(payload, ") && srcAtt211.includes("_MS : FIRST_UP_MS);"));
+ok("补救跳的读等待比首跳短", srcAtt211.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));
 ok("blackhole 的超时消息可辨认", srcConn211.includes("withTimeout(p, ms, \"up stall\")"));
 try {
   const mkSock211 = () => { const o = { closed: 0, close() { o.closed += 1; } }; return o; };
@@ -3508,6 +3509,8 @@ await views.case320({ readView, ok });
   ok("补救链跳过 v6 出口的中继", fbSrc.includes("st.cf && EG.famOf(host) === 6"));
   const attSrc = fs.readFileSync("src/proxy/attacher.ts", "utf8");
   ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
+ok("补救跳用更短的读等待上限", attSrc.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));
+ok("读等待上限是 4 秒", W.FIRST_BYTE_RETRY_MS === 4000 && W.FIRST_BYTE_MS === 10000);
 }
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

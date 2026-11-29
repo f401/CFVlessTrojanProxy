@@ -312,6 +312,16 @@ export const FIRST_UP_RETRY_MS = 3500;
 export const FIRST_BYTE_MS = 10000;
 
 /**
+ * 补救跳的首字节看门狗：从 `tAttach` 到第一个下行字节的上限，单位毫秒。
+ *
+ * 为什么比 `FIRST_BYTE_MS` 短：走到补救链时客户端已经等过一跳（直连空关闭或中转失败），
+ * 再让它等 10 秒就是 20 秒以上 —— 7.454 线上 x.com 的失败请求正好是 21 秒，撞上客户端耐心。
+ * 实测健康中继的首字节是 146–163 ms（`?tf=` 经 DO 握手），4 秒还没下行就说明这条出口是黑洞。
+ * 与「首包写」的上限（`FIRST_UP_RETRY_MS`）分开：写不进去与写进去但没回包是两种黑洞。
+ */
+export const FIRST_BYTE_RETRY_MS = 4000;
+
+/**
  * 可选的请求超时信号：运行时没有 AbortSignal.timeout 时返回 undefined（不影响请求）。
  * 只用于 cron / 诊断这类「慢一点没关系、但不能无限挂」的外层 fetch。
  */
@@ -443,7 +453,7 @@ export function probeUrlOf(url: URL): string {
 // 1) 对外导出面不变（六十多个调用点零改动，「行为不变」由测试证明）；
 // 2) `VERSION` 仍然只有这一处真源（`doc-audit` 与发版脚本都读它）。
 
-export const VERSION = "7.454";
+export const VERSION = "7.455";
 
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。

@@ -47,6 +47,7 @@ export async function dialAnother(
     const alt = CANDS.next(mode, avoid, cc);
     if (!alt || alt === avoid) return null;
     avoid = alt;
+    const skip = st.node;
     const [host, port] = splitRelay(alt, 443);
     // 池子可能被污染：内网/禁用端口一律不拨。这里是 continue 不是 return ——
     // 一条被污染的条目不该让整条补救链放弃（调用方回落到直连，等于白丢这次请求）。
@@ -65,7 +66,9 @@ export async function dialAnother(
       st.node = alt;
       stamp(st, { via: "node" });
       st.pxTries = (st.pxTries || 1) + 1;
-      logErr(`retry another node ${alt}`, tag || "");
+      // 把「原来那一条」一起写进日志：7.454 线上出现过「补救链又拨回刚失败的那条」的现象，
+      // 只写目标键看不出它是被 avoid 跳过后另选的，还是 avoid 本身就空（顶层首次挑路）。
+      logErr(`retry another node ${alt} from=${skip || "(none)"}`, tag || "");
       return socket;
     } catch (e) {
       if (isBudgetExhausted(e)) throw e;
