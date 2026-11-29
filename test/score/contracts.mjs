@@ -3263,7 +3263,7 @@ export async function case195({ debugAll, netsAll, fs, ok, W }) {
   })();
   const rest278 = probeSlice278 ? aSrc278.split(probeSlice278).join("") : aSrc278;
   ok("只有计量探测类直接取 METER 存根", probeSlice278.includes("METER") && !/env\.METER!?\.get\(/.test(rest278));
-  ok("诊断模块六条 DO 读取全走 doFetch", (debugAll().match(/doFetch\(/g) || []).length === 6);
+  ok("诊断模块六条 DO 读取全走统一出口", (debugAll().match(/doFetch\(/g) || []).length + (debugAll().match(/meterRing</g) || []).length === 6);
   ok("debug.ts 不再自己拼 connect", !/connect\(\{/.test(aSrc278));
   ok("debug.ts 不再引用 CONNECT_MS", !aSrc278.includes("CONNECT_MS"));
   ok("debug.ts 不再导入 cloudflare:sockets", !aSrc278.includes("cloudflare:sockets"));

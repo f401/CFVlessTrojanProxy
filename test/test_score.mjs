@@ -3891,6 +3891,33 @@ eq("v4 键能取出 IP", W.relayIpOf("45.1.2.3:443"), "45.1.2.3");
 eq("无方括号 v6 键原样返回（已知盲区，不猜）", W.relayIpOf("2a06:98c0::1:443"), "2a06:98c0::1:443");
 ok("拆不出来的形态有计数", W.COUNTER.keys.includes("relayKeyAmbiguous"), "要能量出盲区出现的频率，才能决定迁移优先级");
 
+// [433] 7.496：诊断环「读失败」必须与「没有数据」分开（否则面板把 DO 故障显示成空环）
+const rmSrc496 = fs.readFileSync("src/route/read-models.ts", "utf8");
+const mcSrc496 = fs.readFileSync("src/store/meter-client.ts", "utf8");
+ok("读环有唯一出口", mcSrc496.includes("export async function meterRing<T>("), "两个读取点必须走同一封装");
+ok("读环先判状态码", mcSrc496.includes('if (!r.ok) throw new Error("do " + r.status);'), "5xx 的响应体也能被解析成空环");
+eq("两个读取点都走封装", (rmSrc496.match(/await meterRing</g) || []).length, 2);
+eq("两个读取点都带来源标记", (rmSrc496.match(/ringSrc = got\.src;/g) || []).length, 2);
+ok("读失败有计数", W.COUNTER.keys.includes("ringDoFail"), "读失败要能在日计数里看到");
+const ring500 = await W.meterRing(
+  { METER: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("boom", { status: 500 }) }) } },
+  "u",
+  "https://meter/cl",
+  "cl",
+);
+eq("DO 5xx 记为 fail", ring500.src, "fail");
+eq("DO 5xx 不返回假数据", ring500.rows.length, 0);
+const ring200 = await W.meterRing(
+  { METER: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response(JSON.stringify({ cl: [{ a: 1 }] }), { status: 200 }) }) } },
+  "u",
+  "https://meter/cl",
+  "cl",
+);
+eq("DO 正常记为 ok", ring200.src, "ok");
+eq("正常时带回内容", ring200.rows.length, 1);
+const ringNone = await W.meterRing({}, "u", "https://meter/cl", "cl");
+eq("没绑定计量 DO 时是 none", ringNone.src, "none");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

@@ -1,4 +1,5 @@
 import { BoundedMap } from "../core/table";
+import { cnt } from "../core/counter";
 
 /** DO 用量读缓存与发出次数，均为本 isolate 的客户端状态。 */
 export class MeterClientState {
@@ -41,6 +42,43 @@ export async function doFetch(env: Env, id: string, url: string, init?: RequestI
   METER_CLIENT.calls += 1;
   const stub = env.METER.get(env.METER.idFromName(id));
   return stub.fetch(url, init);
+}
+
+/**
+ * 功能：从计量 DO 读一条只读环（`/hl`、`/cl` 这类诊断数据），并把三种结局分开。
+ *
+ * 为什么要有这个封装（7.496）：`src/route/read-models.ts` 的两个读取点都是
+ * 「`doFetch` + `json()` + `catch { ring = [] }`」—— 计 DO 返回 5xx 时 `json()` 照样能解出一份
+ * 错误体，`Array.isArray` 不成立于是环变空，面板上看起来跟「这个 isolate 还没连接」一模一样；
+ * 而同一形状在 `/logs`（7.233 的 `doSrc`）与 `?day=1`（7.214）都已经修过。读失败必须能和
+ * 「真的没有数据」区分开，否则排障时会去查根本不存在的连接问题。
+ *
+ * 计数 `ringDoFail`：环是诊断数据，读失败不影响选路，所以计数而不是抛错。
+ * @param env 环境变量
+ * @param id 用户 id（DO 名字）
+ * @param url 完整端点地址（`https://meter/hl` / `https://meter/cl`）
+ * @param field 环在响应体里的键名（`hl` / `cl`）
+ * @returns `rows` 是环内容（读失败时为空数组），`src` 说明这份空是哪种空
+ */
+export async function meterRing<T>(
+  env: Env,
+  id: string,
+  url: string,
+  field: string,
+): Promise<{ rows: T[]; src: "ok" | "fail" | "none" }> {
+  // 没绑定计量 DO 时连请求都不该发：`none` 表示「这个部署没有计量」，与读失败不同
+  if (!env || !env.METER) return { rows: [], src: "none" };
+  try {
+    const r = await doFetch(env, id, url);
+    // 先按状态码判失败：5xx 的响应体也能被 json() 解析，直接取值会把错误当成空环
+    if (!r.ok) throw new Error("do " + r.status);
+    const body = (await r.json()) as Record<string, unknown> | null;
+    const v = body ? body[field] : null;
+    return { rows: Array.isArray(v) ? (v as T[]) : [], src: "ok" };
+  } catch {
+    cnt("ringDoFail");
+    return { rows: [], src: "fail" };
+  }
 }
 
 /**

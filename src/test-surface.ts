@@ -132,7 +132,7 @@ export { socksConnectReq, socks5Open } from "./core/budgeted-io";
 export { regionListAsync, QUALITY_SOURCES, qualityFromIpApi, mergeQuality, IpQualityTable, QUALITY, qualityOf, ProbeCoverage, COVERAGE, ConnObservation, CONN_OBS } from "./px/regions";
 export { PEND, RESTORE_MAX, getSnap, kvGetStrict, nodeSnapGet, mergeNodeSnap, NODE_SNAP, NodeSnapCache, flushSnap, usageSnapWrite, readStats, restorePick } from "./store/index";
 export { SnapshotState, SNAP } from "./store/snapshot";
-export { doFetch, meterGet } from "./store/meter-client";
+export { doFetch, meterGet, meterRing } from "./store/meter-client";
 export { runCron } from "./routes/cron";
 export { ProxyipView, proxyip } from "./routes/proxyip";
 export { AdminView, admin } from "./routes/admin";

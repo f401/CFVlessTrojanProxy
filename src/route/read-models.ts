@@ -30,7 +30,7 @@ import { AliveBoard } from "../px/pool";
 import { POOL_MEMORY } from "../px/pool-memory";
 import { QUALITY, COVERAGE, CONN_OBS } from "../px/regions";
 import { SEED_STORE } from "../px/seed";
-import { doFetch, PEND } from "../store/index";
+import { meterRing, PEND } from "../store/index";
 import type { RegionNodeRow } from "../views/regions";
 import { planView } from "./budget";
 import { POLICY } from "../proxy/policy";
@@ -296,19 +296,17 @@ export class DebugTables {
    */
   private async healthRows(env: Env, q: URLSearchParams): Promise<Payload | null> {
     if (q.get("hl") !== "1") return null;
-    // 环形缓冲要跨 isolate 才有意义，所以只有显式 `&do=1` 才多花一次子请求
+    // 环形缓冲要跨 isolate 才有意义，所以只有显式 `&do=1` 才多花一次子请求。
+    // 7.496 起读失败不再伪装成空环：`ringSrc` 区分 none（没绑定）/ fail（DO 读失败）/ ok。
     let ring: unknown = [];
+    let ringSrc: "ok" | "fail" | "none" = "none";
     if (q.get("do") === "1") {
-      try {
-        const raw = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
-        const rr = await doFetch(env, raw, "https://meter/hl");
-        ring = ((await rr.json()) as { hl?: unknown }).hl || [];
-      } catch {
-        // 读不到就是空环：不把这一维的失败当整轮失败（与 /logs 同口径）
-        ring = [];
-      }
+      const raw = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
+      const got = await meterRing<unknown>(env, raw, "https://meter/hl", "hl");
+      ring = got.rows;
+      ringSrc = got.src;
     }
-    return { local: HEALTH.json(20), sizes: HEALTH.counts(), ring };
+    return { local: HEALTH.json(20), sizes: HEALTH.counts(), ring, ringSrc };
   }
 
   /**
@@ -331,16 +329,12 @@ export class DebugTables {
     if (q.get("cl") !== "1") return null;
     const local = PEND.clSnap(40);
     let ring: ClRec[] = [];
-    if (q.get("do") === "1" && env.METER) {
-      try {
-        const r = await doFetch(env, id, "https://meter/cl");
-        const j = (await r.json()) as { cl?: ClRec[] };
-        if (Array.isArray(j.cl)) ring = j.cl;
-      } catch {
-        // 同上：DO 读失败只让这一维为空，本地快照照旧返回
-        ring = [];
-      }
+    let ringSrc: "ok" | "fail" | "none" = "none";
+    if (q.get("do") === "1") {
+      const got = await meterRing<ClRec>(env, id, "https://meter/cl", "cl");
+      ring = got.rows;
+      ringSrc = got.src;
     }
-    return { local, ring, now: Date.now() };
+    return { local, ring, ringSrc, now: Date.now() };
   }
 }

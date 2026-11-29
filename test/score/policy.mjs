@@ -920,7 +920,7 @@ export async function case248({ debugAll, ok, eq, W }) {
     true
   );
   ok(`[${g}] 只有两个分支可能打 DO`, dbg.split('q.get("do") === "1"').length - 1 === 2);
-  ok(`[${g}] 两个 DO 分支各自吞掉读失败`, dbg.split("ring = [];").length - 1 === 2);
+  ok(`[${g}] 两个 DO 分支都带来源标记`, dbg.split("ringSrc = got.src;").length - 1 === 2 && dbg.split("ring = [];").length - 1 === 0);
 
   // 行为：编排顺序与「没有只读参数就返回 null」是这套拆法的契约
   const env340 = { uuid: "11111111-1111-1111-1111-111111111111" };
