@@ -3555,6 +3555,8 @@ const famSrcRound = fs.readFileSync("src/px/relay-family.ts", "utf8");
 ok("一轮探测返回试了几条与学到几条", famSrcRound.includes("Promise<{ tried: number; learned: number }>") && famSrcRound.includes("return { tried: todo.length, learned };"));
 const dbgFam = fs.readFileSync("src/routes/debug.ts", "utf8");
 ok("手动入口分开回 tried 与 probed", dbgFam.includes("tried = famRound.tried") && dbgFam.includes("probed = famRound.learned"));
+ok("手动入口回池子行数", dbgFam.includes("pool: POOL_MEMORY.rows.length"));
+ok("手动入口等池子用 6 秒而不是赛跑", dbgFam.includes("withTimeout(ensurePool(c.env), 6000)") && !dbgFam.includes("setTimeout(r, 1500)"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
 ok("快照失败原因进日志", cronSrc.includes("qual snap ${snapResult}"));
 }

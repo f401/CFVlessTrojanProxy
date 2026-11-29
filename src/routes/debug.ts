@@ -16,6 +16,7 @@ import { EXTRA_HOSTS, refillPool } from "../px/probe";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { EG } from "../facts/egfacts";
 import { NODE_MEMORY } from "../core/node-memory";
+import { POOL_MEMORY } from "../px/pool-memory";
 
 // ---- 并入自 debug-tables.ts ----
 
@@ -100,22 +101,23 @@ export class DebugActions {
     // 把错误文本、试了几条、学到几条一起回给请求方，才能一次分清
     let err = "";
     try {
-      // 冷 isolate 的存活表是空的，探测器的候选来自共享池名单 —— 得先把名单读进来
-      // （`ensurePool` 命中 KV 池子快照时只是一次 KV 读；读不到才去抓源，这里给它 1.5 秒）
-      await Promise.race([
-        ensurePool(c.env).catch(() => 0),
-        new Promise<void>((r) => setTimeout(r, 1500)),
-      ]);
+      // 冷 isolate 的存活表是空的，探测器的候选来自共享池名单 —— 得先把名单读进来。
+      // 7.465 之前这里是「1.5 秒赛跑」：池子快照是 1600 行的大 KV 值 + 解密，冷启动常常超时，
+      // 于是探测 0 条、真实原因（池子没读进来）在响应里完全看不出来。这个入口本来就是慢速管理路径，
+      // 直接给它 6 秒，并把池子行数一起回出去。
+      await withTimeout(ensurePool(c.env), 6000).catch(() => 0);
       const famRound = await RELAY_FAMILY.round(c.env);
       tried = famRound.tried;
       probed = famRound.learned;
     } catch (e) {
       err = errMsg(e);
     }
-    // 顺手回事实表与存活表：`alive:0 + tried:0` 说明这个 isolate 还没扫过池子，
-    // 那就不该怀疑探测逻辑；`tried>0 + probed:0` 才是「探了但一条都没连上」（池子里死中继占多数）
+    // 顺手回池子、事实表与存活表，三种「0」才分得清：
+    // `pool:0` = 共享池名单没读进来（该看 KV 与代际号）；`pool>0 + tried:0` = 都有结论了；
+    // `tried>0 + probed:0` = 探了但一条都没连上（池子里死中继占多数）
     return json({
       ok: !err,
+      pool: POOL_MEMORY.rows.length,
       tried,
       probed,
       err: err || undefined,
