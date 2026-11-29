@@ -21,8 +21,16 @@ import { splitRelay } from "../core/relay-addr";
 import { socks5Open } from "../core/budgeted-io";
 import { SOCKS } from "../px/selector";
 
-/** CF 托管目标换节点时最多试几个候选：每个都是一次 connect()，别把免费计划的 6 并发吃光。 */
-const ALT_TRIES = 4;
+/**
+ * 补救链最多**看**几个候选。
+ * 7.458 线上第一次拿到盘点：`from=45.147.250.39 seen=4 chan=0 fam6=2 dial=0` ——
+ * 活着的八条里两条出口是 v6（跳过）、另外两条在同主机/非法目标/CF 边缘上被否，
+ * 于是「看四个」实际只够走完过滤器，一次都没拨。筛选与拨号必须分开计数。
+ */
+const ALT_SCAN = 8;
+
+/** 补救链最多**拨**几次：每次都是一次 `connect()`，免费计划全局只有 6 个并发名额。 */
+const ALT_DIAL = 2;
 
 /**
  * 功能：换一个节点再拨一次（首包失败后的兜底，跳过刚失败的那个）。
@@ -49,27 +57,40 @@ export async function dialAnother(
   const failedHost = splitRelay(st.node || "", 443)[0];
   // 盘点补救链为什么认输：7.457 线上 3/10 的失败只有一行 `empty close`，没有任何
   // `retry another node`，光看日志分不清是「没有候选」「被过滤器全否」还是「拨号全失败」。
-  const tally = { seen: 0, chan: 0, fam6: 0, failed: 0, lastErr: "" };
+  // 每个跳过分支各自计数：只看总数无法判断该放宽哪一道闸（7.458 的 `dial=0` 就是证据）。
+  const tally = { seen: 0, same: 0, bad: 0, edge: 0, fam6: 0, chan: 0, failed: 0, lastErr: "" };
   let avoid = st.node;
+  // 已经提过的候选（键可能带端口也可能不带）：两个来源可能吐出同一条，重复提只会白转一圈。
+  const tried = new Set<string>();
   // 被「这个站到这个中继已判封锁」否掉的第一条：所有候选都被否时它是唯一还可能通的。
   let spare = "";
-  for (let n = 0; n < ALT_TRIES; n++) {
+  for (let n = 0; n < ALT_SCAN && tally.failed < ALT_DIAL; n++) {
     // 候选表（本 isolate 已验证的存活中继）优先；空了就从共享名单里补一条。
     // 冷 isolate / 刚部署完时存活表本来就是空的，7.456 线上 4/10 的失败全死在这一步：
     // `CANDS.next` 回空串，补救链直接认输，客户端干等收尾。
     let alt = CANDS.next(mode, avoid, cc);
-    if (!alt || alt === avoid) alt = rosterRelay(avoid, cc, !!st.cf);
-    if (!alt) break;
+    if (!alt || alt === avoid || tried.has(alt)) alt = rosterRelay(avoid, cc, !!st.cf);
+    if (!alt || tried.has(alt)) break;
+    tried.add(alt);
     avoid = alt;
     tally.seen += 1;
     const from = st.node;
     const [host, port] = splitRelay(alt, 443);
     // 同一个出口再拨一遍只是把失败重演一次：补救链每多等一跳就是 4 秒，宁可回落到直连。
-    if (host && host === failedHost) continue;
+    if (host && host === failedHost) {
+      tally.same += 1;
+      continue;
+    }
     // 池子可能被污染：内网/禁用端口一律不拨。这里是 continue 不是 return ——
     // 一条被污染的条目不该让整条补救链放弃（调用方回落到直连，等于白丢这次请求）。
-    if (checkTarget(host, port)) continue;
-    if (st.cf && isCfIp(host)) continue; // 见上：CF 托管目标必须换到非 CF 出口
+    if (checkTarget(host, port)) {
+      tally.bad += 1;
+      continue;
+    }
+    if (st.cf && isCfIp(host)) {
+      tally.edge += 1; // 见上：CF 托管目标必须换到非 CF 出口
+      continue;
+    }
     // CF 托管站点（X 这类）：出口是 v6 的中继必然被拒（737 B 的 `IPv6` 页）。主路径靠
     // factMul 把 v6 乘成 ×40 压到队尾，补救链这里是「下一个候选」没有排序，只能显式跳过 ——
     // 7.453 线上实测补救链挑了 f=6 的 185.253.117.147，白烧一次建连与 3.5 秒首包等待。
@@ -99,7 +120,7 @@ export async function dialAnother(
     if (got.err) tally.lastErr = got.err;
   }
   logErr(
-    `no alt relay from=${failedHost || "(none)"} seen=${tally.seen} chan=${tally.chan} fam6=${tally.fam6} dial=${tally.failed}${tally.lastErr ? " err=" + tally.lastErr : ""}`,
+    `no alt relay from=${failedHost || "(none)"} seen=${tally.seen} same=${tally.same} bad=${tally.bad} edge=${tally.edge} fam6=${tally.fam6} chan=${tally.chan} dial=${tally.failed}${tally.lastErr ? " err=" + tally.lastErr : ""}`,
     tag || "",
   );
   return null;

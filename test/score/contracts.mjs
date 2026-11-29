@@ -502,9 +502,12 @@ export async function case118({ W, ok, eq, fs }) {
   ok("起搏不把探活 RTT 写进真实首字节矩（否则第一条真请求就被 CUSUM 冻结）", !/nsLatency\s*\(/.test(warmSrc));
   ok("起搏仍然记探活样本（probeSamples / tcp / tls）", /nsProbe\s*\(/.test(warmSrc));
   const fbSrc = fs.readFileSync("src/proxy/fallback.ts", "utf8");
-  ok("补救链跳过一个被污染的条目，而不是整条放弃", /checkTarget\(host, port\)\)\s*continue;/.test(fbSrc));
+  // 7.459：补救链把「扫描候选」与「真正拨号」分开计数 —— 7.458 线上盘点
+  // `seen=4 chan=0 fam6=2 dial=0` 说明四个候选全被过滤器吃掉，一次都没拨；
+  // 现在扫描上限 8、拨号上限 2（每次拨号都是一次 connect()）。
+  ok("补救链跳过一个被污染的条目，而不是整条放弃", /checkTarget\(host, port\)\)\s*\{?\s*\n?\s*tally\.bad \+= 1;/.test(fbSrc));
   ok("补救链也跳过本站点已判封锁的中继", /Prefs\.chan\(host, st\.host\) === 2/.test(fbSrc));
-  ok("补救链的候选上限仍是 4（每个都是一次 connect）", /const ALT_TRIES = 4;/.test(fbSrc));
+  ok("补救链分开限制扫描与拨号", /const ALT_SCAN = 8;/.test(fbSrc) && /const ALT_DIAL = 2;/.test(fbSrc));
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */

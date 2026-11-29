@@ -3511,7 +3511,7 @@ await views.case320({ readView, ok });
   // 7.455 线上日志 `retry another node 45.147.250.39:443 from=45.147.250.39:443`
   // 就是同一个出口被重拨（字面不等 ⇒ 旧判据 `alt === avoid` 放过）。
   ok("补救链按主机跳过刚失败的中继", fbSrc.includes('const failedHost = splitRelay(st.node || "", 443)[0];'));
-  ok("同主机候选不再重拨", fbSrc.includes("if (host && host === failedHost) continue;"));
+  ok("同主机候选不再重拨", fbSrc.includes("if (host && host === failedHost) {"));
   const attSrc = fs.readFileSync("src/proxy/attacher.ts", "utf8");
   ok("补救跳用更短的首包上限", attSrc.includes("conn.retried ? FIRST_UP_RETRY_MS : FIRST_UP_MS"));
 ok("补救跳用更短的读等待上限", attSrc.includes("conn.retried ? FIRST_BYTE_RETRY_MS : FIRST_BYTE_MS"));
@@ -3531,6 +3531,9 @@ ok("名单为空时回空串", W.rosterRelay("", null, false) === "");
 // 分不清是没候选、被过滤器全否、还是拨号全失败），且「全被否决」时仍试最不坏的一条。
 ok("补救链只有一个拨号点", (fbSrc.match(/SOCKET_DIALER\.open\(/g) || []).length === 1);
 ok("补救链认输时留下盘点", fbSrc.includes("no alt relay from="));
+// 7.459：扫描与拨号必须分开计数 —— 7.458 线上盘点 `seen=4 chan=0 fam6=2 dial=0`
+// 说明「看四个」被过滤器吃完，一次都没拨；只看拨号上限会把过滤器当成候选耗尽。
+ok("补救链的扫描与拨号分开计数", fbSrc.includes("ALT_SCAN") && fbSrc.includes("tally.failed < ALT_DIAL"));
 ok("被全部判封锁时仍试最不坏的一条", fbSrc.includes('let spare = "";') && fbSrc.includes("if (spare) {"));
 }
 
