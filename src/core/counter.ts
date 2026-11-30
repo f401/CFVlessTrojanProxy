@@ -20,6 +20,8 @@ export class Counter {
     "s5Budget",
     "s5RefillSkipped",
     "cronHbFail",
+  "hotSaved",
+  "hotSaveFail",
     "hbFail",
     "errPushFail",
     "snapWriteFail",

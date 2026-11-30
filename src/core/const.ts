@@ -96,4 +96,15 @@ export const SEED_WRITE_GAP = 90 * 60000;
  */
 export const CRON_HEART_KEY = "cron:last";
 
+/**
+ * 已验证 v4 中继的「热清单」（KV 键，值 `{ at, ips }`）。
+ *
+ * 为什么需要它：冷 isolate 的 `alive` 表要么空、要么全是族未知的名字（`seedCold` 按
+ * `SC.P_TCP` 乐观塞入）。而 `EG` 的 v4 事实要等 cron 的实名探测，冷启动那 150 毫秒
+ * 里常常什么都没有。cron 每次探测完把「确认是 v4 的中继」写进这个键，冷 isolate 读一个
+ * 不到 1 KB 的值就能直接起步，不必等 `px:pool` 那个几十 KB 的大值、也不必等探测。
+ *
+ * 只放客观事实（IP + 时间戳），没有任何成功率/延迟统计 —— 硬约束①。
+ */
+export const HOT_KEY = "px:hot";
 

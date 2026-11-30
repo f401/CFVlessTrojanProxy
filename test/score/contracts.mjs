@@ -7301,8 +7301,8 @@ export async function case290({ fs, ok, W, eq }) {
     const mid = T.biasFor("fam.test", v6, true, t0 + 2);
     ok([`[${G}] 半成功介于 1 与 40`], mid > 1 && mid < 40);
     eq([`[${G}] 半成功乘数 20.5`], mid, 20.5);
-    // 未知族不受 FAM 影响（保持探索偏置 ×2）
-    eq([`[${G}] 未知族仍 ×2`], T.biasFor("fam.test", "198.51.100.99", true, t0 + 2), 2);
+    // 未知族不受 FAM 影响（保持探索偏置 ×3，7.513 起；v6 是 40）
+    eq([`[${G}] 未知族仍 ×3`], T.biasFor("fam.test", "198.51.100.99", true, t0 + 2), 3);
     // 非 CF 站点 FAM 不介入
     eq([`[${G}] 非 CF 站点不受 FAM 影响`], T.biasFor("fam.test", v6, false, t0 + 2), 1.05);
     // 过期样本回退

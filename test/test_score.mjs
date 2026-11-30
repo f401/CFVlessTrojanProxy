@@ -4232,6 +4232,21 @@ ok("只读端点预热存活表", health512.includes("c.ctx.waitUntil(") && heal
 ok("池子条目带出口族", poolgen512.includes("f: EG.famOf("), "落盘前标注族，冷 isolate 跳过 v6 出口");
 ok("族字段进类型", /interface PoolEntry \{[^}]*f\?: number;/s.test(app512), "PoolEntry 必须有可选族字段");
 
+
+// [453] 7.513：热清单 + 探测失败剔除 + 未知族 ×3
+const constSrc513 = fs.readFileSync("src/core/const.ts", "utf8");
+const aliveSrc513 = fs.readFileSync("src/px/alive.ts", "utf8");
+const famSrc513 = fs.readFileSync("src/px/relay-family.ts", "utf8");
+const egSrc513 = fs.readFileSync("src/facts/egfacts.ts", "utf8");
+const cronSrc513 = fs.readFileSync("src/routes/cron.ts", "utf8");
+ok("热清单键定义在 core", constSrc513.includes('export const HOT_KEY = "px:hot";'), "跨路由共享的键放 core");
+ok("冷启动先吃热清单", aliveSrc513.includes("for (const ip of await hotLoad(env))"), "ensureAlive 必须先读热清单再落到种子名单");
+ok("热清单有过期与上限", aliveSrc513.includes("HOT_TTL_MS") && aliveSrc513.includes("HOT_MAX"), "过期的名字不该被当成可用中继");
+ok("热清单写失败要冒泡", aliveSrc513.includes("await kvSet(env, HOT_KEY") && !aliveSrc513.includes("return ok ? ips.length : 0"), "失败静默会让热清单停更而外面看不出来");
+ok("探测失败从中继表剔除", famSrc513.includes("NODE_MEMORY.alive.delete(key)"), "未验证的种子名字不该每次白烧 2.5 秒");
+ok("未知族乘数升到 3", egSrc513.includes("return cf ? 3 : 1;"), "已知 v4 要排在未验证名字前面，但仍保留探索");
+ok("cron 每轮写热清单", cronSrc513.includes("await hotSave(env)"), "热清单要有生产端");
+ok("热清单计数已登记", W.COUNTER.keys.includes("hotSaved") && W.COUNTER.keys.includes("hotSaveFail"), "check-wire 要求登记后才能写");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

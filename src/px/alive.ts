@@ -7,7 +7,9 @@ import { NODE_MEMORY } from "../core/node-memory";
 // 免得 cronScan 与 warm 各自去摸 `NODE_MEMORY.alive` / `COOLDOWN.rows` 的字段。
 
 import { SC } from "../core/const";
+import { HOT_KEY } from "../core/const";
 import { cnt } from "../core/counter";
+import { kvGet, kvSet } from "../store/kv";
 import { splitRelay } from "../core/relay-addr";
 import { BudgetedIO } from "../core/budgeted-io";
 import { CANDS } from "../nodes/score";
@@ -271,10 +273,57 @@ export class AliveBoard {
  */
 export async function ensureAlive(env: Env): Promise<number> {
   await SEED_STORE.read(env);
-  if (!NODE_MEMORY.alive.size) new AliveBoard().seedCold();
+  if (!NODE_MEMORY.alive.size) {
+    // 7.513：先吃「热清单」—— cron 上一轮实名探测确认为 v4 的中继。它比存活表里
+    // 那批族未知的名字值钱（选路按 ×1 而不是 ×3 探索），而且只是一个不到 1 KB 的 KV 值，
+    // 冷启动读它比等 `px:pool` 那个几十 KB 的大值或等探测便宜得多。
+    for (const ip of await hotLoad(env)) {
+      const k = ip + ":443";
+      if (!NODE_MEMORY.alive.has(k)) NODE_MEMORY.alive.set(k, { h: ip, p: 443, cc: "", ms: SC.P_TCP });
+    }
+    new AliveBoard().seedCold();
+  }
   return NODE_MEMORY.alive.size;
 }
 
+/** 热清单最多存几条：比一轮探测（6 条）多一点，留出「上一轮探到、这轮没轮到」的余量 */
+const HOT_MAX = 8;
+/** 热清单最多信多久：超过 6 小时的中继可能已经下线，宁可回落到种子名单 */
+const HOT_TTL_MS = 6 * 3600_000;
+
+/**
+ * 功能：从 KV 读「已验证 v4 中继」热清单。
+ *
+ * 读不到、格式不对、或整体过期都返回空数组 —— 这不是「失败」而是「没有热清单」，
+ * 调用方接着走原有的种子名单逻辑即可（冷启动本来就有兜底）。
+ * @param env Worker 环境
+ * @returns {Promise<string[]>} 中继 IP 列表（最近的在前）
+ */
+export async function hotLoad(env: Env): Promise<string[]> {
+  const v = (await kvGet<{ at?: number; ips?: unknown }>(env, HOT_KEY)) as { at?: number; ips?: unknown } | null;
+  if (!v || !Array.isArray(v.ips)) return [];
+  if (Date.now() - Number(v.at || 0) > HOT_TTL_MS) return [];
+  return v.ips.filter((x) => typeof x === "string" && x.includes(".")).slice(0, HOT_MAX) as string[];
+}
+
+/**
+ * 功能：把「已验证 v4 中继」写进 KV 热清单（cron 每轮一次）。
+ *
+ * 为什么是 KV 而不是 DO 事实表：这是一个可以被任意 isolate 直接使用的**客观事实**
+ * （这条中继的出口是 v4），没有统计成分；而且 cron 每 30 分钟才写一次，
+ * 免费计划每天 1000 次 KV 写完全够用（48 次/天）。
+ * 空表不写：宁可留上一份，也不要拿空清单覆盖掉还能用的旧值。
+ * @param env Worker 环境
+ * @returns {Promise<number>} 写进去的条数（0 = 没有可写的事实）
+ */
+export async function hotSave(env: Env): Promise<number> {
+  const ips = EG.v4List().slice(0, HOT_MAX);
+  if (!ips.length) return 0;
+  // 写失败让异常冒到调用方（cron 记 `hotSaveFail` + 日志）：这里吞掉就会变成
+  // 「热清单一直没更新」而外面看不出来 —— 7.479/7.504 都栽在同一类「失败静默」上。
+  await kvSet(env, HOT_KEY, { at: Date.now(), ips });
+  return ips.length;
+}
 
 /**
  * 功能：取轮换模块的对外快照。冷启动只继承「本机房」的信誉（名单只有名字）。

@@ -11,6 +11,7 @@ import { cnt } from "../core/counter";
 import { CRON_LOCK } from "../core/lock";
 import { cronScan, flushPx } from "../px/pool";
 import { RELAY_FAMILY } from "../px/relay-family";
+import { hotSave } from "../px/alive";
 import { DNS_BATCH, planRound } from "../route/budget";
 import { runTfb } from "../route/tfb";
 import { TFB } from "../facts/tfbbook";
@@ -128,6 +129,15 @@ async function cronOnce(env: Env): Promise<void> {
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }
+    // 把「已验证 v4 中继」写成一个小热清单：冷 isolate 起步时先读它（不到 1 KB），
+    // 比等 `px:pool` 那个几十 KB 的大值或等探测便宜得多；cron 每轮最多一次 KV 写（48 次/天）。
+    try {
+      const hotN = await hotSave(env);
+      if (hotN) cnt("hotSaved", hotN);
+    } catch (e) {
+      cnt("hotSaveFail");
+      logErr(`hot save: ${errMsg(e)}`);
+    }
     // 探测刚更新完事实表：顺手把「族+国家+网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
     // 放在这里而不是每个请求里，是因为它每天最多 24 次写（KV 免费额度 1000 写/天）。
     try {
@@ -211,4 +221,3 @@ async function cronOnce(env: Env): Promise<void> {
     logErr(`snap run: ${errMsg(e)}`);
   }
 }
-

@@ -151,6 +151,10 @@ export class RelayFamilyProbe {
         if (out.status !== 200 || out.bytes <= 0) {
             // 探不到不算结论：可能是中继只肯转发 CF 托管站点、也可能是握手失败，两种都不该写成任何族
             cnt("famProbeFail");
+            // 7.513：连不上的中继从存活表里摘掉。它们多是 `seedCold` 按先验乐观塞进来的名字
+            // （族未知、没验过），留在表里会让每条新连接都白烧一次 2.5 秒超时；
+            // 摘掉不影响判定表：真正死掉的中继由 `DEAD` 独立记录，下一轮扫描还能重新发现它。
+            NODE_MEMORY.alive.delete(key);
             return 0;
         }
         const fam = familyOfText(out.head);
