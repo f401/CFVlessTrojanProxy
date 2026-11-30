@@ -74,7 +74,12 @@ export class FactMerger {
         // 同等权威之间才比时间（同时刻以后到者为准，因为它在链路上更靠后）
         if (curProbed === probed && cur.at >= r.at) continue;
       }
-      const row: { f: number; at: number; pt?: number; p?: number; x?: string; q?: number; xp?: number; cc?: string } = { f: r.f, at: r.at };
+      // 换行时**保留本地已有的明细字段**：`{ f, at }` 一把重建会把 `cc`/`q`/`x`/`xp` 抹掉 ——
+      // 滚动发布期间旧 isolate 推来的行不带这些字段（7.449 之前它们还不存在），一次合并就把
+      // 新版本辛苦探测到的国家码与网络类型清空，而 `at` 更新让它看起来「更新鲜」，直到下次探测。
+      const row: { f: number; at: number; pt?: number; p?: number; x?: string; q?: number; xp?: number; cc?: string } = cur
+        ? { ...cur, f: r.f, at: r.at }
+        : { f: r.f, at: r.at };
       if (typeof r.pt === "number" && r.pt > 0) row.pt = r.pt;
       if (probed) row.p = 1;
       if (typeof r.x === "string" && r.x) row.x = r.x;

@@ -4028,6 +4028,19 @@ for (const cs of sbMatrix) {
   eq("[439] " + cs.label + "：没有悬空 tag", dangling.join(","), "");
   ok("[439] " + cs.label + "：接管流量必须放行私网", (cfg.route.rules || []).some((r) => r.ip_is_private === true && r.outbound === "direct"), JSON.stringify(cfg.route.rules));
 }
+// [440] 7.501：滚动发布期间旧 isolate 推来的行不带 `cc`/`q`/`x`，合并不得把本地明细抹掉
+const merged = { eg: {} };
+const merger = new W.FactMerger();
+const nowMs = Date.now();
+merger.merge(merged, { eg: [{ i: "203.0.113.7", f: 4, at: nowMs - 5000, pt: nowMs - 5000, p: 1, x: "203.0.113.7", q: 1, cc: "de" }] });
+eq("[440] 旧版带明细分发后落表", merged.eg["203.0.113.7"].cc, "DE");
+merger.merge(merged, { eg: [{ i: "203.0.113.7", f: 4, at: nowMs }] });
+eq("[440] 更新但缺字段的行保留国家码", merged.eg["203.0.113.7"].cc, "DE");
+eq("[440] 更新但缺字段的行保留网络类型", merged.eg["203.0.113.7"].q, 1);
+eq("[440] 时间照常前进", merged.eg["203.0.113.7"].at, nowMs);
+merger.merge(merged, { eg: [{ i: "203.0.113.7", f: 6, at: nowMs + 1000, p: 1, x: "2a06:98c0::7", q: 3, cc: "gb" }] });
+eq("[440] 探测行可以改写族与明细", merged.eg["203.0.113.7"].f, 6);
+eq("[440] 探测行的国家码同样规范化", merged.eg["203.0.113.7"].cc, "GB");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
