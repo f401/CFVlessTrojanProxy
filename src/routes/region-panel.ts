@@ -119,6 +119,53 @@ export class RegionsView {
       topN: me?.regionTopN || 3, coveredCount: cov.probed, socksCount: socks.n, socksOk: socks.ok }));
   }
 
+  /**
+   * 功能：`?data=1&from=&n=` —— 面板的紧凑数据段（客户端渲染用）。
+   *
+   * 为什么必须分段：`?format=json` 全量 1600 行序列化约 400 KB，3 并发实测 98% 被 1102 杀掉；
+   * 而一次只回 200 行（约 15 KB）既能把「浏览到最后一个节点」交给客户端连续加载，
+   * 又不会让单次调用突破 CPU 上限。字段用数组而不是对象：键名在 1600 行上要重复 15 次。
+   *
+   * 每行顺序：`[id, cc, fam, level, kind, probed, dead, dn, dat, rtt, reach, blk, proxy, vpn, alive]`
+   * - `fam` 取出口族事实（4/6/0），不是地址字面量推断的结果；
+   * - `level` 只有 `probed` 为真时才有意义，`0` 表示未测（页面必须显示「未测」）；
+   * - `reach` 1=可用 / -1=不通 / 0=未测；`blk` >1 表示封锁代价倍数。
+   *
+   * @param rows 全量展示行（已按可用度排好序）
+   * @param target 当前目标站（补延迟/成功率用）
+   * @returns 紧凑 JSON 段
+   */
+  private dataView(rows: RegionNodeRow[], target: string): Response {
+    const q = this.c.url.searchParams;
+    const from = Math.max(0, Number(q.get("from")) || 0);
+    const n = Math.min(300, Math.max(1, Number(q.get("n")) || 200));
+    const slice = decoratePanelRows(rows.slice(from, from + n), target);
+    // 用户配置：面板首次加载据此回填输入框与每区上限（与 htmlView 同一个来源）
+    const me = this.c.auth.list.find((x) => x.id === this.c.id);
+    const cfg = {
+      targetHost: String(me?.targetHost || target || ""),
+      topN: Number(me?.regionTopN || 3),
+    };
+    const body = slice.map((r) => [
+      r.key,
+      r.country,
+      r.egFamily || 0,
+      r.levelKnown ? r.level : "unknown",
+      String(r.kind),
+      r.probed ? 1 : 0,
+      r.dead ? 1 : 0,
+      r.deadCount || 0,
+      r.deadAt || 0,
+      r.rtt == null ? -1 : Math.round(r.rtt),
+      r.reach > 0 ? 1 : r.reach < 0 ? -1 : 0,
+      r.blkPenalty > 1 ? Math.round(r.blkPenalty * 10) / 10 : 1,
+      r.proxy ? 1 : 0,
+      r.vpn ? 1 : 0,
+      r.alive ? 1 : 0,
+    ]);
+    return Response.json({ total: rows.length, from, n: slice.length, cfg, rows: body });
+  }
+
   /** 功能：POST 手动探测，指定网站走 runTfb、逐节点走质量重探；@returns 结果文本或等待提示 */
   private async probe(f: FormData): Promise<Response> {
     const op = String(f.get("op") || "");
@@ -247,6 +294,8 @@ export class RegionsView {
     if (!wantJson) await ensureIsoCountries(this.c.budget);
     const target = (this.c.url.searchParams.get("site") || "").slice(0, 256);
     const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
+    // 面板走这条：分段取回紧凑数组，客户端自己分组/筛选/渲染（一次给 1600 行实测被 1102 杀掉，见下）
+    if (this.c.url.searchParams.get("data") === "1") return this.dataView(rows, target);
     if (this.c.url.searchParams.get("format") === "json") {
       // 默认只回前 200 行：全量 1600 行序列化后仍近 400KB，3 并发实测 98% 被 1102 杀掉；
       // 需要全量的调用方显式写 ?limit=0，面板走 HTML 分页不受影响。

@@ -92,6 +92,8 @@ export function buildPanelRows(): RegionNodeRow[] {
   if (!rows) {
     const alive = new AliveBoard().list();
     const seeds = seedNodes();
+    // 判死表的证据（连续失败次数、判定时间）：一次性取成 Map，逐行查表是 1600 次 O(n)
+    const deadByIp = new Map(DEAD.snap(now).map((d) => [d.i, d]));
     const keys = [...new Set([...alive.map((n) => `${n.h}:${n.p}`), ...seeds.keys(), ...POOL_MEMORY.rows.map((x) => `${x.h}:${x.p}`)])];
     // alive 上限 800，逐 key find() 是 64 万次拼接；Map 压成 O(n)。
     const liveByKey = new Map<string, (typeof alive)[number]>(alive.map((n) => [`${n.h}:${n.p}`, n]));
@@ -105,6 +107,7 @@ export function buildPanelRows(): RegionNodeRow[] {
       const detKind = det && det.q !== undefined ? EG_KINDS[det.q] : undefined;
       // 质量等级口径与 `IpKind` 一致（住宅/移动/商业 = good，机房 = normal），不能把 `IpKind` 直接塞进 `level`
       const detLevel = detKind === IpKind.Hosting ? "normal" : detKind ? "good" : undefined;
+      const deadRow = deadByIp.get(ip);
       return {
         key,
         country: String(isoCc || det?.cc || live?.cc || seedCc || "").toUpperCase(),
@@ -123,6 +126,10 @@ export function buildPanelRows(): RegionNodeRow[] {
         egFamily: EG.famOf(ip, now),
         psOk: -1,
         dead: DEAD.isDead(ip, now),
+        deadCount: deadRow ? deadRow.n : 0,
+        deadAt: deadRow ? deadRow.at : 0,
+        // 「未测」必须是独立状态：level 默认 normal 只是给模板兜底，不是结论
+        levelKnown: !!(q?.level || detLevel),
         blkPenalty: 1,
         dnsV6: -1,
       } as RegionNodeRow;

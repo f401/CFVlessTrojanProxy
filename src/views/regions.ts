@@ -21,9 +21,12 @@ export interface RegionNodeRow {
   rtt: number | null; // 目标站点延迟（毫秒，null = 没测）
   egFamily: number;   // 出口族事实 4/6/0（0=未知）
   psOk: number;       // 站点成功率 0..1，-1=无样本
-  dead: boolean;      // 是否被判死（连接层连不上）
-  blkPenalty: number; // 封锁代价倍数，1=无封锁
-  dnsV6: number;      // DNS 事实 1=有 AAAA/0=无/-1=不知道
+dead: boolean;      // 是否被判死（连接层连不上）
+blkPenalty: number; // 封锁代价倍数，1=无封锁
+dnsV6: number;      // DNS 事实 1=有 AAAA/0=无/-1=不知道
+deadCount?: number;        // 连续失败次数（黑洞行的证据，来自判死表）
+deadAt?: number;       // 判死时间戳（毫秒）；页面按「多久之前」显示
+levelKnown?: boolean; // 质量是否真有结论；false = 未测（不许显示成 normal）
 }
 
 /** 功能：把质量等级渲染成带文字徽章（不只靠颜色）；@param level 质量等级；@returns 已转义 HTML */

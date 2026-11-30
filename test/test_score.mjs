@@ -4249,6 +4249,16 @@ ok("cron 每轮写热清单", cronSrc513.includes("await hotSave(env)"), "热清
 ok("热清单计数已登记", W.COUNTER.keys.includes("hotSaved") && W.COUNTER.keys.includes("hotSaveFail"), "check-wire 要求登记后才能写");
 const dialSrc515 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
 ok("零事实时不把中继当默认（7.515 回退）", dialSrc515.includes("blindCf") === false, "7.514 实测：把快速 403 换成 8–10 秒超时，成功率反而下降");
+// [454] 面板数据契约：?data=1 分段返回紧凑数组（一次 1600 行会被 1102 杀掉）
+const rpSrc454 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const rmSrc454 = fs.readFileSync("src/route/read-models.ts", "utf8");
+ok("面板有 ?data=1 分支", rpSrc454.includes('searchParams.get("data") === "1"'), "客户端渲染必须有数据端点");
+ok("数据端点分段返回", rpSrc454.includes("rows.slice(from, from + n)"), "必须切片，不能一次给全量");
+ok("一次最多 300 行", rpSrc454.includes("Math.min(300, Math.max(1, Number(q.get(\"n\")) || 200))"), "上限要写死在服务端");
+ok("紧凑行按数组返回", rpSrc454.includes("r.egFamily || 0") && rpSrc454.includes("r.deadCount || 0"), "行用数组省键名");
+ok("未测与已测分开", rmSrc454.includes("levelKnown: !!(q?.level || detLevel)"), "未测不许写成 normal");
+ok("判死证据随行下发", rmSrc454.includes("deadCount: deadRow ? deadRow.n : 0") && rmSrc454.includes("deadAt: deadRow ? deadRow.at : 0"), "黑洞要有次数与时间");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
