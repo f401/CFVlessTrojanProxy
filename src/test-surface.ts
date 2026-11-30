@@ -134,6 +134,7 @@ export { PEND, PendingLedger, RESTORE_MAX, getSnap, kvGetStrict, nodeSnapGet, me
 export { SnapshotState, SNAP } from "./store/snapshot";
 export { doFetch, meterGet, meterRing } from "./store/meter-client";
 export { runCron } from "./routes/cron";
+export { health } from "./routes/health";
 export { ProxyipView, proxyip } from "./routes/proxyip";
 export { AdminView, admin } from "./routes/admin";
 export { SubscriptionRoutes, subscription } from "./routes/subscription";

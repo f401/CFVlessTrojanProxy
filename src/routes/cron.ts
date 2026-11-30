@@ -2,6 +2,7 @@ import { NODE_MEMORY } from "../core/node-memory";
 import { POOL_MEMORY } from "../px/pool-memory";
 import { RELAY_DEMAND } from "../core/relay-demand";
 import { eachLimit, errMsg } from "../core/util";
+import { CRON_HEART_KEY } from "../core/const";
 
 import { logErr } from "../nodes/metrics";
 import { BudgetLedger } from "../core/budget-ledger";
@@ -21,18 +22,11 @@ import { loadUsers } from "../proxy/protocol";
 import { vtLoad } from "../store/verdictsync";
 
 /**
- * cron 心跳键：值形如 `{ at, stage }`，`stage` 是 `start` / `done` / `fail`。
- * 放 KV 而不是 isolate 内存，是因为「这个 isolate 有没有跑过 cron」恰恰是外面观察不到的维度。
- */
-const CRON_HEART_KEY = "cron:last";
-
-/**
  * 定时任务（每 30 分钟）：探活候选池 → 推计量 → 落 seed → 续回并写用量快照。
  * 每轮每类最多写一次 KV，避免额度被定时任务吃掉。
  * cronBusy：Cron Triggers 偶发重投递（同事件 30 分钟内可能来两次），或者手动
  * refresh=1 和 cron 撞车；两轮 cronScan 同时跑会双写 seed、双跑探活。
- */
-export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
+ */export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
   // 闸门检查在 waitUntil 之前：忙时连任务都不排，而不是排一个立即返回的空任务。
   // 同一 isolate 内 JS 单线程，check + set 之间不会被打断。
   // 闸门是「持有时间戳 + 截止时间」：上一轮超过 CRON_STALE_MS 还没收尾就允许接管，
@@ -43,7 +37,7 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
       // 心跳：cron 是唯一没有请求方的后台路径，产出只有 KV 写入。没有这一行时，
       // 「调度没触发」与「跑挂了」与「跑完但没得做」在外面完全一样（7.467 就是靠它才可能定论 ——
       // 当时 `qual:snap` 始终不存在，而调度确实存在）。两次写/30 分钟，额度可忽略。
-      await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage: "start" }).catch(() => 0);
+      await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage: "start" }).catch(() => cnt("cronHbFail"));
       let stage = "once";
       try {
         await cronOnce(env);
@@ -54,7 +48,7 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
         logErr(`cron ${stage}: ${errMsg(e)}`);
       } finally {
         CRON_LOCK.release();
-        await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage }).catch(() => 0);
+        await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage }).catch(() => cnt("cronHbFail"));
       }
     })(),
   );

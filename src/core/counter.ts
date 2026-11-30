@@ -11,6 +11,7 @@ export class Counter {
     "cfProbeFail",
     "cfBudget",
     "snapGetFail",
+    "cronHbFail",
     "hbFail",
     "errPushFail",
     "snapWriteFail",

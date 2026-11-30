@@ -88,3 +88,12 @@ export const ALIVE_TARGET = 16;
 /** 信誉表落盘的最小间隔（全局闸门，防多 isolate 叠加写 KV） */
 export const SEED_WRITE_GAP = 90 * 60000;
 
+/**
+ * cron 心跳键：值形如 `{ at, stage }`，`stage` 是 `start` / `done` / `fail`（7.467 起写）。
+ *
+ * 放 KV 而不是 isolate 内存，是因为「这个 isolate 有没有跑过 cron」恰恰是外面观察不到的维度；
+ * 键定义在 core 而不是 `routes/cron.ts`，是因为 `/health` 也要读它（路由之间不该互相 import）。
+ */
+export const CRON_HEART_KEY = "cron:last";
+
+

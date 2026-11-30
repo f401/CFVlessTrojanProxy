@@ -3568,8 +3568,14 @@ ok("一轮探测返回试了几条与学到几条", famSrcRound.includes("Promis
 const dbgFam = fs.readFileSync("src/routes/debug.ts", "utf8");
 ok("手动入口分开回 tried 与 probed", dbgFam.includes("tried = famRound.tried") && dbgFam.includes("probed = famRound.learned"));
 ok("手动入口不再为探测去读池子", dbgFam.includes("ensurePool(c.env)") === false);
-// 7.467：cron 是唯一没有请求方的后台路径，心跳是它唯一能被外部看到的痕迹
-ok("cron 心跳键是独立常量", cronSrc.includes('const CRON_HEART_KEY = "cron:last";'));
+// 7.467：cron 是唯一没有请求方的后台路径，心跳是它唯一能被外部看到的痕迹；
+// 7.505 起定义搬到 core（`/health` 要读它 —— 写端独占常量会把读端绑回去）
+ok(
+  "cron 心跳键只有一个家",
+  fs.readFileSync("src/core/const.ts", "utf8").includes('export const CRON_HEART_KEY = "cron:last";') &&
+    cronSrc.includes('import { CRON_HEART_KEY } from "../core/const";') &&
+    !cronSrc.includes('const CRON_HEART_KEY = "cron:last";'),
+);
 ok("cron 开场与收尾都写心跳", cronSrc.split("kvSet(env, CRON_HEART_KEY").length - 1 === 2);
 ok("cron 失败也落心跳", cronSrc.includes('stage = "fail"') && cronSrc.includes("logErr(`cron ${stage}: ${errMsg(e)}`)"));
 ok("cron 记录快照写没写成", cronSrc.includes('cnt("snapQualOk")') && cronSrc.includes('cnt("snapQualSkip")'));
@@ -4098,6 +4104,36 @@ ok("读失败后只剩约 60 秒才重试", remain504 >= 50_000 && remain504 <= 
 down504 = false;
 W.QUAL_SNAP.readAt -= 61_000;
 eq("KV 恢复后不必等一小时", await W.qualSnapGet(env504), 1);
+
+// [444] 7.505：cron 心跳必须有人读，且写失败要留痕迹（否则仪表本身在撒谎）
+const constSrc505 = fs.readFileSync("src/core/const.ts", "utf8");
+const cronSrc505 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const healthSrc505 = fs.readFileSync("src/routes/health.ts", "utf8");
+ok("心跳键定义在 core", constSrc505.includes('export const CRON_HEART_KEY = "cron:last";'), "写端与读端要共用一个家");
+ok("cron 从 core 取键", cronSrc505.includes('import { CRON_HEART_KEY } from "../core/const";'), "路由之间不该互相 import");
+eq("两处心跳写失败都计数", cronSrc505.split('cnt("cronHbFail")').length - 1, 2);
+ok("健康检查读心跳", healthSrc505.includes("kvGet<{ at?: number; stage?: string }>(c.env, CRON_HEART_KEY)"), "没人读就等于没有心跳");
+ok("计数键已登记", W.COUNTER.keys.includes("cronHbFail"), "check-wire 要求先登记");
+const hb505 = await W.seal(usersEnv, { at: Date.now() - 5000, stage: "done" });
+const mkCtx505 = (get) => ({
+  request: new Request("https://x.test/health"),
+  env: { ...usersEnv, STATS: { get } },
+  ctx: { waitUntil() {}, passThroughOnException() {} },
+  url: new URL("https://x.test/health"),
+  host: "x.test",
+  seg: [],
+  first: "",
+  auth: { uuids: new Map(), trojan: new Map() },
+  pageKey: "",
+  keyOk: true,
+  cf: { colo: "TST" },
+  budget: W.BudgetedIO.unlimited(),
+});
+const body505 = await (await W.health(mkCtx505(async (k) => (k === "cron:last" ? hb505 : null)))).json();
+eq("健康检查带出心跳阶段", body505.cron && body505.cron.stage, "done");
+ok("健康检查的心跳年龄合理", body505.cron.ageMs >= 4000 && body505.cron.ageMs < 60000, `ageMs=${body505.cron.ageMs}`);
+const empty505 = await (await W.health(mkCtx505(async () => null))).json();
+eq("没有心跳时明确回 null", empty505.cron, null);
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
