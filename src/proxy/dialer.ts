@@ -92,8 +92,9 @@ export class Dialer {
     const route = await this.classify(o);
     // 判定层同答「用哪条中继」：把 IP 作为第一个候选传下去（理由见 viaRelay 的 prefer）
     const dec = pxRoute(request, host, route.cfHost, route.wantPx, SC.POLICY, o.mode, route.directBlocked);
-    let sock = dec.relay ? await this.viaRelay(o, route.cfHost, dec.ip) : null;
-    // 中转不可用或没走中转：CF 托管目标优先按 A 记录拨号（X 会直接拒 IPv6 出口）
+    const blindCf = route.cfHost && o.pxForce !== 0 && !EG.v4List().length;
+    let sock = dec.relay || blindCf ? await this.viaRelay(o, route.cfHost, dec.ip) : null;
+    // 中转不可用或没走中转：CF 托管目标优先按 A 记录拨号（X 会拒 IPv6 出口）
     if (!sock) sock = await this.direct(o, host, port, route.cfHost);
     if (!sock) throw new Error("dial returned null");
     return sock;
