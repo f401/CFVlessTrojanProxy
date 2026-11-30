@@ -3997,6 +3997,37 @@ for (const cs of clashMatrix) {
   ok("[438] " + cs.label + "：MATCH 指向已定义的组", !!match && known.has(match[1]), match ? match[1] : "no MATCH");
   eq("[438] " + cs.label + "：节点名不重复", names.length - new Set(names).size, 0);
 }
+// [439] 7.501：sing-box 配置的引用完整性（组/dns/route 引用的 tag 必须存在，否则客户端拒收整份配置）
+const sbMatrix = [
+  { label: "默认", env: { uuid: "s1", nodes: "" }, q: "" },
+  { label: "关入口", env: { uuid: "s2", nodes: "" }, q: "?e=0" },
+  { label: "带 tu", env: { uuid: "s3", nodes: "" }, q: "?tu=" + encodeURIComponent("https://p.example/health") },
+  { label: "只要 trojan", env: { uuid: "s4", nodes: "", pwd: "pw4" }, q: "?p=tj" },
+  { label: "手动节点", env: { uuid: "s5", nodes: "a.example.com:443:tls:A" }, q: "" },
+  { label: "地区", env: { uuid: "s6", nodes: "" }, q: "" },
+];
+for (const cs of sbMatrix) {
+  const txt = W.renderSingbox(cs.env, new URL("https://edge.example.com/" + cs.env.uuid + cs.q), cs.env.uuid, "edge.example.com", {}, ["HK"], undefined);
+  let cfg = null;
+  try { cfg = JSON.parse(txt); } catch (e) { cfg = null; }
+  ok("[439] " + cs.label + "：是合法 JSON", !!cfg, "parse failed");
+  if (!cfg) continue;
+  const outTags = cfg.outbounds.map((o) => o.tag);
+  const byTag = new Map(cfg.outbounds.map((o) => [o.tag, o]));
+  eq("[439] " + cs.label + "：outbound tag 不重复", outTags.length - new Set(outTags).size, 0);
+  const dangling = [];
+  for (const o of cfg.outbounds) {
+    for (const m of o.outbounds || []) if (!byTag.has(m)) dangling.push(o.tag + "→" + m);
+    if (o.type === "urltest" && !(o.outbounds || []).length) dangling.push(o.tag + "→(空)");
+  }
+  for (const s of cfg.dns.servers) if (s.detour && !byTag.has(s.detour)) dangling.push("dns:" + s.tag + "→" + s.detour);
+  const dnsTags = new Set(cfg.dns.servers.map((s) => s.tag));
+  if (!dnsTags.has(cfg.dns.final)) dangling.push("dns.final→" + cfg.dns.final);
+  if (!byTag.has(cfg.route.final)) dangling.push("route.final→" + cfg.route.final);
+  for (const r of cfg.route.rules || []) if (r.outbound && !byTag.has(r.outbound)) dangling.push("rule→" + r.outbound);
+  eq("[439] " + cs.label + "：没有悬空 tag", dangling.join(","), "");
+  ok("[439] " + cs.label + "：接管流量必须放行私网", (cfg.route.rules || []).some((r) => r.ip_is_private === true && r.outbound === "direct"), JSON.stringify(cfg.route.rules));
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
