@@ -3,6 +3,7 @@ import type { Socket } from "cloudflare:sockets";
 import type { Connection } from "./connection";
 import { SC } from "../core/const";
 import { DEAD } from "../facts/deadfacts";
+import { EG } from "../facts/egfacts";
 import { vtWin } from "../facts/verdict";
 import { vtLoad } from "../store/verdictsync";
 import { qualSnapGet } from "../store/qual-snap";
@@ -173,10 +174,14 @@ export class Dialer {
     // 冷 isolate 第一次遇到 CF 托管目标时，事实表还是空的（拉 vt 也要等往返）。
     // 这里并行读一份 KV 快照（每小时最多读一次）：它有族/国家/网络类型，没有率统计，
     // 所以即使 vt 还没回来，选路也不至于从「全部未知」开始盲挑。
-    // 7.509：`qualSnapGet` 自己已经吞掉读失败并记 `snapGetFail`（7.504），它本身不会 reject；
-    // 这里的 `.catch` 只可能在它抛意外时命中，而以前写法是 `.catch(() => 0)` —— 真命中了就把
-    // 「意外」静默丢掉。换成计数，让这条理论上不存在的分支一旦被走到就留下痕迹。
-    if (needFacts) void qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
+    // 7.511：以前是 `void qualSnapGet(env)` —— 发了不等，于是注释里那句「即使 vt 还没回来，
+    // 选路也不至于从全部未知开始盲挑」与实际相反：冷启动的第一次选路**就是**在全部未知时做的。
+    // 现在只有在一条事实都没有时才等它，且最多 150 ms（快照走机房缓存，同机房第二次起 <1 ms）。
+    if (needFacts) {
+      const load = qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
+      if (EG.snap().length) void load;
+      else await Promise.race([load, new Promise<void>((r) => setTimeout(r, 150))]);
+    }
     if (needDoh) cfHost = await this.dohCf(host, o.budget);
     if (cfHost && factLoad) {
       // DoH 判定期间事实已在后台加载，这里通常立即返回；200ms 只是兜底上限。

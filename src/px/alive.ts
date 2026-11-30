@@ -13,6 +13,7 @@ import { BudgetedIO } from "../core/budgeted-io";
 import { CANDS } from "../nodes/score";
 import { geoLabel } from "./probe";
 import { QUALITY, qualityFromIpApi } from "./regions";
+import { EG } from "../facts/egfacts";
 import { BUCKET_DEF, SEED_STORE } from "./seed";
 import { MODES } from "./const";
 
@@ -144,6 +145,13 @@ export class AliveBoard {
     // 完全同形（7.233/7.239/7.251/7.258 都是这一族）。所以把「灌进来几条」与「一条都没有」
     // 分别记下来：`seedColdFill=0` 与 `seedColdEmpty>0` 说明名单和池子都空，不是代码没跑。
     const before = NODE_MEMORY.alive.size;
+    // 7.511：先用「跨 isolate 的客观事实」起步 —— `EG` 里的 v4 中继（7.449 起由 cron 实名探测，
+    // 7.472 起还经 `qual:snap` 进 KV）。它们比种子名单里的名字值钱：族已确定，选路按 ×1 而不是
+    // 「未知 ×2 探索」，而冷启动盲挑是成功率只有 0–2/10 的主因（钉住一条 v4 中继是 4/4）。
+    for (const ip of EG.v4List().slice(0, 6)) {
+      const k = ip + ":443";
+      if (!NODE_MEMORY.alive.has(k)) NODE_MEMORY.alive.set(k, { h: ip, p: 443, cc: "", ms: SC.P_TCP });
+    }
     let src: SeedNode[] = SEED_STORE.bucket().nodes || [];
     if (!src.length) {
       // 本机房还没数据：借名单桶（cron 写的全局候选），只取名字

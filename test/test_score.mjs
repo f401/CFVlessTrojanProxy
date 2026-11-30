@@ -4213,6 +4213,14 @@ ok("锚点以 KV 真相为准", poolSrc450.includes("anchorGen = Number(v && v.p
 const empty450 = await W.commitPool({}, []);
 eq("空数组提交被拒绝", empty450.ok, false);
 eq("拒绝理由是 empty", empty450.reason, "empty");
+
+// [451] 7.511：冷启动第一跳必须等事实，且存活表要用已知 v4 起步
+const dialSrc511 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
+const aliveSrc511 = fs.readFileSync("src/px/alive.ts", "utf8");
+ok("事实为空时首跳最多等 150 ms", dialSrc511.includes("Promise.race([load, new Promise<void>((r) => setTimeout(r, 150))])"), "发了不等等于盲挑");
+ok("有事实时不阻塞", dialSrc511.includes("if (EG.snap().length) void load;"), "热路径不能白等");
+ok("存活表用 v4 事实起步", aliveSrc511.includes("for (const ip of EG.v4List().slice(0, 6))"), "族未知的名字不解决问题");
+ok("起步的条目带端口与占位延迟", aliveSrc511.includes("NODE_MEMORY.alive.set(k, { h: ip, p: 443, cc: \"\", ms: SC.P_TCP })"), "存活表条目结构要一致");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
