@@ -173,7 +173,10 @@ export class Dialer {
     // 冷 isolate 第一次遇到 CF 托管目标时，事实表还是空的（拉 vt 也要等往返）。
     // 这里并行读一份 KV 快照（每小时最多读一次）：它有族/国家/网络类型，没有率统计，
     // 所以即使 vt 还没回来，选路也不至于从「全部未知」开始盲挑。
-    if (needFacts) void qualSnapGet(env).catch(() => 0);
+    // 7.509：`qualSnapGet` 自己已经吞掉读失败并记 `snapGetFail`（7.504），它本身不会 reject；
+    // 这里的 `.catch` 只可能在它抛意外时命中，而以前写法是 `.catch(() => 0)` —— 真命中了就把
+    // 「意外」静默丢掉。换成计数，让这条理论上不存在的分支一旦被走到就留下痕迹。
+    if (needFacts) void qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
     if (needDoh) cfHost = await this.dohCf(host, o.budget);
     if (cfHost && factLoad) {
       // DoH 判定期间事实已在后台加载，这里通常立即返回；200ms 只是兜底上限。

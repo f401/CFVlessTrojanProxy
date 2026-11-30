@@ -4179,6 +4179,12 @@ ok("DNS 取号失败只丢一个查询", dns508.includes('cnt("dnsBudget")') && 
 ok("dnsBudget 计数已登记", W.COUNTER.keys.includes("dnsBudget"), "check-wire 要求登记后才能写入");
 eq("forRequest 的子请求上限是 48", W.BudgetedIO.forRequest().snapshot().caps.sub, 48);
 eq("forRequest 不给 DNS 连接额度", W.BudgetedIO.forRequest().snapshot().caps.connect, 4);
+
+// [448] 7.509：qualSnapGet 外层 catch 必须留痕（它自己从不 reject，这条分支只在意外时命中）
+const dialerSrc509 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
+ok("冷启动事实读取的兜底会留痕", dialerSrc509.includes('cnt("qualSnapThrow")'), "静默 catch 会把意外丢掉");
+ok("不再用返回 0 的空 catch", dialerSrc509.includes("qualSnapGet(env).catch(() => 0)") === false, "空 catch 无痕迹");
+ok("qualSnapThrow 已登记", W.COUNTER.keys.includes("qualSnapThrow"), "check-wire 要求登记后才能写入");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

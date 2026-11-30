@@ -16,6 +16,7 @@ export class Counter {
     "diagProbeFail",
     "diagProbeBudget",
     "dnsBudget",
+    "qualSnapThrow",
     "cronHbFail",
     "hbFail",
     "errPushFail",
