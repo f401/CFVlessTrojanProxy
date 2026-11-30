@@ -55,7 +55,7 @@ export async function case236({ debugAll, eq, W, ok }) {
   ok("[325] 取样本走站点画像并按样本数排序", body("sampleRows").includes("HOSTS.nodes.get(fam)") && body("sampleRows").includes(".sort("));
   ok("[325] 探活只传三个参数（第三个是 SNI，不是 port）", body("probeTops").includes("probeSni(a.h, a.p, host)") && !body("probeTops").includes("a.p, a.p"));
   ok("[325] 有样本就用样本、没有才用主动探测", body("pickBasis").includes("if (rows.length || !probe)") && clsSrc.includes('label: "主动探测"'));
-  ok("[325] CF 事实带 4 秒上限并写回会话缓存", body("cfFacts").includes("httpProbe(host, 4000)") && body("cfFacts").includes("CF_HTTP.cache.set("));
+  ok("[325] CF 事实带 4 秒上限、走额度账本并写回会话缓存", body("cfFacts").includes("httpProbe(host, 4000, gate)") && body("cfFacts").includes("CF_HTTP.cache.set("));
   ok("[325] 判定表只列中继通道且算剩余秒数", body("relayBlocked").includes('v.channel.startsWith("r:")') && body("relayBlocked").includes("VT_TTL_MS"));
   ok("[325] DO 封锁环读 blk2 且只在 &do=1 时读", body("doRing").includes('!== "1"') && body("doRing").includes("https://meter/vt") && body("doRing").includes("blk2"));
   const pctx = { request: new Request("https://x.test/"), url: new URL("https://x.test/" + "u/debug"), env: {}, id: "u", exec: { waitUntil() {}, passThroughOnException() {} } };

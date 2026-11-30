@@ -4157,6 +4157,14 @@ ok("装载失败计数 +1", Number(after506.vtLoadFail || 0) >= 1, `vtLoadFail=$
 W.VT_SYNC.loaded = false;
 W.VT_SYNC.coolUntil = 0;
 
+// [446] 7.507：诊断端点不许把「失败」折叠成「没有这个事实」
+const dn507 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+ok("诊断不再把解析失败当成没有 A 记录", !dn507.includes(".catch(() => [])"), "DNS 失败必须回报 dns:fail");
+ok("诊断不再把 CF 判定失败当成「不是 CF」", !dn507.includes(".catch(() => false)"), "isCfHost 失败必须回报 cf:fail");
+ok("诊断的探测走额度账本", dn507.includes("await httpProbe(host, 4000, gate)") && dn507.includes("await this.cfFacts(host, c.budget)"), "子请求必须取号");
+ok("额度耗尽如实回报 budget", dn507.includes("isBudgetExhausted(e)") && dn507.includes('probe = "budget"'), "「没额度」不能写成「站点没回」");
+ok("三个诊断计数都登记了", ["diagFactsFail", "diagProbeFail", "diagProbeBudget"].every((k) => W.COUNTER.keys.includes(k)), "失败要可见");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

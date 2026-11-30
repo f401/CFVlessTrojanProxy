@@ -12,7 +12,8 @@ import { VT, VT_TTL_MS } from "../facts/verdict";
 import { doFetch, meterRing } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
 import { HTTP80_TRANSPORT, probeTf } from "../core/transport";
-import { BudgetLedger } from "../core/budget-ledger";
+import { BudgetLedger, isBudgetExhausted } from "../core/budget-ledger";
+import { cnt } from "../core/counter";
 import { BudgetedIO } from "../core/budgeted-io";
 import { adminOnly } from "../edge/auth";
 import { SOCKET_DIALER } from "../proxy/socket-dialer";
@@ -126,7 +127,7 @@ export class DebugDiag {
     const picked = this.pickBasis(rows, probe);
     const direct = HOSTS.direct.get(fam) || { ok: 0, bad: 0, at: 0 };
     // 三段证据各自独立取：CF 托管事实（两次外部探测）、本 isolate 判定表、DO 里跨 isolate 的封锁环
-    const cfVerdict = await this.cfFacts(host);
+    const cfVerdict = await this.cfFacts(host, c.budget);
     const relayBlocked = this.relayBlocked();
     const ringBlk = await this.doRing(env, id, url, host);
     const v = diagVerdict(picked.rows, direct);
@@ -228,34 +229,49 @@ export class DebugDiag {
   }
 
   /**
-   * 功能：取这个站点的「CF 托管 + 真实状态码」事实。
+   * 功能：取这个站点的「CF 托管 + 真实状态码」事实（诊断用）。
    *
-   * Worker 自己发 HTTPS 请求时看得到状态码；走中继的 WebSocket 隧道是端到端 TLS，看不到状态行。
-   * 探到的状态码顺手写进本 isolate 的会话缓存（`CF_HTTP.cache`），后续 `cfHttpCode()` 直接用。
+   * Worker 自己发 HTTPS 请求看得到状态码；走中继的隧道是端到端 TLS，看不到状态行。
+   * 7.507：三次探测各自回报来源 —— 以前三种失败都折叠成「没有这个事实」。
    * @param host 目标站点
-   * @returns 诊断用的四元组：解析出的 IP、是否 CF 托管、状态码与机房、缓存里的值、是否算被拦
+   * @param gate 子请求额度（探测那一发要取号）
+   * @returns 站点事实，外加 `dns` / `cf` / `probe` 三态（探测多一个 `budget`）
    */
-  private async cfFacts(host: string): Promise<{
-    ips: string[];
-    cfHosted: boolean;
-    code: number;
-    colo: string;
-    cached: number;
-    blocked: boolean;
-  }> {
-    // 三次探测都带兜底：诊断不该因为 DNS 或一次 HTTP 失败就整体 5xx
-    const ips = await resolveV4All(host).catch(() => []);
-    const cfHosted = await isCfHost(host).catch(() => false);
-    const live = await httpProbe(host, 4000).catch(() => ({ code: 0, colo: "" }));
+  private async cfFacts(host: string, gate: BudgetedIO = BudgetedIO.unlimited()) {
+    let ips: string[] = [];
+    let dns: "ok" | "fail" = "ok";
+    try {
+      ips = await resolveV4All(host);
+    } catch {
+      dns = "fail";
+      cnt("diagFactsFail");
+    }
+    let cfHosted = false;
+    let cf: "ok" | "fail" = "ok";
+    try {
+      cfHosted = await isCfHost(host);
+    } catch {
+      cf = "fail";
+      cnt("diagFactsFail");
+    }
+    // 这一发是子请求：被额度挡住时如实回报 budget，而不是像以前那样写成「站点没回」
+    let live: { code: number; colo: string } = { code: 0, colo: "" };
+    let probe: "ok" | "fail" | "budget" = "ok";
+    let probeErr = "";
+    try {
+      live = await httpProbe(host, 4000, gate);
+    } catch (e) {
+      if (isBudgetExhausted(e)) {
+        probe = "budget";
+        cnt("diagProbeBudget");
+      } else {
+        probe = "fail";
+        cnt("diagProbeFail");
+      }
+      probeErr = errMsg(e).slice(0, 160);
+    }
     if (live.code) CF_HTTP.cache.set(host, { code: live.code, colo: live.colo, t: Date.now() });
-    return {
-      ips,
-      cfHosted,
-      code: live.code,
-      colo: live.colo,
-      cached: cfHttpCode(host),
-      blocked: live.code >= 400,
-    };
+    return { ips, cfHosted, code: live.code, colo: live.colo, cached: cfHttpCode(host), blocked: live.code >= 400, dns, cf, probe, probeErr };
   }
 
   /**
