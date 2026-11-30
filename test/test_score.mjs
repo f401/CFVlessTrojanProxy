@@ -4077,6 +4077,28 @@ ok("额度耗尽也落负缓存", W.CF_HTTP.cache.has(host503) === true, "否则
 ok("负缓存对读端仍是未知", W.cfHttpCode(host503) === 0, "负缓存不能把站点标成已判定");
 ok("探测结束后在途集合清空", W.CF_HTTP.flight.has(host503) === flight503, "finally 必须释放占位");
 
+// [443] 7.504：冷启动快照读失败不能伪装成「没有快照」（否则一小时失明且无痕）
+const qsSrc504 = fs.readFileSync("src/store/qual-snap.ts", "utf8");
+ok("快照读取必须用严格读取", qsSrc504.includes("kvGetStrict<EgRow[]>(env, QUAL_SNAP_KEY)"), "kvGet 会把读失败吞成 null");
+ok("读失败把闸门退回 60 秒前", qsSrc504.includes("QUAL_SNAP.readAt = now - QUAL_GAP_MS + 60_000;"), "别把节流基线推进一小时");
+ok("读失败有计数", qsSrc504.includes('cnt("snapGetFail")'), "失败必须可见");
+ok("计数键已登记", W.COUNTER.keys.includes("snapGetFail"), "check-wire 要求登记后才能写入");
+const row504 = [{ i: "198.51.100.7", f: 4, at: Date.now(), pt: Date.now(), p: 1 }];
+const knex504 = { kek: "k504" };
+const sealed504 = await W.seal(knex504, row504);
+let down504 = true;
+const env504 = { kek: "k504", STATS: { get: async () => { if (down504) throw new Error("kv down 504"); return sealed504; } } };
+W.QUAL_SNAP.readAt = 0;
+eq("读失败返回 0 行", await W.qualSnapGet(env504), 0);
+const back504 = Date.now() - W.QUAL_SNAP.readAt;
+// 闸门是「距上次读满 1 小时」；读失败后把 readAt 退回 (1 小时 − 60 秒)，
+// 所以剩下要等的只有 60 秒左右，而不是整小时。
+const remain504 = 3_600_000 - back504;
+ok("读失败后只剩约 60 秒才重试", remain504 >= 50_000 && remain504 <= 70_000, String(remain504));
+down504 = false;
+W.QUAL_SNAP.readAt -= 61_000;
+eq("KV 恢复后不必等一小时", await W.qualSnapGet(env504), 1);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

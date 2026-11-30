@@ -6,7 +6,8 @@
 // 任何成功率、延迟、样本数都不进来 —— 那些是各 isolate 自己的测量。
 import type { EgDetail, EgRow } from "../facts/egfacts";
 import { EG } from "../facts/egfacts";
-import { kvGet, kvSet } from "./kv";
+import { cnt } from "../core/counter";
+import { kvGetStrict, kvSet } from "./kv";
 
 /** 快照键：与 `usage:snap` 并列，避免和 pool/seed 的键混淆 */
 export const QUAL_SNAP_KEY = "qual:snap";
@@ -75,9 +76,12 @@ export async function qualSnapGet(env: Env): Promise<number> {
   if (!env || !env.STATS) return 0;
   const now = Date.now();
   if (now - QUAL_SNAP.readAt < QUAL_GAP_MS) return 0;
+  // 闸门先占位：并发请求不该一起打 KV（与 `markSeedDirty` 的 `stamp` 占坑同一个理由）
   QUAL_SNAP.readAt = now;
   try {
-    const rows = await kvGet<EgRow[]>(env, QUAL_SNAP_KEY);
+    // 必须用严格读取：`kvGet` 把「读失败」吞成 null，而 null 在这里的含义是
+    // 「还没有快照」—— 两者混起来，一次抖动就会被读成「本来就没有」
+    const rows = await kvGetStrict<EgRow[]>(env, QUAL_SNAP_KEY);
     if (!Array.isArray(rows)) return 0;
     let n = 0;
     for (const r of rows) {
@@ -95,6 +99,11 @@ export async function qualSnapGet(env: Env): Promise<number> {
     }
     return n;
   } catch (e) {
+    // 读失败不是「没有快照」：闸门已经推进一小时，如果不退回来，KV 恢复后这个
+    // isolate 还要再等一小时才可能拿到冷启动事实（与 7.479 的 seed 落盘同一族）。
+    // 退回 60 秒前而不是清零：既不每次请求都重试，也不把一次抖动放大成一小时失明。
+    if (QUAL_SNAP.readAt === now) QUAL_SNAP.readAt = now - QUAL_GAP_MS + 60_000;
+    cnt("snapGetFail");
     return 0;
   }
 }
