@@ -6891,10 +6891,14 @@ export async function case274({ W, eq, fs, ok }) {
     eq("[369] httpProbe 走 quota.fetch 并扣 sub", io369.snapshot().used.sub, 1);
     eq("[369] httpProbe 确实发了子请求", subCalls369, 1);
 
-    // 额度用尽的 io：第一次 fetch 即被拒，httpProbe 吞掉后返回 code 0，但账本 refused 记 1
+    // 额度用尽的 io：第一次 fetch 即被拒 —— 7.503 起 httpProbe 把它**抛给调用方**
+    // （额度耗尽是我们自己没额度，不是站点不可达；压成 0 会让上层的 catch 变成死分支）
     const ioTight369 = new W.BudgetedIO(new W.BudgetLedger("request", { sub: 0 }));
-    const probe0 = await W.httpProbe("probe369b.example.com", 1000, ioTight369);
-    eq("[369] 额度为 0 时探测返回未知", probe0.code, 0);
+    const tightErr369 = await W.httpProbe("probe369b.example.com", 1000, ioTight369).then(
+      () => null,
+      (e) => e,
+    );
+    ok("[369] 额度为 0 时探测上抛额度耗尽", tightErr369 instanceof W.BudgetExhausted, String(tightErr369 && tightErr369.message));
     eq("[369] 额度耗尽被账本记为拒绝", ioTight369.snapshot().refused.sub, 1);
     eq("[369] 额度耗尽没有真的发 fetch", subCalls369, 1);
   } finally {

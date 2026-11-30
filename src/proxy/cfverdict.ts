@@ -1,6 +1,7 @@
 import { BoundedMap } from "../core/table";
 import { CONNECT_MS } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
+import { isBudgetExhausted } from "../core/budget-ledger";
 import { httpProbe } from "./dial";
 import { cnt } from "../core/counter";
 
@@ -75,12 +76,15 @@ export function refreshCfHttp(host: string, ctx: { waitUntil(p: Promise<unknown>
         else negative(host);
         if (CF_HTTP.cache.size > 200) CF_HTTP.cache.prune(Date.now());
       })
-      .catch(() => {
-        // 探测自己抛错（额度用完 / 运行时拒绝）时也必须落负缓存：注释承诺的「探失败 20 秒
-        // 不再重试」原来只覆盖「拿到 0 状态码」这一条路径，异常路径什么都不记 ⇒ 每个连接都
-        // 再发一次探测，正是这段注释要防的事（7.501 发现）
+      .catch((e: unknown) => {
+        // 探测自己抛错时必须落负缓存：注释承诺的「探失败 20 秒不再重试」原来只覆盖
+        // 「拿到 0 状态码」这一条路径，异常路径什么都不记 ⇒ 每个连接都再发一次探测，
+        // 正是这段注释要防的事（7.501 发现）。7.503 起 `httpProbe` 只把**额度耗尽**抛上来
+        // （网络失败仍返回 0），所以这两种失败要分开计数：一个是「我们没钱了」，
+        // 一个是「这个站点探不出来」。
         negative(host);
-        cnt("cfProbeFail");
+        if (isBudgetExhausted(e)) cnt("cfBudget");
+        else cnt("cfProbeFail");
       })
       .finally(() => {
         CF_HTTP.flight.delete(host);

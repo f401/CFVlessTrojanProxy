@@ -9,6 +9,7 @@ export class Counter {
     "pendFail",
     "pendBudget",
     "cfProbeFail",
+    "cfBudget",
     "hbFail",
     "errPushFail",
     "snapWriteFail",

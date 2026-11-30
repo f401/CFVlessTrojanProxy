@@ -333,6 +333,10 @@ export async function httpProbe(host: string, ms = CONNECT_MS, quota: BudgetedIO
     return { code: r.status, colo: ray };
   // 连不上 / DNS 失败一律返回 0：调用方把 0 当「未知」，不会据此封任何通道
   } catch (e) {
+    // 额度耗尽不是「站点未知」：它是**我们自己**这一轮没有子请求可花了（免费计划 6 次），
+    // 把它压成 0 会让调用方以为站点连不上，也让「额度吃紧」永远不可见（7.503 发现：
+    // 上层 cfverdict 的 `.catch` 因此是死分支，`cfProbeFail` 恒为 0）。
+    if (isBudgetExhausted(e)) throw e;
     return { code: 0, colo: "" };
   }
 }

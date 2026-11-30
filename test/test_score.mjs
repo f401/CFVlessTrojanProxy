@@ -4057,6 +4057,26 @@ eq("[441] 在途集合已清空", W.CF_HTTP.flight.has("cf441.example"), false);
 const flightBefore441 = W.CF_HTTP.flight.size;
 W.refreshCfHttp("cf441.example", ctx441, gate441);
 eq("[441] 负缓存期内不重复探测", W.CF_HTTP.flight.size, flightBefore441);
+
+// [442] 7.503：额度耗尽不能伪装成「站点未知」（否则上层 cfverdict 的 catch 是死分支）
+const dialSrc503 = fs.readFileSync("src/proxy/dial.ts", "utf8");
+const cfSrc503 = fs.readFileSync("src/proxy/cfverdict.ts", "utf8");
+ok("额度耗尽时 httpProbe 抛出", dialSrc503.includes("if (isBudgetExhausted(e)) throw e;"), "额度耗尽不是站点不可达");
+ok("CF 探测把额度耗尽与探不到分开计数", cfSrc503.includes('if (isBudgetExhausted(e)) cnt("cfBudget");') && cfSrc503.includes('else cnt("cfProbeFail");'), "两种失败必须可区分");
+ok("配额耗尽的计数已登记", W.COUNTER.keys.includes("cfBudget"), "check-wire 要求登记后才能写入");
+const zeroGate503 = new W.BudgetedIO(new W.BudgetLedger("request", { sub: 0 }));
+const threw503 = await W.httpProbe("cf442.example", 500, zeroGate503).then(() => false, (e) => e instanceof W.BudgetExhausted);
+ok("零额度时 httpProbe 拒绝出站", threw503 === true, "带额度参数的探测必须真抛 BudgetExhausted");
+const netFail503 = await W.httpProbe("127.0.0.1", 300, W.BudgetedIO.unlimited()).then((v) => v.code, () => -1);
+ok("网络失败仍算未知", netFail503 === 0, "连不上要返回 0，不能抛给调用方");
+const host503 = "cf442.example";
+const flight503 = W.CF_HTTP.flight.has(host503);
+W.refreshCfHttp(host503, { waitUntil: (p) => void p }, zeroGate503);
+await new Promise((r) => setTimeout(r, 50));
+ok("额度耗尽也落负缓存", W.CF_HTTP.cache.has(host503) === true, "否则每个连接都会再探一次");
+ok("负缓存对读端仍是未知", W.cfHttpCode(host503) === 0, "负缓存不能把站点标成已判定");
+ok("探测结束后在途集合清空", W.CF_HTTP.flight.has(host503) === flight503, "finally 必须释放占位");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
