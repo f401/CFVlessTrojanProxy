@@ -4247,9 +4247,8 @@ ok("探测失败从中继表剔除", famSrc513.includes("NODE_MEMORY.alive.delet
 ok("未知族乘数升到 3", egSrc513.includes("return cf ? 3 : 1;"), "已知 v4 要排在未验证名字前面，但仍保留探索");
 ok("cron 每轮写热清单", cronSrc513.includes("await hotSave(env)"), "热清单要有生产端");
 ok("热清单计数已登记", W.COUNTER.keys.includes("hotSaved") && W.COUNTER.keys.includes("hotSaveFail"), "check-wire 要求登记后才能写");
-const dialSrc514 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
-ok("盲挑 CF 托管目标先试中继", dialSrc514.includes("const blindCf = route.cfHost && o.pxForce !== 0 && !EG.v4List().length;") && dialSrc514.includes("dec.relay || blindCf"), "零 v4 事实时直连等于抽签（CF 边缘半数出口是 v6）");
-ok("?px=0 仍然优先直连", dialSrc514.includes("o.pxForce !== 0"), "显式要求直连时不被覆盖");
+const dialSrc515 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
+ok("零事实时不把中继当默认（7.515 回退）", dialSrc515.includes("blindCf") === false, "7.514 实测：把快速 403 换成 8–10 秒超时，成功率反而下降");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
