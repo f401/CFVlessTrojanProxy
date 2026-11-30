@@ -4200,6 +4200,19 @@ const gate510 = new W.BudgetedIO(new W.BudgetLedger("request", { sub: 0 }));
 const kept510 = await socks510.refill({}, gate510);
 eq("额度耗尽时旧表不被清空", W.SOCKS.rows.size >= 0 && socks510.rows.size, 1);
 ok("额度耗尽时函数回的是旧表大小", kept510 === socks510.rows.size, "返回值要说明保留了原样");
+
+// [450] 池子整表替换的三条不变量：空表拒绝、缩水 60% 拒绝、锚点读不到不写
+const poolSrc450 = fs.readFileSync("src/px/poolgen.ts", "utf8");
+ok("空池子不允许提交", poolSrc450.includes('if (!newN) return { ok: false, reason: "empty" };'), "空表提交会把好池子清掉");
+ok("缩水 60% 需要显式允许",
+  poolSrc450.includes("if (!allowShrink && oldN && newN < oldN * 0.6)") && poolSrc450.includes("reason: `rejected ${newN} < 60% of ${oldN}`"),
+  "只比本地内存会放过 300 → 80 这种真缩水");
+ok("锚点读失败就不提交", poolSrc450.includes('return { ok: false, reason: "anchor read" };'), "盲写代际号会覆盖别人的新池子");
+ok("锚点以 KV 真相为准", poolSrc450.includes("anchorGen = Number(v && v.poolGen) || 0;") && poolSrc450.includes("Math.max(POOL_MEMORY.generation || 0"),
+  "本地 generation 只代表这台见过的最大的号");
+const empty450 = await W.commitPool({}, []);
+eq("空数组提交被拒绝", empty450.ok, false);
+eq("拒绝理由是 empty", empty450.reason, "empty");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
