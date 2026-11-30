@@ -134,7 +134,10 @@ async function cronOnce(env: Env): Promise<void> {
       // 先把计量 DO 已汇总的事实拉回本地：cron 每轮都是新 isolate，本内存里往往一行都没有，
       // 于是快照永远是空的（7.463 上线后线上仍是 0 行就是这个原因）。快照要发布的是
       // 「系统已知的客观事实」，不是「这一轮自己探到的」。
-      await vtLoad(env).catch(() => 0);
+      // 发布「系统已知的事实」：`vtLoad` 内部已经吞掉失败并记 `vtLoadFail`（7.506），
+      // 这里不再挂 `.catch(() => 0)` —— 那只吞得掉「vtLoad 自己抛出来的意外」，而那种情况
+      // 应该让本轮 cron 判成 fail（心跳 `cron.stage` 会显示），而不是悄悄少掉半份快照。
+      await vtLoad(env);
       const snapResult = await qualSnapWrite(env);
       // 只有 ok 才算真写了：其余三种都要在日志里看得见（7.463 之前这里是静默 catch）。
       // 计数必须写成两条字面量调用 —— 三元表达式里的键名 check-wire 扫不到（7.445 踩过）。

@@ -4135,6 +4135,28 @@ ok("健康检查的心跳年龄合理", body505.cron.ageMs >= 4000 && body505.cr
 const empty505 = await (await W.health(mkCtx505(async () => null))).json();
 eq("没有心跳时明确回 null", empty505.cron, null);
 
+// [445] 7.506：事实装载失败必须留痕（否则与「这个 isolate 还没有事实」同形）
+const vsSrc506 = fs.readFileSync("src/store/verdictsync.ts", "utf8");
+const cronSrc506 = fs.readFileSync("src/routes/cron.ts", "utf8");
+ok("装载失败记计数", vsSrc506.includes('cnt("vtLoadFail")'), "失败路径必须有痕迹");
+ok("装载计数键已登记", W.COUNTER.keys.includes("vtLoadFail"), "check-wire 要求登记后才能写入");
+ok("cron 不再吞掉装载异常", !cronSrc506.includes("vtLoad(env).catch("), "死分支要去掉，让意外抛成 cron fail");
+W.COUNTER.delta();
+W.VT_SYNC.loaded = false;
+W.VT_SYNC.coolUntil = 0;
+const env506 = { METER: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("boom", { status: 500 }) }) } };
+let threw506 = false;
+try {
+  await W.vtLoad(env506);
+} catch (e) {
+  threw506 = true;
+}
+ok("装载失败不抛出（不阻塞连接）", threw506 === false, "失败必须降级而不是打断请求");
+const after506 = W.COUNTER.delta();
+ok("装载失败计数 +1", Number(after506.vtLoadFail || 0) >= 1, `vtLoadFail=${after506.vtLoadFail}`);
+W.VT_SYNC.loaded = false;
+W.VT_SYNC.coolUntil = 0;
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

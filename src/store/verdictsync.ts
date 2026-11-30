@@ -182,6 +182,10 @@ async function vtFetch(env: Env): Promise<void> {
   } catch {
     // 读不到就当作没有事实（不阻塞连接），但记下冷却时间，60 秒后允许重试
     VT_SYNC.coolUntil = Date.now() + 60000;
+    // 7.506：失败必须留痕。成功路径有 `vtDO/egDO/psDO/…` 五个计数，失败却什么都没有 ⇒
+    // 「事实一直读不下来」与「这个 isolate 刚起来、还没有事实」在外观上完全一样（同 7.496–7.505 一族）。
+    // 计数随 `?day=1` 的日计数可见；store 层不能 import nodes 的 logErr（分层反向），所以只计数。
+    cnt("vtLoadFail");
   } finally {
     // 单飞标记必须无条件清掉：否则一次失败会让同波次的后到者永远挂在同一个已 reject 的 Promise 上。
     // （旧版本这里还顺手把「已知 v4 出口」塞进 S 供订阅渲染用，那条链路 7.483 删掉了，注释一并删掉。）
