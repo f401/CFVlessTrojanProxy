@@ -101,8 +101,9 @@ export class ProxySession {
     this.conn.debugBurn = Number(q.get("burn") || 0) || 0;
     this.conn.targetBytes = szBytes;
     this.conn.forceRelayIp = this.rxPin;
-    this.dns = new DnsLane(this.serverWS, this.conn, this.budget);
-    // 路由会话借用本会话已解好的参数与额度闸门；关连接仍由本会话执行（只有它知道客户端 socket）
+    // 7.508：DNS 预算以前是 unlimited（只计数不拒绝）⇒ dns.ts 承诺的 50 次上限从未生效，超限由平台 1101 杀掉整条隧道；
+    this.dns = new DnsLane(this.serverWS, this.conn, BudgetedIO.forRequest());
+    // 路由会话借用已解好的参数与额度闸门；关连接仍由本会话执行（只有它知道客户端 socket）
     this.router = new SessionRouter({
       env,
       request,

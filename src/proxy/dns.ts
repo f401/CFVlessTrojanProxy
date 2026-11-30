@@ -1,6 +1,7 @@
 import type { Connection } from "./connection";
 import { BudgetedIO } from "../core/budgeted-io";
 import { safeSend, timeoutSignal } from "../core/util";
+import { cnt } from "../core/counter";
 
 /** DNS over UDP 的实践上限（不切分）：单帧负载最大 4096 字节 */
 const DNS_MAX = 4096;
@@ -62,12 +63,19 @@ export async function handleDns(
     // 走额度对象而不是裸 `fetch`：一个 UDP/53 包就是一次子请求，而隧道的 DNS 是
     // 客户端想发多少就发多少的 —— 绕过账本时单条连接能把 50 次/调用的上限直接打穿
     // （平台回 1101），而 `?debug?budget=1` 还会显示「这一轮很省」。
-    const resp = await budget.fetch("https://1.1.1.1/dns-query", {
-      signal: timeoutSignal(5000),
-      method: "POST",
-      headers: { "content-type": "application/dns-message" },
-      body: dnsMsg,
-    });
+    let resp: Response;
+    try {
+      resp = await budget.fetch("https://1.1.1.1/dns-query", {
+        signal: timeoutSignal(5000),
+        method: "POST",
+        headers: { "content-type": "application/dns-message" },
+        body: dnsMsg,
+      });
+    } catch (e) {
+      // 7.508：有限账本用完时只丢这一个查询（客户端会重试），绝不让异常冒到连接泵把整条隧道带走
+      cnt("dnsBudget");
+      return;
+    }
     const ab = await resp.arrayBuffer();
     const u8 = new Uint8Array(ab);
     // DNS 响应也要计入下行：否则 UDP/53 的流量完全不计费/不进面板

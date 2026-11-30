@@ -3855,7 +3855,10 @@ const dnsSrc490 = fs.readFileSync("src/proxy/dns.ts", "utf8");
 const sesSrc490 = fs.readFileSync("src/proxy/session.ts", "utf8");
 ok("DNS 转发走额度对象", dnsSrc490.includes('budget.fetch("https://1.1.1.1/dns-query"'), "裸 fetch 会绕过子请求账本");
 ok("DNS 转发没有裸 fetch", dnsSrc490.includes('await fetch("https://1.1.1.1') === false, "客户端想发多少 DNS 就发多少");
-ok("会话把额度传进 DNS 通道", sesSrc490.includes("new DnsLane(this.serverWS, this.conn, this.budget)"), "不传就是 unlimited");
+ok("会话给 DNS 通道一个有限账本", sesSrc490.includes("new DnsLane(this.serverWS, this.conn, BudgetedIO.forRequest())"),
+  "7.508 前这里传的是 this.budget（unlimited，只计数不拒绝）⇒ dns.ts 承诺的 50 次上限从未生效");
+ok("会话不再把 unlimited 账本传给 DNS", sesSrc490.includes("new DnsLane(this.serverWS, this.conn, this.budget)") === false,
+  "unlimited 让平台 1101 成为唯一闸门，超限会杀掉整条隧道");
 const dnsLedger = new W.BudgetLedger("request", { sub: 0 });
 const dnsGate = new W.BudgetedIO(dnsLedger);
 let dnsDenied = false;
@@ -4165,6 +4168,17 @@ ok("诊断的探测走额度账本", dn507.includes("await httpProbe(host, 4000,
 ok("额度耗尽如实回报 budget", dn507.includes("isBudgetExhausted(e)") && dn507.includes('probe = "budget"'), "「没额度」不能写成「站点没回」");
 ok("三个诊断计数都登记了", ["diagFactsFail", "diagProbeFail", "diagProbeBudget"].every((k) => W.COUNTER.keys.includes(k)), "失败要可见");
 
+
+// [447] 7.508：隧道 DNS 必须有有限账本（以前是 unlimited，等于没有闸门）
+const bioSrc508 = fs.readFileSync("src/core/budgeted-io.ts", "utf8");
+const dns508 = fs.readFileSync("src/proxy/dns.ts", "utf8");
+ok("请求形态的 DNS 账本存在", bioSrc508.includes("static forRequest(): BudgetedIO") && bioSrc508.includes('new BudgetLedger("request", { sub: 48 })'),
+  "request 形态默认只给 6 次子请求，DNS 必须显式抬到 48");
+ok("DNS 取号失败只丢一个查询", dns508.includes('cnt("dnsBudget")') && dns508.includes("      return;"),
+  "异常冒到连接泵会把整条隧道带走");
+ok("dnsBudget 计数已登记", W.COUNTER.keys.includes("dnsBudget"), "check-wire 要求登记后才能写入");
+eq("forRequest 的子请求上限是 48", W.BudgetedIO.forRequest().snapshot().caps.sub, 48);
+eq("forRequest 不给 DNS 连接额度", W.BudgetedIO.forRequest().snapshot().caps.connect, 4);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
