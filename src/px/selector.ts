@@ -7,6 +7,7 @@ import { logErr } from "../nodes/metrics";
 import { timeoutSignal } from "../core/util";
 import { checkTarget } from "../core/net";
 import { BudgetedIO, socks5Open } from "../core/budgeted-io";
+import { isBudgetExhausted } from "../core/budget-ledger";
 import { cnt } from "../core/counter";
 import { PickPath } from "./pickpath";
 import { Rotation } from "./rotation";
@@ -212,6 +213,10 @@ export class SocksPool {
     const seen = new Map<string, SocksRow>();
     const now = Date.now();
     const stat: Record<string, number> = Object.create(null);
+    // 7.510：整表替换只在「至少一个源真的读成了」时发生。以前只要循环跑完就 `clear()` +
+    // 覆盖：额度在第三个源耗尽时，`seen` 只剩前两个源的部分行，面板一刷新就把上一轮验证过的
+    // 池子换成半张残表，而 `lastSrc` 里还看不出是「额度用完了」—— 与 7.503/7.508 同一族。
+    let okSrc = 0;
     for (const src of SOCKS_SOURCES) {
       let n = 0;
       try {
@@ -220,6 +225,7 @@ export class SocksPool {
           stat[src] = -r.status;
           continue;
         }
+        okSrc += 1;
         // 有的列表能到几万行：只读前 2MB，够用了，也防异常响应把 CPU 打满
         const txt = (await r.text()).slice(0, 2 * 1024 * 1024);
         for (const line of txt.split("\n")) {
@@ -236,11 +242,23 @@ export class SocksPool {
           n += 1;
           if (seen.size >= SOCKS_MAX) break;
         }
-      } catch {
+      } catch (e) {
+        // 额度耗尽不是「这个源坏了」：它是「这次刷新没配额了」。继续跑只会让后面每个源都
+        // 抛同样一个错，而且会把残表覆盖到线上池子上 —— 直接保留旧表退出。
+        if (isBudgetExhausted(e)) {
+          cnt("s5Budget");
+          return this.rows.size;
+        }
         stat[src] = -1;
+        continue;
       }
       stat[src] = n;
       if (seen.size >= SOCKS_MAX) break;
+    }
+    // 一个源都没读成（网络全挂 / 全 404）：保留旧表，别把「读不到」清成「池子是空的」
+    if (!okSrc) {
+      cnt("s5RefillSkipped");
+      return this.rows.size;
     }
     // 整表替换：上一轮的陈旧条目留着会让「可用数」虚高
     this.rows.clear();

@@ -4185,6 +4185,21 @@ const dialerSrc509 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
 ok("冷启动事实读取的兜底会留痕", dialerSrc509.includes('cnt("qualSnapThrow")'), "静默 catch 会把意外丢掉");
 ok("不再用返回 0 的空 catch", dialerSrc509.includes("qualSnapGet(env).catch(() => 0)") === false, "空 catch 无痕迹");
 ok("qualSnapThrow 已登记", W.COUNTER.keys.includes("qualSnapThrow"), "check-wire 要求登记后才能写入");
+
+// [449] 7.510：SOCKS 池刷新不能把「额度用完/源全挂」写成「池子是空的」
+const selSrc510 = fs.readFileSync("src/px/selector.ts", "utf8");
+ok("额度耗尽中止刷新并留痕", selSrc510.includes('cnt("s5Budget")') && selSrc510.includes("return this.rows.size;"),
+  "残表覆盖线上池子 + 无痕迹");
+ok("一个源都没读成时保留旧表", selSrc510.includes('cnt("s5RefillSkipped")'), "读不到 不等于 池子空");
+ok("只有读到源才计数", selSrc510.includes("okSrc += 1;"), "整表替换必须有前置条件");
+ok("s5Budget 已登记", W.COUNTER.keys.includes("s5Budget"), "check-wire 要求登记");
+ok("s5RefillSkipped 已登记", W.COUNTER.keys.includes("s5RefillSkipped"), "check-wire 要求登记");
+const socks510 = new W.SocksPool();
+socks510.rows.set("1.1.1.1:1080", { h: "1.1.1.1", port: 1080, src: "x", at: Date.now(), okAt: Date.now(), rttMs: 10, fails: 0 });
+const gate510 = new W.BudgetedIO(new W.BudgetLedger("request", { sub: 0 }));
+const kept510 = await socks510.refill({}, gate510);
+eq("额度耗尽时旧表不被清空", W.SOCKS.rows.size >= 0 && socks510.rows.size, 1);
+ok("额度耗尽时函数回的是旧表大小", kept510 === socks510.rows.size, "返回值要说明保留了原样");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

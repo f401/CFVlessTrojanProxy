@@ -17,6 +17,8 @@ export class Counter {
     "diagProbeBudget",
     "dnsBudget",
     "qualSnapThrow",
+    "s5Budget",
+    "s5RefillSkipped",
     "cronHbFail",
     "hbFail",
     "errPushFail",
