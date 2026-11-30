@@ -3958,6 +3958,45 @@ ok("错误上报失败有计数", tunSrc500.includes('cnt("errPushFail")'), "「
 ok("两个计数键都已登记", W.COUNTER.keys.includes("hbFail") && W.COUNTER.keys.includes("errPushFail"), "未登记 check-wire 会红");
 const silent500 = tunSrc500.split("\n").filter((l) => l.includes(".catch(() => {})") && !l.includes("PEND.flush"));
 eq("除 PEND.flush 外没有静默吞掉的 catch", silent500.length, 0);
+// [438] 7.501：Clash 配置的引用完整性（组里引用的名字必须真实存在，否则整份配置被客户端拒绝）
+const clashNames = (y) => { const seg = y.slice(y.indexOf("\nproxies:"), y.indexOf("\nproxy-groups:")); return [...seg.matchAll(/^ {2}- name: "([^"]+)"$/gm)].map((m) => m[1]); };
+const clashGroups = (y) => {
+  const rows = y.split("\n");
+  const out = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const head = rows[i].match(/^ {2}- name: "([^"]+)"$/);
+    if (!head) continue;
+    const members = [];
+    for (let j = i + 1; j < rows.length && !/^ {2}- name: "/.test(rows[j]); j += 1) {
+      const arr = rows[j].match(/^\s{4}proxies: \[(.*)\]$/);
+      if (arr) members.push(...[...arr[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]));
+    }
+    out.push({ name: head[1], members });
+  }
+  return out;
+};
+const clashMatrix = [
+  { label: "默认", env: { uuid: "m1", nodes: "" }, q: "" },
+  { label: "关入口", env: { uuid: "m2", nodes: "" }, q: "?e=0" },
+  { label: "关通道实测", env: { uuid: "m3", nodes: "" }, q: "?r=0" },
+  { label: "带 tu", env: { uuid: "m4", nodes: "" }, q: "?tu=" + encodeURIComponent("https://p.example/health") },
+  { label: "只要 trojan", env: { uuid: "m5", nodes: "", pwd: "pw5" }, q: "?p=tj" },
+  { label: "手动节点", env: { uuid: "m6", nodes: "a.example.com:443:tls:A" }, q: "" },
+  { label: "三项同时关", env: { uuid: "m7", nodes: "" }, q: "?e=0&r=0" },
+  { label: "入口只有 4 个", env: { uuid: "m8", nodes: "" }, q: "?ei=4" },
+];
+for (const cs of clashMatrix) {
+  const y = W.renderClash(cs.env, new URL("https://edge.example.com/" + cs.env.uuid + cs.q), cs.env.uuid, "edge.example.com", {}, ["HK"], undefined);
+  const names = clashNames(y);
+  const groups = clashGroups(y);
+  const known = new Set([...names, ...groups.map((g) => g.name), "DIRECT", "REJECT", "PASS"]);
+  const dangling = groups.flatMap((g) => g.members.filter((m) => !known.has(m)));
+  eq("[438] " + cs.label + "：组里没有悬空引用", dangling.join(","), "");
+  ok("[438] " + cs.label + "：没有空成员", groups.every((g) => g.members.every((m) => m !== "")), String(groups.length));
+  const match = y.match(/^ {2}- MATCH,(.+)$/m);
+  ok("[438] " + cs.label + "：MATCH 指向已定义的组", !!match && known.has(match[1]), match ? match[1] : "no MATCH");
+  eq("[438] " + cs.label + "：节点名不重复", names.length - new Set(names).size, 0);
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
