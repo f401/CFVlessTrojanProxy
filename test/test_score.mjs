@@ -4041,6 +4041,22 @@ eq("[440] 时间照常前进", merged.eg["203.0.113.7"].at, nowMs);
 merger.merge(merged, { eg: [{ i: "203.0.113.7", f: 6, at: nowMs + 1000, p: 1, x: "2a06:98c0::7", q: 3, cc: "gb" }] });
 eq("[440] 探测行可以改写族与明细", merged.eg["203.0.113.7"].f, 6);
 eq("[440] 探测行的国家码同样规范化", merged.eg["203.0.113.7"].cc, "GB");
+// [441] 7.501：CF 站点探测自己抛错时也必须落负缓存（注释承诺的 20 秒负缓存原来只覆盖「拿到 0 状态码」）
+const cfSrc501 = fs.readFileSync("src/proxy/cfverdict.ts", "utf8");
+ok("[441] 抛错分支落负缓存", cfSrc501.split("negative(host);").length - 1 >= 2, "then 与 catch 必须走同一个写法");
+ok("[441] 抛错分支有计数", cfSrc501.includes('cnt("cfProbeFail")'), "失败必须可见");
+ok("[441] 计数键已登记", W.COUNTER.keys.includes("cfProbeFail"), "check-wire 要求登记后才能写入");
+const gate441 = new W.BudgetedIO(new W.BudgetLedger("request", { sub: 0 }));
+const inflight441 = [];
+const ctx441 = { waitUntil: (p) => { inflight441.push(p); } };
+W.refreshCfHttp("cf441.example", ctx441, gate441);
+await Promise.all(inflight441.map((p) => p.then(() => 0, () => 0)));
+ok("[441] 探测抛错后缓存里有这个站点", W.CF_HTTP.cache.has("cf441.example"), "没有负缓存就会逐请求重试");
+eq("[441] 负缓存读出来仍是未知", W.cfHttpCode("cf441.example"), 0);
+eq("[441] 在途集合已清空", W.CF_HTTP.flight.has("cf441.example"), false);
+const flightBefore441 = W.CF_HTTP.flight.size;
+W.refreshCfHttp("cf441.example", ctx441, gate441);
+eq("[441] 负缓存期内不重复探测", W.CF_HTTP.flight.size, flightBefore441);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

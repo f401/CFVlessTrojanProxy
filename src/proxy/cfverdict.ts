@@ -2,6 +2,7 @@ import { BoundedMap } from "../core/table";
 import { CONNECT_MS } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
 import { httpProbe } from "./dial";
+import { cnt } from "../core/counter";
 
 /** 判定缓存的有效期：3 分钟 */
 const CF_HTTP_TTL = 180000;
@@ -22,7 +23,25 @@ export class CfHttpState {
 /** CF HTTP 探测在途持有者 */
 export const CF_HTTP = new CfHttpState();
 
-/** 目标站点的 HTTP 判定缓存：200 = 本出口没被按 IP 拒，403 = 被拒（必须绕中继）。0 = 未知。 */
+/**
+ * 功能：给一个站点落「刚失败」的负缓存（20 秒内不再探）。
+ *
+ * 为什么要单独一个函数：负缓存的实现是把 `t` 写成「已经过期 TTL−NEG 毫秒」——这样
+ * `cfHttpCode` 读出来仍是 0（未知），而 `refreshCfHttp` 的「还在 TTL 内就不探」会把
+ * 接下来 NEG 毫秒的请求挡掉。两处写入（拿到 0 状态码、探测自己抛错）必须是同一个写法。
+ * @param {string} host 目标主机
+ * @returns {void}
+ */
+function negative(host: string): void {
+  CF_HTTP.cache.set(host, { code: 0, colo: "", t: Date.now() - CF_HTTP_TTL + CF_HTTP_NEG });
+}
+
+
+/**
+ * 功能：读目标站点的 HTTP 判定缓存。
+ * @param {string} host 目标主机
+ * @returns {number} 200 = 本出口没被按 IP 拒；403 = 被拒（必须绕中继）；0 = 未知或已过期
+ */
 export function cfHttpCode(host: string): number {
   const c = CF_HTTP.cache.get(host);
   return c && Date.now() - c.t < CF_HTTP_TTL ? c.code : 0;
@@ -52,10 +71,17 @@ export function refreshCfHttp(host: string, ctx: { waitUntil(p: Promise<unknown>
     httpProbe(host, CONNECT_MS, quota)
       .then((v) => {
         // 先写负缓存再覆盖：拿到状态码时正缓存覆盖它
-        CF_HTTP.cache.set(host, { code: v.code, colo: v.colo, t: v.code ? Date.now() : Date.now() - CF_HTTP_TTL + CF_HTTP_NEG });
+        if (v.code) CF_HTTP.cache.set(host, { code: v.code, colo: v.colo, t: Date.now() });
+        else negative(host);
         if (CF_HTTP.cache.size > 200) CF_HTTP.cache.prune(Date.now());
       })
-      .catch(() => {})
+      .catch(() => {
+        // 探测自己抛错（额度用完 / 运行时拒绝）时也必须落负缓存：注释承诺的「探失败 20 秒
+        // 不再重试」原来只覆盖「拿到 0 状态码」这一条路径，异常路径什么都不记 ⇒ 每个连接都
+        // 再发一次探测，正是这段注释要防的事（7.501 发现）
+        negative(host);
+        cnt("cfProbeFail");
+      })
       .finally(() => {
         CF_HTTP.flight.delete(host);
       }),
