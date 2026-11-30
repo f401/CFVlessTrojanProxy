@@ -4221,6 +4221,17 @@ ok("事实为空时首跳最多等 150 ms", dialSrc511.includes("Promise.race([l
 ok("有事实时不阻塞", dialSrc511.includes("if (EG.snap().length) void load;"), "热路径不能白等");
 ok("存活表用 v4 事实起步", aliveSrc511.includes("for (const ip of EG.v4List().slice(0, 6))"), "族未知的名字不解决问题");
 ok("起步的条目带端口与占位延迟", aliveSrc511.includes("NODE_MEMORY.alive.set(k, { h: ip, p: 443, cc: \"\", ms: SC.P_TCP })"), "存活表条目结构要一致");
+
+// [452] 7.512：冷启动三件事（首跳等 ps 事实 / 只读端点预热 / 池子条目带族）
+const dialer512 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
+const health512 = fs.readFileSync("src/routes/health.ts", "utf8");
+const poolgen512 = fs.readFileSync("src/px/poolgen.ts", "utf8");
+const app512 = fs.readFileSync("types/app.d.ts", "utf8");
+ok("首跳也等站点画像", dialer512.includes("if (factLoad) await Promise.race([factLoad,"), "冷启动首跳不能只等 KV 快照");
+ok("只读端点预热存活表", health512.includes("c.ctx.waitUntil(") && health512.includes("RELAY_FAMILY.round(c.env, c.budget)"), "health 命中时顺手把存活表与族探出来");
+ok("池子条目带出口族", poolgen512.includes("f: EG.famOf("), "落盘前标注族，冷 isolate 跳过 v6 出口");
+ok("族字段进类型", /interface PoolEntry \{[^}]*f\?: number;/s.test(app512), "PoolEntry 必须有可选族字段");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

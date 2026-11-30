@@ -333,6 +333,9 @@ interface PoolEntry {
   src?: string;
   /** 池子源里跟行写的国家码（如 `1.2.3.4:443#JP`），客观事实、可随 seed 传播 */
   cc?: string;
+
+  /** 出口地址族：0 未知、4 IPv4、6 IPv6（来自 cron 实名探测，属客观事实） */
+  f?: number;
 }
 
 /** RTT 学习表里的一条（按入口标签聚合） */

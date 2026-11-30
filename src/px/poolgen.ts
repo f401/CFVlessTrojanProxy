@@ -5,6 +5,7 @@ import { errMsg } from "../core/util";
 
 import { logErr } from "../nodes/metrics";
 import { NodeStatsTable } from "../nodes/score";
+import { EG } from "../facts/egfacts";
 import { kvGetStrict, kvGetStrictCached, kvSet } from "../store/index";
 import { PX_TTL, SEED_KEY } from "./const";
 import { POOL_MAX } from "./probe";
@@ -51,7 +52,8 @@ export async function ensurePool(env: Env) {
  */
 export async function commitPool(env: Env, fresh: PoolEntry[], allowShrink = false) {
   // 路由手动 refill 可能把多个源的合并结果直接传进来；落 KV/进内存前统一截断
-  fresh = fresh.slice(0, POOL_MAX);
+  // 7.512：落盘前把「出口族」写进条目 —— 冷 isolate 读池子时不必再探一遍就能跳过 v6 出口
+  fresh = fresh.slice(0, POOL_MAX).map((row) => ({ ...row, f: EG.famOf(String(row.h || "")) }));
   const newN = fresh.length;
   if (!newN) return { ok: false, reason: "empty" };
   // 代际号是跨 isolate 的锚点，而本地的 POOL_MEMORY.generation 只代表「这台见过的最大的号」，

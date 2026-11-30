@@ -181,6 +181,10 @@ export class Dialer {
       const load = qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
       if (EG.snap().length) void load;
       else await Promise.race([load, new Promise<void>((r) => setTimeout(r, 150))]);
+      // 7.512：站点画像（ps 表，含「这站最近经哪条中继成功」）放在计量 DO 里。
+      // 冷 isolate 的首跳以前只等 KV 快照、不等它，于是「首跳挑谁」只能靠族事实猜；
+      // 两条都最多等到 200 ms，拿不到就按原逻辑走。
+      if (factLoad) await Promise.race([factLoad, new Promise<void>((r) => setTimeout(r, 200))]);
     }
     if (needDoh) cfHost = await this.dohCf(host, o.budget);
     if (cfHost && factLoad) {
