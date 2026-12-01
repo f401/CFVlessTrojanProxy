@@ -83,6 +83,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    rows.length = 0;
    rows.push(...all);
    update();
+   redrawCountries();
    toast('已加载 ' + rows.length + ' 个节点');
   } catch (e) {
    toast('加载失败，请检查网络后重试（' + (e && e.message ? e.message : e) + '）');
