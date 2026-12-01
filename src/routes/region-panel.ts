@@ -181,6 +181,21 @@ export class RegionsView {
       const r = await SOCKS.verify(this.c.budget);
       return new Response(`公共代理：共 ${SOCKS.snap().n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}`);
     }
+    // 「测连通」：只回答「这个站点现在能不能打开、是不是被 ban」，不做批量探测（批量请走 op=probe）
+    if (op === "sitecheck") {
+      const site = String(f.get("site") || "").trim().slice(0, 256);
+      if (!site) return new Response("请先填写要检查的网站", { status: 400 });
+      const resp = await runTfb({ env: this.c.env }, site, 1, "", 3);
+      const out = (await resp.json().catch(() => ({}))) as {
+        verdict?: string;
+        probed?: number;
+        okN?: number;
+        rows?: Array<{ relay: string; ok?: boolean; status?: number; err?: string }>;
+      };
+      const rows = (out.rows || []).slice(0, 4).map((r) => `${r.relay === "direct" ? "直连" : r.relay}：${r.ok ? "HTTP " + r.status : r.err || "失败"}`);
+      return new Response(`检查 ${site}：${out.verdict || "?"} ${out.okN ?? 0}/${out.probed ?? 0}\n` + rows.join("\n"));
+    }
+
     // 指定网站探测：复用 /debug?tfb 的同一实现，结果行会写进 CONN_OBS 供面板显示延迟
     if (op === "probe") {
       const site = String(f.get("site") || "").trim().slice(0, 256);

@@ -16,9 +16,8 @@
 .lnkbtn:hover{border-color:var(--pri);color:var(--pri)}
 
 /* 7.519：配置条固定 3 列；探测行整行横排（之前 5 个字段挤 4 列，探测块被压成一竖条） */
-.config{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px}
-.config .field.wide{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.config .field.wide label{flex:0 0 auto;margin:0}
-.config .field.wide input{flex:0 1 220px;width:auto}
-.config .field.wide .hint{flex:1 0 100%;margin-top:2px}
-.config .field.cap{grid-column:auto}
+.probecard{padding:16px 18px;display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;align-items:end}
+.probecard .field{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.probecard .field input{flex:1 1 180px;width:auto}
+.probecard .hint{grid-column:1 / -1;margin:0}
+@media(max-width:560px){.probecard{grid-template-columns:1fr;padding:13px}}

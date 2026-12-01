@@ -161,6 +161,19 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    return false;
   }
  }
+ /** 「测连通」= 问一次「这个站点现在能不能打开 / 是不是被 ban」，不是批量探测。 */
+ async function checkSiteNow(site){
+  if (!site) { toast('请先在「指定网站探测」里填站点'); return; }
+  const body = new URLSearchParams({ op: 'sitecheck', site });
+  try {
+   const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+   const text = (await resp.text()).trim();
+   const first = text.split('\n')[0] || ('HTTP ' + resp.status);
+   toast(resp.ok ? first : '检查失败：' + first);
+  } catch (e) {
+   toast('检查失败，请检查网络后重试（' + (e && e.message ? e.message : e) + '）');
+  }
+ }
  /** 补选本区：补到「每区上限」，跳过黑洞与已选（重复点击幂等）。 */
  function pickGroup(cc){const cap=Math.max(0,Number($('#topN').value)||0);const group=rows.filter(r=>r.cc===cc&&!r.hole);const have=group.filter(r=>r.saved).length;let room=Math.max(0,cap-have);for(const r of group){if(!room)break;if(r.saved)continue;r.saved=true;room--;}update();}
  /** 取消本区保存勾选。 */
@@ -184,7 +197,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    const nodes = (picked.length ? picked : rows.filter(r => !r.hole).slice(0, 12)).map(r => r.id).join(',');
    postProbe({ site, nodes });
   } else if (b.dataset.act === 'check-site') {
-   postProbe({ site, nodes: '' });
+   checkSiteNow(site);
   }
  });
  $('#jsonBtn').onclick = () => {
