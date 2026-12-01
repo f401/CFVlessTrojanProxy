@@ -168,6 +168,14 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  document.addEventListener('click', e => {
   const g = e.target.closest('[data-pick],[data-cancel]');
   if (g) { if (g.dataset.pick) pickGroup(g.dataset.pick); else cancelGroup(g.dataset.cancel); return; }
+  // 分段筛选：模板里的 chip 只有 data-f，7.520 之前没人接这个点击 ⇒ 筛选一度是装饰品
+  const f = e.target.closest('[data-f]');
+  if (f) {
+   filter = f.dataset.f || 'all';
+   for (const el of document.querySelectorAll('[data-f]')) el.classList.toggle('active', el === f);
+   render();
+   return;
+  }
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const site = ($('#probeSite') && $('#probeSite').value.trim()) || $('#targetHost').value.trim();
