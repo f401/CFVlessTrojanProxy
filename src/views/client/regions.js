@@ -3,23 +3,28 @@
 'use strict';
 // 草稿有效期：本地缓存站点/上限/勾选，30 分钟后失效，避免长期陈旧配置
 const DRAFT_TTL = 1800000;
+/** 空国家码的内部键：不能写空串，否则与「全部地区」的 data-cc 冲突 */
+const UNKNOWN = '__unknown';
 const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加坡'],['GB','英国'],['CA','加拿大'],['NL','荷兰'],['FR','法国'],['AU','澳大利亚'],['KR','韩国'],['BR','巴西'],['IN','印度'],['HK','香港'],['TW','台湾'],['MO','澳门'],['CN','中国'],['RU','俄罗斯'],['UA','乌克兰'],['PL','波兰'],['CZ','捷克'],['SK','斯洛伐克'],['HU','匈牙利'],['RO','罗马尼亚'],['BG','保加利亚'],['GR','希腊'],['TR','土耳其'],['IT','意大利'],['ES','西班牙'],['PT','葡萄牙'],['CH','瑞士'],['AT','奥地利'],['BE','比利时'],['LU','卢森堡'],['IE','爱尔兰'],['DK','丹麦'],['SE','瑞典'],['NO','挪威'],['FI','芬兰'],['IS','冰岛'],['EE','爱沙尼亚'],['LV','拉脱维亚'],['LT','立陶宛'],['BY','白俄罗斯'],['MD','摩尔多瓦'],['RS','塞尔维亚'],['HR','克罗地亚'],['SI','斯洛文尼亚'],['BA','波黑'],['MK','北马其顿'],['AL','阿尔巴尼亚'],['MT','马耳他'],['CY','塞浦路斯'],['IL','以色列'],['AE','阿联酋'],['SA','沙特'],['QA','卡塔尔'],['KW','科威特'],['BH','巴林'],['OM','阿曼'],['JO','约旦'],['LB','黎巴嫩'],['IQ','伊拉克'],['IR','伊朗'],['PK','巴基斯坦'],['BD','孟加拉'],['LK','斯里兰卡'],['NP','尼泊尔'],['TH','泰国'],['VN','越南'],['MY','马来西亚'],['ID','印尼'],['PH','菲律宾'],['KH','柬埔寨'],['MM','缅甸'],['MN','蒙古'],['KZ','哈萨克斯坦'],['UZ','乌兹别克'],['ZA','南非'],['EG','埃及'],['NG','尼日利亚'],['KE','肯尼亚'],['MA','摩洛哥'],['TN','突尼斯'],['DZ','阿尔及利亚'],['GH','加纳'],['ET','埃塞俄比亚'],['MX','墨西哥'],['AR','阿根廷'],['CL','智利'],['CO','哥伦比亚'],['PE','秘鲁'],['VE','委内瑞拉'],['EC','厄瓜多尔'],['UY','乌拉圭'],['NZ','新西兰'],['FJ','斐济'],['GU','关岛'],['PR','波多黎各']];
  const rows=[];
  const countriesByCode=new Map(countries);let filter='all',region='',lockedOrder=false,probeTimer=null;
  const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!region||r.cc===region)&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
+ const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!region||(r.cc||UNKNOWN)===region)&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
  function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.reach==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
  function counts(list){const probed=list.filter(r=>r.quality!=='未测').length;return `${list.length} 节点　·　v4 ${list.filter(r=>r.family===4).length}　·　已探测 ${probed}　·　黑洞 ${list.filter(r=>r.hole).length}　·　已保存 ${list.filter(r=>r.saved).length}`;}
- function render(){const list=shown(),by=new Map();for(const r of list){if(!by.has(r.cc))by.set(r.cc,[]);by.get(r.cc).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
-  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':'未知'}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${cc}</span><span class="gtitle">${esc(country)} · ${cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button data-pick="${cc}">补选本区至每区上限</button><button data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
+ function render(){const list=shown(),by=new Map();for(const r of list){const key=r.cc||UNKNOWN;if(!by.has(key))by.set(key,[]);by.get(key).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
+  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':'未知'}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${cc===UNKNOWN?"—":cc}</span><span class="gtitle">${cc===UNKNOWN?"未知地区":esc(country)+" · "+cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button data-pick="${cc}">补选本区至每区上限</button><button data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个完整地区组`;
  }
  function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
  function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2500);}
  function redrawCountries(){
-  const countsBy=new Map(countries.map(([cc])=>[cc,rows.filter(r=>r.cc===cc).length]));
+  const countsBy=new Map(countries.map(([cc])=>[cc,rows.filter(r=>(r.cc||UNKNOWN)===cc).length]));
+  const unknownCount=rows.filter(r=>!r.cc).length;
   // 只把「当前结果里真有节点」的国家放进框：没有节点的国家点进去必然是空表，等于给用户挖坑
   const visible=countries.filter(([cc])=>countsBy.get(cc)>0);
+  // 空国家码（实测占绝大多数）单独一格，否则整批节点挤进一个假分组
+  if(unknownCount) visible.push([UNKNOWN,'未知地区']);
   $('#ccbar').innerHTML=`<button class="country ${!region?'active':''}" data-cc="">全部地区</button>`+visible.map(([cc,name])=>`<button class="country ${region===cc?'active':''}" data-cc="${cc}">${name} ${countsBy.get(cc)}</button>`).join('');
 }
  redrawCountries();update();
@@ -39,8 +44,8 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
   const rtt = Number(at(F.rtt, 'ms'));
   return {
    id: String(at(F.id, 'id') || ''),
-   cc: String(at(F.cc, 'cc') || 'ZZ'),
-   country: (countriesByCode.get(String(at(F.cc, 'cc') || '')) || String(at(F.cc, 'cc') || '未知地区')),
+   cc: String(at(F.cc, 'cc') || ''),
+   country: (countriesByCode.get(String(at(F.cc, 'cc') || '')) || (String(at(F.cc, 'cc') || '') || '未知地区')),
    family: fam,
    kind: KIND_TEXT[kindRaw] || (kindRaw === 'unknown' || !kindRaw ? '未知' : kindRaw),
    quality: lvl === 'good' ? '良好' : lvl === 'normal' ? '一般' : lvl === 'bad' ? '风险' : '未测',
@@ -181,9 +186,9 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
   }
  }
  /** 补选本区：补到「每区上限」，跳过黑洞与已选（重复点击幂等）。 */
- function pickGroup(cc){const cap=Math.max(0,Number($('#topN').value)||0);const group=rows.filter(r=>r.cc===cc&&!r.hole);const have=group.filter(r=>r.saved).length;let room=Math.max(0,cap-have);for(const r of group){if(!room)break;if(r.saved)continue;r.saved=true;room--;}update();}
+ function pickGroup(cc){const cap=Math.max(0,Number($('#topN').value)||0);const group=rows.filter(r=>(r.cc||UNKNOWN)===cc&&!r.hole);const have=group.filter(r=>r.saved).length;let room=Math.max(0,cap-have);for(const r of group){if(!room)break;if(r.saved)continue;r.saved=true;room--;}update();}
  /** 取消本区保存勾选。 */
- function cancelGroup(cc){for(const r of rows){if(r.cc===cc&&r.saved)r.saved=false;}update();}
+ function cancelGroup(cc){for(const r of rows){if((r.cc||UNKNOWN)===cc&&r.saved)r.saved=false;}update();}
  document.addEventListener('click', e => {
   const g = e.target.closest('[data-pick],[data-cancel]');
   if (g) { if (g.dataset.pick) pickGroup(g.dataset.pick); else cancelGroup(g.dataset.cancel); return; }
