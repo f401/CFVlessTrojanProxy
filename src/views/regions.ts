@@ -200,7 +200,9 @@ export function renderRegionsPage(input: RegionsPageInput): string {
     ["regions", selected, visibleCountries], ["pinnedNodes", pinned, visibleNodes],
   ] as const) {
     for (const value of values) {
-      if (!visible.has(value)) preserved.push(`<input type="hidden" name="${name}" value="${escapeHtml(value)}">`);
+      // 新页面的行由客户端渲染：服务端一律发隐藏输入，否则 JS 保存时先前的选择会丢
+      void visible;
+      preserved.push(`<input type="hidden" name="${name}" value="${escapeHtml(value)}">`);
     }
   }
   // 所有表单、分页和 JSON 链接使用同一个构造器，避免 pageKey 在跳转时丢失。
@@ -219,6 +221,10 @@ export function renderRegionsPage(input: RegionsPageInput): string {
     backLink: escapeHtml("/" + encodeURIComponent(input.userId) + (input.pageKey ? "?k=" + encodeURIComponent(input.pageKey) : "")),
     postAction: escapeHtml(link({})),
     siteValue: escapeHtml(input.target),
+    // 「当前目标站」输入框（表单字段名 targetHost）与「指定网站探测」用同一个值
+    targetHostValue: escapeHtml(input.target),
+    // 旧模板的「已选地区汇总」占位：新界面由客户端渲染勾选状态，服务端只留空串兜底
+    selRegions: "",
     topNValue: String(input.topN),
     // 全量浏览按钮要显示真实总数（服务端分页只渲染一页，客户端按 ?data=1 分段取回）
     dataTotal: String(input.total),
@@ -227,7 +233,7 @@ export function renderRegionsPage(input: RegionsPageInput): string {
     nextHref: escapeHtml(link({ page: String(input.page + 1), ...siteParams })),
     hasPrev: input.page > 1 ? "1" : "",
     hasNext: input.page < input.pages ? "1" : "",
-    groupsHtml: renderRegionGroups(input.rows, selected, pinned, !!input.target),
+    groupsHtml: renderRegionGroups(input.rows, selected, pinned, !!input.target).replaceAll('name="pinnedNodes"', 'name="pinnedFallback"'),
     preservedSelection: preserved.join(""),
     s5Text: escapeHtml(`通用出口（公共 SOCKS5）：${input.socksCount} 条 · 已验证 ${input.socksOk} 条`),
   });

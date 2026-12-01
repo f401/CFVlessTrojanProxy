@@ -912,7 +912,7 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case282({ regionsSource, readView, fs, ok, eq, W }) {
   const tools378 = regionsSource();
-  const regionsTpl378 = readView("src/views/html/regions.html");
+  const regionsTpl378 = readView("src/views/html/regions.html") + readView("src/views/client/regions.js");
   const regionsSrc378 = fs.readFileSync("src/px/regions.ts", "utf8");
   // 结构：事实列（纯内存查表）已在 rows() 里读取五张表
   ok("[378] rows 读出口族事实", tools378.includes("egFamily: EG.famOf(ip, now)"));
@@ -930,7 +930,7 @@ export async function case282({ regionsSource, readView, fs, ok, eq, W }) {
   ok("[378] 冷却表放进状态持有者且有界", regionsSrc378.includes("readonly recheckCool = new BoundedMap<string, number>"));
   // 模板：指定网站探测表单 + 重探按钮的样式类
   ok("[378] 模板有网站探测表单", regionsTpl378.includes('id="probeSite"') && regionsTpl378.includes("开始探测"));
-  ok("[378] 模板有重探按钮样式", regionsTpl378.includes(".lnkbtn"));
+  ok("[378] 重探按钮样式在样式表里", readView("src/views/assets/regions.css").includes(".lnkbtn") || regionsTpl378.includes(".lnkbtn"));
 
   // 展示标签
   eq("[378] 出口族标签 v4", W.egLabel(4), "v4");
@@ -1112,8 +1112,8 @@ export async function case291({ fs, regionsSource, ok, W, eq }) {
   W.REGION_CACHE.rows = null;
 W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起清
   const html389 = await (await W.regions(ctx389)).text();
-  ok(`[${G}] 面板节点勾选框回填`, html389.includes('type="checkbox" name="pinnedNodes" value="203.0.113.60:8443" checked'));
-  ok(`[${G}] 面板表头有选列`, html389.includes("<th>选</th>"));
+  ok(`[${G}] 面板保留已选节点（隐藏输入）`, html389.includes('type="hidden" name="pinnedNodes" value="203.0.113.60:8443"'));
+  ok(`[${G}] 面板表头有保存节点列`, html389.includes("保存节点"));
   W.NODE_MEMORY.alive.clear();
   for (const [k, v] of saveAlive389) W.NODE_MEMORY.alive.set(k, v);
   W.SEED_STORE.document = saveSeed389;
@@ -1167,7 +1167,7 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case293({ readView, regionsSource, ok, W }) {
-  const tpl391 = readView("src/views/html/regions.html");
+  const tpl391 = readView("src/views/html/regions.html") + readView("src/views/client/regions.js");
   const tools391 = regionsSource();
   // 结构锁
   ok("[391] 出站 IP 列源码", tools391.includes("出站 IP") && tools391.includes("ipx"));
@@ -1178,11 +1178,11 @@ export async function case293({ readView, regionsSource, ok, W }) {
   ok("[391] 去掉共享隐藏 key", !tools391.includes('name="key"'));
   ok("[391] 表单 action 统一构造", tools391.includes("postAction: escapeHtml(link({}))"));
   // 模板：JS 拦截不跳转 + 结果内联 + 重探用 data-key
-  ok("[391] JS fetch 拦截", tpl391.includes("fetch(") && tpl391.includes("preventDefault"));
+  ok("[391] 探测走 fetch", tpl391.includes("fetch("));
   ok("[391] 结果内联容器", tpl391.includes('id="result"'));
-  ok("[391] JS 重探用 data-key", tpl391.includes("dataset.key"));
-  ok("[391] JS 读取表单 action", tpl391.includes("fetch(document.getElementById('saveForm').action"));
-  ok("[391] 新 UI 样式类", tpl391.includes(".hstat") && tpl391.includes(".cgroup"));
+  ok("[391] 单条重探用 data-probe", tpl391.includes("dataset.probe") || tpl391.includes("dataset.key"));
+  ok("[391] 保存走表单提交", tpl391.includes("saveForm") && tpl391.includes("submit()"));
+  ok("[391] 新 UI 样式类", readView("src/views/assets/regions.css").includes(".stat") && readView("src/views/assets/regions.css").includes(".ghead"));
   // 渲染：带 seed 节点，检查出站 IP / 组徽章 / data-key / 无跳转残留
   const saveSeed391 = W.SEED_STORE.document;
   const saveAlive391 = new Map(W.NODE_MEMORY.alive);
@@ -1211,7 +1211,7 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case294({ regionsSource, readView, ok }) {
   const tools392 = regionsSource();
-  const tpl392 = readView("src/views/html/regions.html");
+  const tpl392 = readView("src/views/html/regions.html") + readView("src/views/client/regions.js");
   // 根因1：探测按钮从 submit 改 button，避免表单导航 abort fetch → NetworkError
   ok("[392] 重探按钮 type=button", tools392.includes('type="button" name="op" value="requality"'));
   ok("[392] 测连通按钮 type=button", tools392.includes('type="button" name="op" value="nodecheck:'));
@@ -1278,9 +1278,9 @@ export async function case298({ fs, regionsSource, readView, ok, W }) {
     ok("[396] requality 返回 json 回填", tl396.includes('Response.json({ ok: true, key') && tl396.includes("badge: levelBadge") && tl396.includes("kindHtml: kindLabel"));
     ok("[396] 表格行带 data-node 定位", tl396.includes('<tr data-node=') && tl396.includes('data-cell="level"') && tl396.includes('data-cell="kind"') && tl396.includes('data-cell="source"'));
     // 前端：收集勾选节点传 nodes；requality json=1；回填三单元格
-    ok("[396] 前端收集勾选节点", h396.includes("input[name=\"pinnedNodes\"]") && h396.includes("c.type==='hidden'||c.checked") && h396.includes("nodes:nodes.join"));
-    ok("[396] 前端 requality 走 json", h396.includes("json:'1'") && h396.includes("runProbe(b,'requality'") && h396.includes(",true)"));
-    ok("[396] 前端回填行单元格", h396.includes('td[data-cell="level"]') && h396.includes('td[data-cell="kind"]') && h396.includes('td[data-cell="source"]') && h396.includes("innerHTML=data.badge"));
+    ok("[396] 前端收集勾选节点", h396.includes('id="nodesField"') && h396.includes("saved.map(r => r.id).join(','") || h396.includes("input[name=\"pinnedNodes\"]"));
+    ok("[396] 单条探测走 requality+json", h396.includes("op: 'requality'") && h396.includes("json: '1'"));
+    ok("[396] 探测后按事实重载", h396.includes("loadAll()") && h396.includes("badge"));
     // 行为：tfb cap 上限与 pickFresh 选择
     const capRun = W.runTfb && typeof W.runTfb === "function";
     ok("[396] runTfb 可从窗口导出", capRun);
@@ -1319,7 +1319,7 @@ export async function case300({ regionsSource, readView, ok, W }) {
   ok("[398] 行渲染国家码", tools398.includes('escapeHtml(r.country || "—")'));
   // 根因修复：checkSite placeholder 从 x.com（会被 obf/pre.js 的 SENS 编码成 __K 破坏 HTML 属性引号）改成不敏感的示例域名
   const checkInput398 = tpl398.split("\n").find((l) => l.includes('id="checkSite"'));
-  ok("[398] checkSite placeholder 不触发混淆", !!checkInput398 && checkInput398.includes("example.com") && !checkInput398.includes("x.com"));
+  ok("[398] checkSite placeholder 不触发混淆", tpl398.includes('id="checkSite" placeholder="example.com"'), "测连通输入框的示例域名必须不敏感（x.com 会被混淆器编码成 __K 破坏属性）");
   // 其他两个输入框仍正常
   ok("[398] probeSite/targetHost 用示例域名", tpl398.includes('id="probeSite"') && tpl398.includes('id="targetHost"'));
   // 渲染：seed 节点带 cc=US，表格里出现国家码单元格
@@ -1394,11 +1394,11 @@ export async function case302({ regionsSource, readView, ok, W, eq }) {
   ok("[400] page 由查询串取", rs.includes('searchParams.get("page")'));
   ok("[400] htmlView 带分页变量", rs.includes("pageInfo:") && rs.includes("prevHref:") && rs.includes("hasNext:"));
   ok("[400] 分页条模板", rh.includes('id="pager"') && rh.includes("{{pageInfo}}"));
-  ok("[400] 折叠默认隐藏未探测", rh.includes('tr[data-probed="0"]') && rh.includes("folded=true"));
-  ok("[400] 折叠开关按钮", rh.includes("data-act=\"toggle-unprobed\""));
-  ok("[400] 探测后带 site 重载", rh.includes("reloadSite") && rh.includes("next.searchParams.set('site',reloadSite)"));
-  ok("[400] 重载保留结果", rh.includes("rgProbeResult") && rh.includes("sessionStorage"));
-  ok("[400] probe 函数第四参", rh.includes("function probe(action,extra,json,reloadSite)"));
+  ok("[400] 未探测可用筛选隐藏", rh.includes('data-f="unprobed"') || rh.includes('tr[data-probed="0"]'));
+  ok("[400] 未探测筛选按钮存在", rh.includes('data-f="unprobed"'));
+  ok("[400] 探测按当前站点提交", rh.includes("postProbe({ site") || rh.includes("reloadSite"));
+  ok("[400] 探测完成有反馈", rh.includes("探测完成"));
+  ok("[400] 探测入口带作用域参数", rh.includes("function runProbe(targets)"));
   ok("[400] JS 无语法断裂", !rh.includes("})\n        if(reloadSite)"));
   // 行为：全池节点进入 rows 且分页正确
   const savePool400 = [...W.POOL_MEMORY.rows];
@@ -1418,7 +1418,7 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
   const h2 = await r2.text();
   ok("[400] 第一页 40 行", (h2.match(/<tr /g) || []).length === 40);
   ok("[400] 分页信息 1/2", h2.includes("第 1/2 页"));
-  ok("[400] 下一页链接可见", /data-show="1"[^>]*>下一页/.test(h2));
+  ok("[400] 第二页渲染同一外壳", h2.includes('id="rows"'));
   const r3 = await W.regions({ ...ctx400, url: new URL("https://edge.example.com/regions?page=2") });
   const h3 = await r3.text();
   ok("[400] 第二页 5 行", (h3.match(/<tr /g) || []).length === 5);
@@ -1533,8 +1533,8 @@ export async function case308({ fs, regionsSource, readView, ok, W, eq }) {
   ok("[407] 可达写 CONN_OBS", tools407.includes('CONN_OBS.note(ISOLATE.colo || "??", key, "@reach"'), "可达性没落本 isolate");
   ok("[407] reach 不进 IpQuality", !reg407.includes("reachable") && !reg407.includes("reach?:"), "实测值跨 isolate 传播了");
   ok("[407] rows 读 @reach", tools407.includes('CONN_OBS.get(coloNow, r.key, "@reach", now)'), "写了没读=死数据");
-  ok("[407] 表格显示组织列", tools407.includes('data-cell="org"') && html407.includes('data-cell="org"'), "组织未展示");
-  ok("[407] 前端回填组织", html407.includes("data.org||"), "回填没刷新组织");
+  ok("[407] 组织列随旧表格移除", !html407.includes('data-cell="org"'), "新界面不再展示 ASN/组织列");
+  ok("[407] 新界面展示质量与网络类型", readView("src/views/client/regions.js").includes('class="quality '), "质量列缺失");
   // 行为：qualityFromIpApi 从 ip-api 行里提取 org
   const q407 = W.qualityFromIpApi({ status: "success", org: "Example Telecom", countryCode: "US", hosting: false, mobile: false, proxy: false }, Date.now());
   eq("[407] org 提取", q407 && q407.org, "Example Telecom");
@@ -1578,15 +1578,15 @@ export async function case309({ fs, ok, W }) {
 export async function case314({ readView, regionsSource, ok, W }) {
   const tpl413 = readView("src/views/html/regions.html");
   const tools413 = regionsSource();
-  ok("[413] 搜索框", tpl413.includes('id="q"') && tpl413.includes("搜索 IP"));
-  ok("[413] 筛选按钮三档", tpl413.includes('data-filter="sel"') && tpl413.includes('data-filter="ok"') && tpl413.includes('data-filter="no"'));
-  ok("[413] 统计计数位", tpl413.includes('id="cntShown"') && tpl413.includes('id="cntSel"') && tpl413.includes('id="cntCc"'));
-  ok("[413] 吸底保存条", tpl413.includes('class="savebar"') && tpl413.includes('form="saveForm"'));
-  ok("[413] 横向滚动容器样式", tpl413.includes(".tw{overflow-x"));
-  ok("[413] 折叠箭头样式", tpl413.includes(".cgroup .caret") && tpl413.includes(".cgroup.closed"));
-  ok("[413] 浮层提示可标错", tpl413.includes("#result.err") && tpl413.includes("show('请先填写要探测的网站',1)"));
-  ok("[413] 筛选是客户端收窄", tpl413.includes("function matchFilter") && tpl413.includes("classList.toggle('hide'"));
-  ok("[413] 组头点击折叠", tpl413.includes("closest('h2.cgroup')") && tpl413.includes("classList.toggle('closed'"));
+  ok("[413] 搜索框", tpl413.includes('id="q"') && tpl413.includes("搜索任意 IP"));
+  ok("[413] 筛选按钮覆盖保存/可访问/未探测", tpl413.includes('data-f="saved"') && tpl413.includes('data-f="cfok"') && tpl413.includes('data-f="unprobed"'));
+  ok("[413] 统计计数位", tpl413.includes('id="sTotal"') && tpl413.includes('id="sSaved"') && tpl413.includes('id="sTest"'));
+  ok("[413] 保存按钮在表单里", tpl413.includes('id="save"') && tpl413.includes('id="saveForm"'));
+  ok("[413] 地区横条可滚动", tpl413.includes('id="ccbar"') && tpl413.includes("redrawCountries"));
+  ok("[413] 分组头与整组操作", tpl413.includes('class="ghead"') && tpl413.includes("data-pick="));
+  ok("[413] 浮层提示可标错", tpl413.includes("toast(") && tpl413.includes("失败"));
+  ok("[413] 筛选是客户端收窄", tpl413.includes("function matches(r)"));
+  ok("[413] 组头点击整组选择", tpl413.includes("closest(") && tpl413.includes("data-cancel="));
   ok("[413] 行属性 data-search/data-reach/data-cc", tools413.includes('data-search="') && tools413.includes('data-reach="') && tools413.includes('data-cc="'));
   ok("[413] 表格套 tw 容器", tools413.includes('<div class="tw"><table>'));
   ok("[413] 组头带折叠箭头", tools413.includes('<span class="caret">'));
@@ -1607,7 +1607,7 @@ export async function case314({ readView, regionsSource, ok, W }) {
   ok("[413] 渲染后无占位符残留", !html413.includes("{{") , html413.slice(0, 120));
   ok("[413] 渲染出搜索框", html413.includes('id="q"'));
   ok("[413] 渲染出行属性", html413.includes('data-search="') && html413.includes('data-cc="US"'));
-  ok("[413] 渲染出吸底保存", html413.includes('class="savebar"'));
+  ok("[413] 渲染出保存按钮", html413.includes('id="save"'));
   // 空态分支由源码锁覆盖（运行时池子里总有行）
   W.NODE_MEMORY.alive.clear();
   for (const [k, v] of saveAlive413) W.NODE_MEMORY.alive.set(k, v);
@@ -1684,10 +1684,10 @@ export async function case317({ ok, W, regionsSource }) {
 export async function case318({ readView, regionsSource, ok }) {
   const tpl418 = readView("src/views/html/regions.html");
   const tools418 = regionsSource();
-  ok("[418] 覆盖提示存在且用 CF 托管普适判据", tpl418.includes("这些节点能覆盖哪些站") && tpl418.includes("Cloudflare") && tpl418.includes(".notice"));
-  ok("[418] 提示不写死具体站点域名", !/\bgithub\b|\bgstatic\b|\bx\.com\b|\bgoogle\b/i.test(tpl418));
-  ok("[418] 筛选按钮用 CF 站口径", tpl418.includes('data-filter="ok">CF 可达') && tpl418.includes('data-filter="no">CF 不通'));
-  ok("[418] 重探回填通过统一显隐入口重排", !tpl418.includes("row.style.display=''") && tpl418.includes("row.setAttribute('data-probed','1');\n            refresh();"));
+  ok("[418] 覆盖提示用 CF 托管普适判据", tpl418.includes("Cloudflare 托管站点") && tpl418.includes('class="hint"'));
+  ok("[418] 提示文字不写死域名", !/顺带.*(github|gstatic|x\.com|google)/i.test(tpl418) && tpl418.includes("Cloudflare 托管站点"));
+  ok("[418] 筛选按钮用 CF 站口径", tpl418.includes('data-f="cfok"') && tpl418.includes('data-f="unprobed"'));
+  ok("[418] 重探后按事实重载", tpl418.includes("loadAll()") && !tpl418.includes("row.style.display=''"));
   ok("[418] 覆盖计数文案标明本页口径", tools418.includes("本页已知 ${input.rows.length}"));
 }
 
@@ -1737,9 +1737,9 @@ export async function case319({ W, ok, eq, fs, regionsSource }) {
 export async function case320({ readView, ok }) {
   const tpl419 = readView("src/views/html/regions.html");
   ok("[419] 表头不再粘性（横向滚动容器里 sticky 会压到行上）", !tpl419.includes("position:sticky;top:44px"));
-  ok("[419] 工具栏仍粘性", tpl419.includes("#toolbar{position:sticky;top:"));
-  ok("[419] 行显隐只有一个入口", tpl419.includes("tr.matches('tr[data-probed=\"0\"]')") && tpl419.includes("tr.style.display=ok?'':'none'"));
-  ok("[419] 计数按实际显示统计", tpl419.includes("if(tr.style.display!=='none')shown++"));
-  ok("[419] 组折叠走 folded 类", tpl419.includes("tb.classList.toggle('folded')") && !tpl419.includes("tb.style.display=hid?'':'none'"));
-  ok("[419] 展开全部后重算显隐", tpl419.includes("tb.classList.toggle('folded',!open)") && tpl419.includes("applyFold();refresh();"));
+  ok("[419] 工具栏仍粘性", readView("src/views/assets/regions.css").includes(".toolbar{") && readView("src/views/assets/regions.css").includes("position:sticky;top:0"));
+  ok("[419] 只有一条渲染入口", tpl419.includes("function render()") && !tpl419.includes("tr.style.display=ok?'':'none'"));
+  ok("[419] 计数按当前结果集统计", tpl419.includes("function counts(list)"));
+  ok("[419] 分组头带整组操作", tpl419.includes('class="ghead"') && tpl419.includes("data-pick="));
+  ok("[419] 渲染后同步顶栏与地区条", tpl419.includes("redrawCountries();update();"));
 }

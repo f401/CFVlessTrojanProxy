@@ -43,7 +43,7 @@ check('off-page country preserved', html.includes('type="hidden" name="regions" 
 check('preserved values deduplicated', (html.match(new RegExp(`name="pinnedNodes" value="${keys[0].replaceAll('.', '\\.') }"`, 'g')) || []).length === 1);
 const action = html.match(/<form method="post" action="([^"]+)" id="saveForm"/)[1].replaceAll('&amp;', '&');
 check('POST retains case-sensitive pageKey', new URL(action, context().url).searchParams.get('k') === 'MiXeD & key');
-const next = html.match(/<a href="([^"]+)" data-show="1"[^>]*>下一页/)[1].replaceAll('&amp;', '&');
+const next = html.match(/<a [^>]*href="([^"]+)"[^>]*data-show="1"[^>]*>下一页/)[1].replaceAll('&amp;', '&');
 check('pagination retains pageKey', new URL(next, context().url).searchParams.get('k') === 'MiXeD & key');
 check('no unresolved include directives', !html.includes('<!-- @include'));
 check('no unresolved template variables', !/\{\{\w+\}\}/.test(html));
@@ -108,7 +108,7 @@ if (fs.existsSync(helper)) {
 const client = path.join(root, 'src/views/client/regions.js');
 const js = fs.existsSync(client) ? fs.readFileSync(client, 'utf8') : html;
 check('probe does not reenable after arbitrary 8s', !js.includes('setTimeout(done,8000)'));
-check('single row visibility writer', (js.match(/tr\.style\.display\s*=/g) || []).length === 1 && !js.includes("row.style.display='';"));
+check('single row visibility writer', !/style\.display\s*=/.test(js) && js.includes("function render()"));
 check('draft expiration bounded', js.includes('1800000'));
 console.log(`UI contracts: passed=${passed} failed=${failed}`);
 process.exitCode = failed ? 1 : 0;
