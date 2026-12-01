@@ -7,9 +7,13 @@ const DRAFT_TTL = 1800000;
 const UNKNOWN = '__unknown';
 const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加坡'],['GB','英国'],['CA','加拿大'],['NL','荷兰'],['FR','法国'],['AU','澳大利亚'],['KR','韩国'],['BR','巴西'],['IN','印度'],['HK','香港'],['TW','台湾'],['MO','澳门'],['CN','中国'],['RU','俄罗斯'],['UA','乌克兰'],['PL','波兰'],['CZ','捷克'],['SK','斯洛伐克'],['HU','匈牙利'],['RO','罗马尼亚'],['BG','保加利亚'],['GR','希腊'],['TR','土耳其'],['IT','意大利'],['ES','西班牙'],['PT','葡萄牙'],['CH','瑞士'],['AT','奥地利'],['BE','比利时'],['LU','卢森堡'],['IE','爱尔兰'],['DK','丹麦'],['SE','瑞典'],['NO','挪威'],['FI','芬兰'],['IS','冰岛'],['EE','爱沙尼亚'],['LV','拉脱维亚'],['LT','立陶宛'],['BY','白俄罗斯'],['MD','摩尔多瓦'],['RS','塞尔维亚'],['HR','克罗地亚'],['SI','斯洛文尼亚'],['BA','波黑'],['MK','北马其顿'],['AL','阿尔巴尼亚'],['MT','马耳他'],['CY','塞浦路斯'],['IL','以色列'],['AE','阿联酋'],['SA','沙特'],['QA','卡塔尔'],['KW','科威特'],['BH','巴林'],['OM','阿曼'],['JO','约旦'],['LB','黎巴嫩'],['IQ','伊拉克'],['IR','伊朗'],['PK','巴基斯坦'],['BD','孟加拉'],['LK','斯里兰卡'],['NP','尼泊尔'],['TH','泰国'],['VN','越南'],['MY','马来西亚'],['ID','印尼'],['PH','菲律宾'],['KH','柬埔寨'],['MM','缅甸'],['MN','蒙古'],['KZ','哈萨克斯坦'],['UZ','乌兹别克'],['ZA','南非'],['EG','埃及'],['NG','尼日利亚'],['KE','肯尼亚'],['MA','摩洛哥'],['TN','突尼斯'],['DZ','阿尔及利亚'],['GH','加纳'],['ET','埃塞俄比亚'],['MX','墨西哥'],['AR','阿根廷'],['CL','智利'],['CO','哥伦比亚'],['PE','秘鲁'],['VE','委内瑞拉'],['EC','厄瓜多尔'],['UY','乌拉圭'],['NZ','新西兰'],['FJ','斐济'],['GU','关岛'],['PR','波多黎各']];
  const rows=[];
- const countriesByCode=new Map(countries);let filter='all',region='',lockedOrder=false,probeTimer=null;
+ /** 探测结果的浏览器副本：probe 只写当前 isolate 内存表，刷新落到别的 isolate 就丢，这里留 30 分钟 */
+ const PROBE_CACHE_KEY='regionsProbeCache';
+ const countriesByCode=new Map(countries);let filter='all',lockedOrder=false,probeTimer=null;
+ // 地区多选：空集合 = 全部地区；点 chip 切换成员，点「全部地区」清空
+ const regionSel=new Set();
  const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!region||(r.cc||UNKNOWN)===region)&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
+ const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!regionSel.size||regionSel.has(r.cc||UNKNOWN))&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
  function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.reach==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
  function counts(list){const probed=list.filter(r=>r.quality!=='未测').length;return `${list.length} 节点　·　v4 ${list.filter(r=>r.family===4).length}　·　已探测 ${probed}　·　黑洞 ${list.filter(r=>r.hole).length}　·　已保存 ${list.filter(r=>r.saved).length}`;}
  function render(){const list=shown(),by=new Map();for(const r of list){const key=r.cc||UNKNOWN;if(!by.has(key))by.set(key,[]);by.get(key).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
@@ -18,14 +22,40 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  }
  function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
  function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2500);}
+ /** 把浏览器留住的探测结果合并回行（只补「服务端这条 isolate 不知道」的事实列）。 */
+ function applyProbeCache(){
+  try {
+   const cache = JSON.parse(localStorage.getItem(PROBE_CACHE_KEY) || '{}');
+   const now = Date.now();
+   for (const r of rows) {
+    const e = cache[r.id];
+    if (!e || now - (e.at || 0) > DRAFT_TTL) continue;
+    if (r.quality === '未测' && e.quality && e.quality !== '未测') { r.quality = e.quality; r.family = e.family || r.family; }
+    if (r.ms === null && typeof e.ms === 'number') r.ms = e.ms;
+    if (r.reach === '未测' && e.reach && e.reach !== '未测') r.reach = e.reach;
+   }
+  } catch (e) { /* 本地缓存坏掉不影响页面 */ }
+ }
+ /** 把这一轮已知的事实列写进浏览器副本（30 分钟过期，和草稿同一个寿命）。 */
+ function saveProbeCache(){
+  try {
+   const cache = JSON.parse(localStorage.getItem(PROBE_CACHE_KEY) || '{}');
+   const now = Date.now();
+   for (const r of rows) {
+    if (r.quality === '未测' && r.ms === null && r.reach === '未测') continue;
+    cache[r.id] = { quality: r.quality, family: r.family, ms: r.ms, reach: r.reach, at: now };
+   }
+   localStorage.setItem(PROBE_CACHE_KEY, JSON.stringify(cache));
+  } catch (e) { /* 配额满/隐私模式：只能少一份副本 */ }
+ }
  function redrawCountries(){
   const countsBy=new Map(countries.map(([cc])=>[cc,rows.filter(r=>(r.cc||UNKNOWN)===cc).length]));
   const unknownCount=rows.filter(r=>!r.cc).length;
   // 只把「当前结果里真有节点」的国家放进框：没有节点的国家点进去必然是空表，等于给用户挖坑
   const visible=countries.filter(([cc])=>countsBy.get(cc)>0);
   // 空国家码（实测占绝大多数）单独一格，否则整批节点挤进一个假分组
-  if(unknownCount) visible.push([UNKNOWN,'未知地区']);
-  $('#ccbar').innerHTML=`<button class="country ${!region?'active':''}" data-cc="">全部地区</button>`+visible.map(([cc,name])=>`<button class="country ${region===cc?'active':''}" data-cc="${cc}">${name} ${countsBy.get(cc)}</button>`).join('');
+  if(unknownCount){countsBy.set(UNKNOWN,unknownCount);visible.push([UNKNOWN,'未知地区']);}
+  $('#ccbar').innerHTML=`<button class="country ${!regionSel.size?'active':''}" data-cc="">全部地区</button>`+visible.map(([cc,name])=>`<button class="country ${regionSel.has(cc)?'active':''}" data-cc="${cc}">${name} ${countsBy.get(cc)}</button>`).join('');
 }
  redrawCountries();update();
  function escSafe(v){return esc(v == null ? '' : v);}
@@ -87,6 +117,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    }
    rows.length = 0;
    rows.push(...all);
+   applyProbeCache();
    update();
    redrawCountries();
    toast('已加载 ' + rows.length + ' 个节点');
@@ -123,7 +154,8 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
     probeTimer = null;
     const stable = [...before].every(([id, v]) => { const x = rows.find(a => a.id === id); return !x || (x.saved === v[0] && x.test === v[1]); });
     $('#probeProgress').textContent = '已完成 ' + list.length + ' / ' + list.length;
-    toast(stable ? '探测完成：' + list.length + ' 个；选择状态保持不变' : '探测完成');
+    saveProbeCache();
+   toast(stable ? '探测完成：' + list.length + ' 个；选择状态保持不变' : '探测完成');
     loadAll();
    }
   }, 40);
@@ -190,6 +222,15 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  /** 取消本区保存勾选。 */
  function cancelGroup(cc){for(const r of rows){if((r.cc||UNKNOWN)===cc&&r.saved)r.saved=false;}update();}
  document.addEventListener('click', e => {
+  // 地区多选：点 chip 切换成员；「全部地区」清空。7.519 换新界面时漏了这个处理器
+  const chip = e.target.closest('[data-cc]');
+  if (chip) {
+   const cc = chip.dataset.cc || '';
+   if (!cc) regionSel.clear();
+   else if (regionSel.has(cc)) regionSel.delete(cc);
+   else regionSel.add(cc);
+   redrawCountries(); render(); return;
+  }
   const g = e.target.closest('[data-pick],[data-cancel]');
   if (g) { if (g.dataset.pick) pickGroup(g.dataset.pick); else cancelGroup(g.dataset.cancel); return; }
   // 分段筛选：模板里的 chip 只有 data-f，7.520 之前没人接这个点击 ⇒ 筛选一度是装饰品
