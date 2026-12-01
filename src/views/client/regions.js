@@ -16,7 +16,12 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  }
  function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
  function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2500);}
- function redrawCountries(){const countsBy=new Map(countries.map(([cc])=>[cc,rows.filter(r=>r.cc===cc).length]));$('#ccbar').innerHTML=`<button class="country ${!region?'active':''}" data-cc="">全部地区</button>`+countries.map(([cc,name])=>`<button class="country ${region===cc?'active':''}" data-cc="${cc}">${name} ${countsBy.get(cc)}</button>`).join('');}
+ function redrawCountries(){
+  const countsBy=new Map(countries.map(([cc])=>[cc,rows.filter(r=>r.cc===cc).length]));
+  // 只把「当前结果里真有节点」的国家放进框：没有节点的国家点进去必然是空表，等于给用户挖坑
+  const visible=countries.filter(([cc])=>countsBy.get(cc)>0);
+  $('#ccbar').innerHTML=`<button class="country ${!region?'active':''}" data-cc="">全部地区</button>`+visible.map(([cc,name])=>`<button class="country ${region===cc?'active':''}" data-cc="${cc}">${name} ${countsBy.get(cc)}</button>`).join('');
+}
  redrawCountries();update();
  function escSafe(v){return esc(v == null ? '' : v);}
  // 紧凑行 → 工作台行：与 ?data=1 的数组顺序一一对应（改顺序必须同步 region-panel.ts 的 dataView）

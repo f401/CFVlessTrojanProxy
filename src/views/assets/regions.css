@@ -16,3 +16,18 @@
 @media(max-width:560px){.probecard{grid-template-columns:1fr;padding:13px}}
 .legacy[hidden]{display:none}
 #saveState{font-size:11px;color:var(--muted)}
+
+/* 深色主题：预览稿只有浅色，这里按同一组令牌给一套深色值（含 prefers-color-scheme 与手动 data-theme） */
+@media (prefers-color-scheme:dark){
+  :root{color-scheme:dark;--ink:#e7ebf3;--muted:#98a2b3;--line:#2a3242;--paper:#141922;--wash:#0f131a;--blue:#7c9bff;--blue-soft:#1e2740;--green:#57c9a3;--red:#e58b83;--amber:#dfb061;--shadow:0 8px 28px #00000066}
+  body{background:var(--wash);color:var(--ink)}
+  .card,.probecard{background:var(--paper);border-color:var(--line)}
+  .field input,.field select,.search{background:#1a2130;color:var(--ink);border-color:var(--line)}
+  .ghead{background:#1a2130;border-bottom-color:#242c3c}
+  .tablehead{background:#171d29;color:var(--muted)}
+  .row{border-top-color:#222a38}
+  .stat,.pill,.tag,.filter{color:var(--ink)}
+  .filter.active{background:var(--blue-soft);color:#bcd0ff}
+  .savebar{background:#171d29;border-top-color:var(--line)}
+  .footer,.hint,.agg,.sub,.muted{color:var(--muted)}
+}
