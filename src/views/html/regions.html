@@ -58,6 +58,21 @@
 
 <form method="post" action="{{postAction}}" id="saveForm">
   <div id="preservedSelection">{{preservedSelection}}</div>
+  <div class="card" id="allPanel" data-total="{{dataTotal}}">
+    <h2>全量浏览 <small class="mu">一次拉完全部节点并按国家分组，可整组勾选</small></h2>
+    <div class="bar">
+      <button type="button" id="loadAll">加载全部 {{dataTotal}} 条</button>
+      <span class="mu" id="loadProgress" role="status">未加载</span>
+      <button type="button" class="chip on" data-all-filter="all">全部</button>
+      <button type="button" class="chip" data-all-filter="sel">已选</button>
+      <button type="button" class="chip" data-all-filter="v4">已知 v4</button>
+      <button type="button" class="chip" data-all-filter="dead">黑洞</button>
+      <button type="button" class="chip" data-all-filter="unprobed">未探测</button>
+      <button type="button" class="chip" data-all-filter="cfok">CF 可访问</button>
+      <button type="button" class="chip" data-all-act="probe-sel">测试已选</button>
+    </div>
+    <div id="allRows" hidden></div>
+  </div>
   <div class="card">
     <h2>保存条件</h2>
     <div class="bar">

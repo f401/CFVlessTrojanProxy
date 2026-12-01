@@ -205,3 +205,304 @@
     }
   });
 })();
+// 全量浏览：分页视图之外的一条独立渲染路径。
+// 为什么另起一条：服务端分页一次只给 40 行（一次给 1600 行实测 3 并发 98% 被 1102 杀掉），
+// 而「按国家批量挑节点」必须能看到全量；这里按 ?data=1 每段 200 行连续取回，只在客户端分组。
+(function () {
+  var panel = document.getElementById('allPanel');
+  if (!panel) return;
+  var rowsBox = document.getElementById('allRows');
+  var loadBtn = document.getElementById('loadAll');
+  var progress = document.getElementById('loadProgress');
+  var form = document.getElementById('saveForm');
+  var total = Number(panel.getAttribute('data-total') || 0);
+  var base = form && form.getAttribute('action') || location.pathname;
+  var rows = [];
+  var loaded = false;
+  var filter = 'all';
+  // 行字段顺序由服务端定（?data=1）：见 region-panel.ts 的 dataView
+  var F = { id: 0, cc: 1, fam: 2, level: 3, kind: 4, probed: 5, dead: 6, deadN: 7, deadAt: 8, rtt: 9, reach: 10, blk: 11, proxy: 12, vpn: 13, alive: 14 };
+
+  /** 拼一个元素：只用 textContent 写文本，避免把节点名当 HTML 解。 */
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  /** 已选集合：勾选框的 value 就是 host:port（与保存表单同名，保存逻辑原样复用）。 */
+  function selected() {
+    var out = {};
+    form.querySelectorAll('input[name="pinnedNodes"]').forEach(function (input) {
+      if (input.type === 'hidden' || input.checked) out[input.value] = true;
+    });
+    return out;
+  }
+
+  /** 质量档位：未测必须与「一般」分开显示，否则用户以为已经测过。 */
+  function qualityCell(row) {
+    if (!row[F.level] || row[F.level] === 'unknown') return el('span', 'pill unk', '未测');
+    return wrapPill(row[F.level] === 'good' ? 'pill ok' : 'pill warn', row[F.level], row[F.kind]);
+  }
+
+  /** 质量徽标：档位 + 类型（住宅/移动/商业/机房），类型缺失就只显示档位。 */
+  function wrapPill(cls, level, kind) {
+    var wrap = el('span');
+    var zh = level === 'good' ? '好' : '一般';
+    wrap.appendChild(el('span', cls, zh));
+    if (kind && kind !== 'unknown') wrap.appendChild(el('span', 'mu', ' ' + kind));
+    return wrap;
+  }
+
+  /** CF 站可达性：0 未知 / 1 可访问 / 2 被拒 / 3 超时。 */
+  function cfCell(row) {
+    var r = row[F.reach];
+    if (!r) return el('span', 'pill', '未测');
+    if (r === 1) return el('span', 'pill ok', '可访问');
+    if (r === 2) return el('span', 'pill no', '被拒 403');
+    return el('span', 'pill warn', '超时');
+  }
+
+  /** 非 CF 站：中继只转发 CF 托管站点，所以这里的「可访问」几乎总是空的。 */
+  function ncfCell(row) {
+    var r = row[F.reach];
+    if (!r) return el('span', 'pill', '未测');
+    if (r === 1) return el('span', 'pill ok', '可访问');
+    return el('span', 'pill no', '不转发');
+  }
+
+  /** 一行：勾选、节点、族、质量、CF、非 CF、延迟 + 单测按钮。 */
+  function rowEl(row) {
+    var id = row[F.id];
+    var dead = !!row[F.dead];
+    var box = el('div', 'arow' + (dead ? ' dead' : ''));
+    box.setAttribute('data-id', id);
+    var ck = document.createElement('input');
+    ck.type = 'checkbox';
+    ck.name = 'pinnedNodes';
+    ck.value = id;
+    box.appendChild(ck);
+    var ip = el('span', 'ip', id);
+    ip.title = dead ? '连续 ' + row[F.deadN] + ' 次失败；判定于 ' + new Date(row[F.deadAt] || Date.now()).toLocaleString() : id;
+    box.appendChild(ip);
+    box.appendChild(el('span', 'mu', row[F.fam] === 4 ? 'v4' : row[F.fam] === 6 ? 'v6' : '族未知'));
+    box.appendChild(qualityCell(row));
+    box.appendChild(cfCell(row));
+    box.appendChild(ncfCell(row));
+    var ms = Number(row[F.rtt]);
+    box.appendChild(el('span', 'num', dead ? '已判死' : ms > 0 ? ms + 'ms' : '—'));
+    var btn = el('button', 'chip', '测连通');
+    btn.type = 'button';
+    btn.setAttribute('data-probe', id);
+    box.appendChild(btn);
+    return box;
+  }
+
+  /** 按国家分组：组内计数只算「已知 v4 / 黑洞 / 已选」，组头因此能直接当批量操作依据。 */
+  function render() {
+    var sel = selected();
+    var groups = {};
+    var order = [];
+    rows.forEach(function (row) {
+      var cc = row[F.cc] || '未知地区';
+      if (!groups[cc]) { groups[cc] = []; order.push(cc); }
+      groups[cc].push(row);
+    });
+    order.sort(function (a, b) { return groups[b].length - groups[a].length; });
+    rowsBox.textContent = '';
+    var shown = 0;
+    order.forEach(function (cc) {
+      var list = groups[cc];
+      var vis = list.filter(function (row) { return matchFilter(row, sel); });
+      if (filter !== 'all' && !vis.length) return;
+      var group = el('div', 'agroup');
+      group.setAttribute('data-cc', cc);
+      var head = el('div', 'aghead');
+      head.appendChild(el('b', '', cc));
+      head.appendChild(el('span', 'mu', list.length + ' 条 · 已知 v4 ' +
+        list.filter(function (r) { return r[F.fam] === 4; }).length + ' · 黑洞 ' +
+        list.filter(function (r) { return r[F.dead]; }).length + ' · 已选 ' +
+        list.filter(function (r) { return sel[r[F.id]]; }).length));
+      var pick = el('button', 'chip', '补选本区');
+      pick.type = 'button';
+      pick.setAttribute('data-pick-cc', cc);
+      var unpick = el('button', 'chip', '取消本区');
+      unpick.type = 'button';
+      unpick.setAttribute('data-unpick-cc', cc);
+      head.appendChild(pick);
+      head.appendChild(unpick);
+      group.appendChild(head);
+      vis.forEach(function (row) {
+        var node = rowEl(row);
+        if (sel[row[F.id]]) node.firstChild.checked = true;
+        group.appendChild(node);
+        shown++;
+      });
+      rowsBox.appendChild(group);
+    });
+    rowsBox.hidden = false;
+    document.getElementById('cntAll').textContent = String(rows.length);
+    document.getElementById('cntShown').textContent = String(shown);
+    document.getElementById('cntSel').textContent = String(Object.keys(selected()).length);
+    document.getElementById('cntCc').textContent = String(order.length);
+    progress.textContent = '已加载 ' + rows.length + '/' + total + '，可见 ' + shown;
+  }
+
+  /** 筛选判定：与组头/统计共用一份口径，避免「计数」和「显示」对不上。 */
+  function matchFilter(row, sel) {
+    var q = (document.getElementById('q').value || '').trim().toLowerCase();
+    if (q && String(row[F.id]).toLowerCase().indexOf(q) < 0 && String(row[F.cc]).toLowerCase().indexOf(q) < 0) return false;
+    if (filter === 'sel') return !!sel[row[F.id]];
+    if (filter === 'v4') return row[F.fam] === 4;
+    if (filter === 'dead') return !!row[F.dead];
+    if (filter === 'unprobed') return !row[F.probed];
+    if (filter === 'cfok') return row[F.reach] === 1;
+    return true;
+  }
+
+  /** 分段取回：n 上限 300 由服务端保证，这里固定 200 让单段更轻（弱网也能看到进度）。 */
+  function loadAll() {
+    var from = 0;
+    var chunk = 200;
+    rows = [];
+    loaded = false;
+    loadBtn.disabled = true;
+    progress.textContent = '加载中 0/' + total;
+    function step() {
+      var sep = base.indexOf('?') >= 0 ? '&' : '?';
+      var url = base + sep + 'data=1&from=' + from + '&n=' + chunk;
+      fetch(url, { credentials: 'same-origin' })
+        .then(function (resp) { return resp.json(); })
+        .then(function (body) {
+          if (!body || !Array.isArray(body.rows)) throw new Error('数据格式不对');
+          rows = rows.concat(body.rows);
+          from = rows.length;
+          progress.textContent = '加载中 ' + from + '/' + (body.total || total);
+          if (from < (body.total || total) && body.rows.length) return step();
+          loaded = true;
+          loadBtn.disabled = false;
+          loadBtn.textContent = '重新加载全部 ' + total + ' 条';
+          document.getElementById('groupsBox').hidden = true;
+          document.getElementById('pager').hidden = true;
+          render();
+        })
+        .catch(function (err) {
+          loadBtn.disabled = false;
+          progress.textContent = '加载失败：' + (err && err.message ? err.message : err);
+        });
+    }
+    step();
+  }
+
+  /** 组级补选：补到「每区节点数」上限，跳过黑洞与已勾选（与预览稿的语义一致）。 */
+  function pickGroup(cc) {
+    var cap = Number(document.getElementById('topN').value) || 3;
+    var sel = selected();
+    var have = rows.filter(function (r) { return (r[F.cc] || '未知地区') === cc && sel[r[F.id]]; }).length;
+    var room = Math.max(0, cap - have);
+    if (!room) return;
+    rows.forEach(function (row) {
+      if (room <= 0 || (row[F.cc] || '未知地区') !== cc || row[F.dead] || sel[row[F.id]]) return;
+      var ck = rowsBox.querySelector('.arow[data-id="' + cssEscape(row[F.id]) + '"] input');
+      if (ck) ck.checked = true;
+      sel[row[F.id]] = true;
+      room--;
+    });
+    render();
+    dirty();
+  }
+
+  /** 取消本区：只动这一组的勾选，不碰其它地区。 */
+  function unpickGroup(cc) {
+    rows.forEach(function (row) {
+      if ((row[F.cc] || '未知地区') !== cc) return;
+      var ck = rowsBox.querySelector('.arow[data-id="' + cssEscape(row[F.id]) + '"] input');
+      if (ck) ck.checked = false;
+    });
+    render();
+    dirty();
+  }
+
+  /** 通知「有未保存更改」：复用原脚本的 change 监听，避免两套脏标记。 */
+  function dirty() {
+    form.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  /** 批量探测：一次最多 12 条（服务端也截 12），逐块上报并显示返回文本。 */
+  function probeSelected() {
+    var ids = Object.keys(selected());
+    if (!ids.length) { document.getElementById('result').textContent = '先勾选节点'; return; }
+    var site = (document.getElementById('checkSite').value || document.getElementById('targetHost').value || '').trim();
+    if (!site) { document.getElementById('result').textContent = '先填「节点连通测试」的站点'; return; }
+    var out = document.getElementById('result');
+    out.textContent = '探测中 0/' + ids.length;
+    var done = 0;
+    function step() {
+      var chunk = ids.slice(done, done + 12);
+      if (!chunk.length) return;
+      var body = new FormData();
+      body.append('op', 'probe');
+      body.append('site', site);
+      body.append('nodes', chunk.join(','));
+      fetch(base, { method: 'POST', body: body, credentials: 'same-origin' })
+        .then(function (resp) { return resp.text(); })
+        .then(function (text) {
+          done += chunk.length;
+          out.textContent = '探测中 ' + done + '/' + ids.length + '\n' + text;
+          if (done < ids.length) step();
+          else out.textContent = '探测完成 ' + done + ' 条\n' + text;
+        })
+        .catch(function (err) { out.textContent = '探测失败：' + (err && err.message ? err.message : err); });
+    }
+    step();
+  }
+
+  /** 单条探测：结果写回该行下面，不打断页面其它部分。 */
+  function probeOne(id) {
+    var site = (document.getElementById('checkSite').value || document.getElementById('targetHost').value || '').trim();
+    if (!site) { document.getElementById('result').textContent = '先填「节点连通测试」的站点'; return; }
+    var body = new FormData();
+    body.append('op', 'nodecheck:' + id);
+    body.append('checkSite', site);
+    fetch(base, { method: 'POST', body: body, credentials: 'same-origin' })
+      .then(function (resp) { return resp.text(); })
+      .then(function (text) {
+        var row = rowsBox.querySelector('.arow[data-id="' + cssEscape(id) + '"]');
+        if (!row) return;
+        var old = row.querySelector('.res');
+        if (old) old.remove();
+        var res = el('div', 'res', text);
+        row.appendChild(res);
+      })
+      .catch(function (err) { document.getElementById('result').textContent = '探测失败：' + (err && err.message ? err.message : err); });
+  }
+
+  /** CSS 选择器里要转义的值（IPv6 里的冒号在属性选择器里没问题，引号才要）。 */
+  function cssEscape(value) {
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  loadBtn.addEventListener('click', loadAll);
+  document.getElementById('q').addEventListener('input', function () { if (loaded) render(); });
+  panel.addEventListener('click', function (event) {
+    var target = event.target;
+    if (!target || target.tagName !== 'BUTTON') return;
+    var f = target.getAttribute('data-all-filter');
+    if (f) {
+      filter = f;
+      panel.querySelectorAll('[data-all-filter]').forEach(function (chip) { chip.classList.toggle('on', chip === target); });
+      render();
+      return;
+    }
+    var act = target.getAttribute('data-all-act');
+    if (act === 'probe-sel') return probeSelected();
+    var cc = target.getAttribute('data-pick-cc');
+    if (cc) return pickGroup(cc);
+    cc = target.getAttribute('data-unpick-cc');
+    if (cc) return unpickGroup(cc);
+    var probe = target.getAttribute('data-probe');
+    if (probe) return probeOne(probe);
+  });
+  rowsBox.addEventListener('change', function () { render(); dirty(); });
+})();

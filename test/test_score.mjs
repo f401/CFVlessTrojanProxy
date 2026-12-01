@@ -4259,6 +4259,18 @@ ok("紧凑行按数组返回", rpSrc454.includes("r.egFamily || 0") && rpSrc454.
 ok("未测与已测分开", rmSrc454.includes("levelKnown: !!(q?.level || detLevel)"), "未测不许写成 normal");
 ok("判死证据随行下发", rmSrc454.includes("deadCount: deadRow ? deadRow.n : 0") && rmSrc454.includes("deadAt: deadRow ? deadRow.at : 0"), "黑洞要有次数与时间");
 
+// [455] 全量浏览：模板 → 渲染器 → 客户端三段接线（少一段就只剩一个点不动的按钮）
+const tpl455 = fs.readFileSync("src/views/html/regions.html", "utf8");
+const view455 = fs.readFileSync("src/views/regions.ts", "utf8");
+const cli455 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("模板有全量浏览面板", tpl455.includes('id="allPanel"') && tpl455.includes('id="loadAll"'), "按钮必须在模板里");
+ok("总数来自服务端", tpl455.includes('data-total="{{dataTotal}}"') && view455.includes("dataTotal: String(input.total)"), "客户端不能猜总数");
+ok("客户端按段取数", cli455.includes("data=1&from=") && cli455.includes("chunk = 200"), "必须分段，不能一次拉 1600 行");
+ok("勾选复用保存表单", cli455.includes("name = 'pinnedNodes'") || cli455.includes('ck.name = \'pinnedNodes\''), "不能用第二套字段名");
+ok("组级补选按上限", cli455.includes("Math.max(0, cap - have)"), "补选要幂等");
+ok("黑洞不参与补选", cli455.includes("|| row[F.dead] || sel[row[F.id]]"), "黑洞节点不该被自动勾上");
+ok("未测单独成态", cli455.includes("'pill unk', '未测'"), "未测不能显示成一般");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

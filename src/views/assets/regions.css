@@ -123,3 +123,22 @@ td .ip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-siz
   td,th{padding:6px 8px}
   .savebar{flex-wrap:wrap}
 }
+
+/* 全量浏览：1600 行用网格行而不是表格，避免每行重建 table 布局；
+   分组头 sticky 在容器内吸顶，行用虚线分隔，黑洞行左侧留竖条。 */
+#allPanel .bar{flex-wrap:wrap;gap:6px}
+#allRows{margin-top:10px;max-height:min(70vh,720px);overflow:auto;border-top:1px solid var(--bd)}
+.agroup{border-top:1px solid var(--bd2)}
+.agroup:first-child{border-top:0}
+.aghead{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;
+        padding:6px 4px;background:var(--card);border-bottom:1px solid var(--bd2)}
+.aghead b{font-size:13px}
+.aghead .mu{margin-left:auto}
+.arow{display:grid;grid-template-columns:26px minmax(140px,1fr) 70px 104px 104px 74px 88px;
+      align-items:center;gap:6px;padding:4px;font-size:12.5px;border-top:1px dashed var(--bd2)}
+.arow:hover{background:var(--bd2)}
+.arow.dead{box-shadow:inset 3px 0 0 var(--dead)}
+.arow[hidden]{display:none}
+.arow .ip{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.arow .res{grid-column:1 / -1;color:var(--mut);font-size:12px;white-space:pre-wrap}
+.arow button{font-size:12px;padding:2px 8px}

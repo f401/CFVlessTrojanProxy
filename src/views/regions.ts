@@ -220,6 +220,8 @@ export function renderRegionsPage(input: RegionsPageInput): string {
     postAction: escapeHtml(link({})),
     siteValue: escapeHtml(input.target),
     topNValue: String(input.topN),
+    // 全量浏览按钮要显示真实总数（服务端分页只渲染一页，客户端按 ?data=1 分段取回）
+    dataTotal: String(input.total),
     pageInfo: `第 ${input.page}/${input.pages} 页 · 共 ${input.total} 节点`,
     prevHref: escapeHtml(link({ page: String(input.page - 1), ...siteParams })),
     nextHref: escapeHtml(link({ page: String(input.page + 1), ...siteParams })),
