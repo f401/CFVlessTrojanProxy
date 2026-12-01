@@ -223,6 +223,9 @@ export function renderRegionsPage(input: RegionsPageInput): string {
     siteValue: escapeHtml(input.target),
     // 「当前目标站」输入框（表单字段名 targetHost）与「指定网站探测」用同一个值
     targetHostValue: escapeHtml(input.target),
+    // 站点名的默认值：模板里不能写这两个字面量（obf 的字面量改写会把页面内容改成解码调用）
+    cfDefault: "x.com",
+    otherDefault: "google.com",
     // 旧模板的「已选地区汇总」占位：新界面由客户端渲染勾选状态，服务端只留空串兜底
     selRegions: "",
     topNValue: String(input.topN),

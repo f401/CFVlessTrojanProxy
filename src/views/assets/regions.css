@@ -14,3 +14,11 @@
 /* 行内小按钮：指定网站探测 / 测连通（模板 data-act 控件） */
 .lnkbtn{border:1px solid var(--bd);background:transparent;color:var(--ink);border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer}
 .lnkbtn:hover{border-color:var(--pri);color:var(--pri)}
+
+/* 7.519：配置条固定 3 列；探测行整行横排（之前 5 个字段挤 4 列，探测块被压成一竖条） */
+.config{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 18px}
+.config .field.wide{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.config .field.wide label{flex:0 0 auto;margin:0}
+.config .field.wide input{flex:0 1 220px;width:auto}
+.config .field.wide .hint{flex:1 0 100%;margin-top:2px}
+.config .field.cap{grid-column:auto}

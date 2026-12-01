@@ -51,6 +51,25 @@ src = src
 // ② 模板字符串里的协议前缀（`vless://${id}…`）先单独处理
 src = src.replace(/`vless:\/\//g, "`${P_V}://").replace(/`trojan:\/\//g, "`${P_T}://");
 
+// ②.5 先把 esbuild text loader 产出的「整行文本资源」抽出来占位。
+//     这些行是 `var x_default = "<!DOCTYPE html>…";` 那样的一整行 HTML/CSS/客户端 JS，
+//     里面的 `value="x.com"`、`'x.com'` 之类是**页面内容**，不是代码字面量：
+//     步骤 ③ 的字符串正则会把它们改写成 `__K("…")` 嵌进 HTML 文本里（7.519 事故：
+//     线上页面显示 `_K("eC5jb20=")`，内联 <script> 也变成文本 ⇒ 整页不加载）。
+const assets = [];
+src = src
+  .split("\n")
+  .map((line) => {
+    if (line.length <= 4000) return line;
+    assets.push(line);
+    return `__ASSET_${assets.length - 1}__`;
+  })
+  .join("\n");
+if (!assets.length) {
+  console.error("MISS 没有找到文本资源行（HTML/CSS/客户端 JS 应各占一行）");
+  process.exit(1);
+}
+
 // ③ 编码敏感字面量：字符串内容含敏感词就换成解码调用
 //    对象键位置（后面紧跟冒号）改成计算属性
 let litCount = 0;
@@ -82,7 +101,21 @@ src = src.replace(idRe, (id) => {
   return map.get(id);
 });
 
-// ⑤ 注入解码器
+// ⑤ 注入解码器（先还原 ②.5 抽出的文本资源：它们必须逐字节原样回到包里）
+let restored = 0;
+src = src.replace(/^__ASSET_(\d+)__$/gm, (all, idx) => {
+  const line = assets[Number(idx)];
+  if (line === undefined) {
+    console.error("MISS 资源行索引越界", idx);
+    process.exit(1);
+  }
+  restored++;
+  return line;
+});
+if (restored !== assets.length) {
+  console.error(`MISS 资源行还原 ${restored}/${assets.length}`);
+  process.exit(1);
+}
 const helper = `const __K = (s) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));\n`;
 src = helper + src;
 

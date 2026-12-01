@@ -8,10 +8,10 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  const countriesByCode=new Map(countries);let filter='all',region='',lockedOrder=false,probeTimer=null;
  const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!region||r.cc===region)&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
- function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.cf==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
+ function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.reach==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
  function counts(list){const probed=list.filter(r=>r.quality!=='未测').length;return `${list.length} 节点　·　v4 ${list.filter(r=>r.family===4).length}　·　已探测 ${probed}　·　黑洞 ${list.filter(r=>r.hole).length}　·　已保存 ${list.filter(r=>r.saved).length}`;}
  function render(){const list=shown(),by=new Map();for(const r of list){if(!by.has(r.cc))by.set(r.cc,[]);by.get(r.cc).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
-  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':'未知'}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.cf==='可访问'?'ok':r.cf==='被拒 403'?'bad':r.cf==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.cf}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${cc}</span><span class="gtitle">${esc(country)} · ${cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button data-pick="${cc}">补选本区至每区上限</button><button data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
+  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':'未知'}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${cc}</span><span class="gtitle">${esc(country === cc ? cc : country + " · " + cc)}</span><span class="agg">${counts(items)}</span><div class="gactions"><button data-pick="${cc}">补选本区至每区上限</button><button data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个完整地区组`;
  }
  function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
@@ -20,29 +20,36 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  redrawCountries();update();
  function escSafe(v){return esc(v == null ? '' : v);}
  // 紧凑行 → 工作台行：与 ?data=1 的数组顺序一一对应（改顺序必须同步 region-panel.ts 的 dataView）
- const F = {id:0, cc:1, fam:2, level:3, kind:4, cf:5, probeMs:6, dead:7, deadCount:8, deadAt:9, rtt:10, reach:11, blk:12, proxy:13, vpn:14, alive:15};
+ const F = {id:0, cc:1, fam:2, level:3, kind:4, probed:5, dead:6, deadCount:7, deadAt:8, rtt:9, reach:10, blk:11, proxy:12, vpn:13, alive:14};
  const KIND_TEXT = {residential:'住宅', mobile:'移动', business:'企业', hosting:'机房'};
  const ALIVE_TEXT = {ok:'可访问', '403':'被拒 403', timeout:'超时', none:'未测', no:'不转发'};
  let loadedTotal = 0, loading = false;
  function rowOf(a){
-  const kindRaw = String(a[F.kind] || '');
-  const lvl = String(a[F.level] || '');
-  const alive = Number(a[F.alive] || 0);
+  // 两种来源：服务端 ?data=1 给紧凑数组；预览稿的合成数据给对象。字段名与编码在这里统一。
+  const at = (i, key) => (Array.isArray(a) ? a[i] : a[key]);
+  const kindRaw = String(at(F.kind, 'kind') || '');
+  const lvl = String(at(F.level, 'level') || '');
+  const fam = Number(at(F.fam, 'family') || 0);
+  const reachRaw = Number(at(F.reach, 'reach'));
+  const rtt = Number(at(F.rtt, 'ms'));
   return {
-   id: String(a[F.id] || ''),
-   cc: String(a[F.cc] || 'ZZ'),
-   country: (countriesByCode.get(String(a[F.cc] || '')) || String(a[F.cc] || '未知地区')),
-   family: Number(a[F.fam] || 0),
+   id: String(at(F.id, 'id') || ''),
+   cc: String(at(F.cc, 'cc') || 'ZZ'),
+   country: (countriesByCode.get(String(at(F.cc, 'cc') || '')) || String(at(F.cc, 'cc') || '未知地区')),
+   family: fam,
    kind: KIND_TEXT[kindRaw] || (kindRaw === 'unknown' || !kindRaw ? '未知' : kindRaw),
    quality: lvl === 'good' ? '良好' : lvl === 'normal' ? '一般' : lvl === 'bad' ? '风险' : '未测',
-   proxy: Number(a[F.proxy] || 0) === 1,
-   vpn: Number(a[F.vpn] || 0) === 1,
-   cf: ALIVE_TEXT[String(a[F.cf] || 'none')] || '未测',
-   other: Number(a[F.alive] || 0) === 0 ? '未测' : ALIVE_TEXT[String(a[F.cf] || 'none')] || '未测',
-   ms: Number(a[F.rtt] || 0) > 0 ? Number(a[F.rtt]) : null,
-   hole: Number(a[F.dead] || 0) === 1,
-   fail: Number(a[F.deadCount] || 0),
-   judged: Number(a[F.deadAt] || 0) > 0 ? new Date(Number(a[F.deadAt])).toLocaleString() : '',
+   proxy: Number(at(F.proxy, 'proxy') || 0) === 1,
+   vpn: Number(at(F.vpn, 'vpn') || 0) === 1,
+   // 服务端把结论压成一个数：1 = 可用、-1 = 不通、0 = 未测（见 region-panel.ts 的 dataView 注释）
+   reach: reachRaw === 1 ? '可访问' : reachRaw === -1 ? '不通' : '未测',
+   // 中继只转发 CF 托管站点：族已知（v4）就说明它是「中继」，非 CF 站点一律不转发；族未知时不敢下结论
+   other: fam === 4 ? '不转发' : '未测',
+   // 延迟列：没有样本必须是 null（渲染判 null 才画「—」），0 与 undefined 都不行
+   ms: rtt > 0 ? rtt : null,
+   hole: Number(at(F.dead, 'hole') || 0) === 1,
+   fail: Number(at(F.deadCount, 'fail') || 0),
+   judged: Number(at(F.deadAt, 'judged') || 0) > 0 ? new Date(Number(at(F.deadAt, 'judged'))).toLocaleString() : '',
    saved: false, test: false,
   };
  }
@@ -57,7 +64,14 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const part = await resp.json();
     loadedTotal = Number(part.total || 0);
-    all = all.concat((part.rows || []).map(rowOf));
+    // 池子里同一 ip:port 可能重复出现：按 id 只留第一条，否则表格里同一节点刷屏
+   const seen = new Set(all.map((r) => r.id));
+   for (const a of part.rows || []) {
+    const row = rowOf(a);
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    all.push(row);
+   }
     from += 200;
     if (from >= loadedTotal || !part.rows || !part.rows.length) break;
    }
