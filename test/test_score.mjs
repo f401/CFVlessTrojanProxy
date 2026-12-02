@@ -4271,6 +4271,14 @@ ok("组级补选按上限", cli455.includes("Math.max(0,cap-have)"), "补选要�
 ok("黑洞不参与补选", cli455.includes("!r.hole"), "黑洞节点不该被自动勾上");
 ok("未测单独成态", cli455.includes("quality==='未测'?'unknown'"), "未测不能显示成一般");
 
+// [426] 7.538：非 CF 列与出口族解耦（中继只转发 CF 托管站点，拨通即可判）
+const panelSrc538 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const cliSrc538 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("非 CF 由可达性决定", panelSrc538.includes('const other = reachable ? "不转发" : "未测";'), "族未知也要给出非 CF 结论");
+ok("族来源可区分缓存与现探", panelSrc538.includes('const famProbe = egressFam ? (famFromCache ? "cache" : "live") : "fail";'), "面板要能说明族为什么未知");
+ok("族探测失败有可读文案", cliSrc538.includes("未知（探测超时）"), "不能只显示「未知」");
+ok("客户端采用服务端非 CF 结论", cliSrc538.includes("if (data.other) r.other = data.other;"), "回填必须用服务端判断");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

@@ -241,10 +241,21 @@ export class RegionsView {
       // 出口族（中继自己从哪个地址族出网）：跨 isolate 的客观事实，面板「出口族」列直接用它
       // 族未知就顺手探一次：面板点「探测」时用户期待当场看到出口族，而族事实只由 cron 慢速积累
       let egressFam = EG.famOf(h);
-      if (!egressFam) egressFam = await RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0);
+      const famFromCache = !!egressFam;
+      // 现探要设上限：中继不通时 DO 侧的握手会拖到十几秒，面板会以为「点了没反应」
+      if (!egressFam) {
+        egressFam = await Promise.race([
+          RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0),
+          new Promise<number>((r) => setTimeout(() => r(0), 4000)),
+        ]);
+      }
+      // 「非 CF」列与族解耦：中继只转发 Cloudflare 托管站点（非 CF 站点一律不转发），
+      // 所以只要这次拨号证明中继可用，非 CF 一栏就已经有结论 —— 不必等族探出来再判
+      const other = reachable ? "不转发" : "未测";
+      const famProbe = egressFam ? (famFromCache ? "cache" : "live") : "fail";
       // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
       if (String(f.get("json") || "") === "1") {
-        return Response.json({ ok: true, key, cc, fam: egressFam, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
+        return Response.json({ ok: true, key, cc, fam: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
       }
       return new Response(`重探 ${cc}${key}：${tags.join(" / ")}`);
     }
