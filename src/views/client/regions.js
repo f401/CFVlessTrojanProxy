@@ -96,7 +96,21 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    saved: false, test: false,
   };
  }
- async function loadAll(){
+ /* 后台现探的补写：每 2 秒问一次 op=fam，最多 3 次；仍无结论就标「未知（探测超时）」 */
+function pollFam(r, tries = 3){
+  if (tries <= 0) { r.famNote = '未知（探测超时）'; render(); return; }
+  setTimeout(async () => {
+    try {
+      const body = new URLSearchParams({ op: 'fam', key: r.id });
+      const resp = await fetch(location.pathname, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+      const data = await resp.json();
+      const fam = Number(data.fam || 0);
+      if (fam === 4 || fam === 6) { r.family = fam; delete r.famNote; render(); return; }
+    } catch (e) { /* 后台探测还没写完，下一轮再问 */ }
+    pollFam(r, tries - 1);
+  }, 2000);
+}
+async function loadAll(){
   if (loading) return;
   loading = true;
   const base = location.pathname + '?data=1&n=200&from=';
@@ -192,7 +206,8 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
     if (famNum === 4 || famNum === 6) { r.family = famNum; delete r.famNote; }
     /* 非 CF 列不依赖族：只要这条中继拨得通，它就是「不转发」（中继只转发 CF 托管站点） */
     if (data.other) r.other = data.other;
-    if (!famNum && data.famProbe === 'fail') r.famNote = '未知（探测超时）';
+    if (!famNum && data.famProbe === 'pending') pollFam(r);
+    else if (!famNum && data.famProbe === 'fail') r.famNote = '未知（探测超时）';
     if (Number(data.reachMs) > 0) r.ms = Number(data.reachMs);
     /* 情报源也会重新判定「是不是代理/VPN」，探完把标记写回，不然它们永远停在旧值 */
     if (typeof data.proxy === 'boolean') r.proxy = data.proxy;

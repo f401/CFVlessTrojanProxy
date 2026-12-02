@@ -4275,9 +4275,19 @@ ok("未测单独成态", cli455.includes("quality==='未测'?'unknown'"), "未�
 const panelSrc538 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
 const cliSrc538 = fs.readFileSync("src/views/client/regions.js", "utf8");
 ok("非 CF 由可达性决定", panelSrc538.includes('const other = reachable ? "不转发" : "未测";'), "族未知也要给出非 CF 结论");
-ok("族来源可区分缓存与现探", panelSrc538.includes('const famProbe = egressFam ? (famFromCache ? "cache" : "live") : "fail";'), "面板要能说明族为什么未知");
+ok("族来源可区分缓存与待补", panelSrc538.includes('const famProbe = egressFam ? "cache" : "pending";'), "面板要能说明族为什么还没有");
+ok("7.539 现探改成后台跑", panelSrc538.includes("this.c.ctx.waitUntil(RELAY_FAMILY.probeOne("), "不能把现探挡在响应路径上");
 ok("族探测失败有可读文案", cliSrc538.includes("未知（探测超时）"), "不能只显示「未知」");
 ok("客户端采用服务端非 CF 结论", cliSrc538.includes("if (data.other) r.other = data.other;"), "回填必须用服务端判断");
+
+// [427] 7.539：族现探改成后台跑（响应立刻回 pending，前端轮询补写）
+const panelSrc539 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const cliSrc539 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("现探丢进 waitUntil", panelSrc539.includes("this.c.ctx.waitUntil(RELAY_FAMILY.probeOne("), "不能挡在响应路径上");
+ok("族未知时回 pending", panelSrc539.includes('const famProbe = egressFam ? "cache" : "pending";'), "前端要能区分待补与失败");
+ok("有 op=fam 轮询入口", panelSrc539.includes('if (op === "fam") {'), "补写要有只读端点");
+ok("前端轮询三次", cliSrc539.includes("function pollFam(r, tries = 3)"), "不能无限轮询");
+ok("轮询成功即清掉备注", cliSrc539.includes("delete r.famNote"), "族补上后不能再显示超时");
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

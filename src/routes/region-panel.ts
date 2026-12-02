@@ -240,19 +240,14 @@ export class RegionsView {
       const cc = ccTag(countryOf(key));
       // 出口族（中继自己从哪个地址族出网）：跨 isolate 的客观事实，面板「出口族」列直接用它
       // 族未知就顺手探一次：面板点「探测」时用户期待当场看到出口族，而族事实只由 cron 慢速积累
-      let egressFam = EG.famOf(h);
-      const famFromCache = !!egressFam;
-      // 现探要设上限：中继不通时 DO 侧的握手会拖到十几秒，面板会以为「点了没反应」
-      if (!egressFam) {
-        egressFam = await Promise.race([
-          RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0),
-          new Promise<number>((r) => setTimeout(() => r(0), 4000)),
-        ]);
-      }
+      const egressFam = EG.famOf(h);
+      // 族未知时不再让用户干等：现探丢进后台（waitUntil），响应立刻回 pending，
+      // 前端隔 2 秒问一次 op=fam —— 探测本身要经 DO 走一次 userland TLS，几秒起步
+      if (!egressFam) this.c.ctx.waitUntil(RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0));
       // 「非 CF」列与族解耦：中继只转发 Cloudflare 托管站点（非 CF 站点一律不转发），
       // 所以只要这次拨号证明中继可用，非 CF 一栏就已经有结论 —— 不必等族探出来再判
       const other = reachable ? "不转发" : "未测";
-      const famProbe = egressFam ? (famFromCache ? "cache" : "live") : "fail";
+      const famProbe = egressFam ? "cache" : "pending";
       // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
       if (String(f.get("json") || "") === "1") {
         return Response.json({ ok: true, key, cc, fam: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
@@ -260,6 +255,12 @@ export class RegionsView {
       return new Response(`重探 ${cc}${key}：${tags.join(" / ")}`);
     }
     // 对指定节点测用户输入的网站：钉一条中继跑 runTfb 看连通与被 ban；只诊断展示，runTfb 内部仍按「两批共识 + 有 2xx」写判定
+    // 前端轮询出口族：后台现探写进 EG 之后，这里就能读到（不占 connect，只读事实表）
+    if (op === "fam") {
+      const key = String(f.get("key") || "").trim().slice(0, 256);
+      const [h] = splitRelay(key, 443);
+      return Response.json({ ok: true, key, fam: EG.famOf(h) });
+    }
     if (op.startsWith("nodecheck:")) {
       const key = op.slice("nodecheck:".length).trim().slice(0, 256);
       const site = String(f.get("checkSite") || "").trim().slice(0, 256);
