@@ -4301,6 +4301,12 @@ ok("勾选框写回行对象", cliSrc542.includes("row[box.getAttribute('data-ro
 ok("勾选框在 #rows 上监听 change", cliSrc542.includes("$('#rows').addEventListener('change'"), "没有 change 监听就永远拿不到勾选");
 ok("批量探测取测试勾选", cliSrc542.includes("rows.filter((r) => r.test)"), "批量入口必须按 r.test 过滤");
 
+// [429] 7.543：勾选只刷新计数，不能整表重渲染（否则连续勾选会丢目标）
+const cliSrc543 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("有 refreshCounts", cliSrc543.includes("function refreshCounts(){"));
+ok("勾选后只刷计数", /row\[box\.getAttribute\('data-role'\)\] = box\.checked;\s*\n\s*refreshCounts\(\)/.test(cliSrc543.replace(/\r\n/g, "\n")));
+ok("update 组合两个函数", cliSrc543.includes("function update(){refreshCounts();render();}"));
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

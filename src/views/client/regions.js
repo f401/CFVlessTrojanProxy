@@ -20,7 +20,12 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
   host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':(r.famNote||'未知')}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button type="button" class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');const noCc=!items[0].cc;return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${noCc?"—":cc}</span><span class="gtitle">${noCc?"未定位 · "+cc:esc(country)+" · "+cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button type="button" data-pick=""${cc}">补选本区至每区上限</button><button type="button" data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个地区组`;
  }
- function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
+ // 只刷新计数与会话读数：勾选期间不能整表重渲染（重建行会让连续勾选丢目标，滚动位置也会跳）
+function refreshCounts(){
+  const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;
+  $('#resultText').innerHTML = `当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter((r) => r.saved).length}</strong>　·　测试 <strong>${rows.filter((r) => r.test).length}</strong>`;
+}
+function update(){refreshCounts();render();}
  function toast(s){const el=$('#toast');/* 服务端返回的 badge 带 <span class="b n"> 这类标签，用 textContent 会把标签当文字显示 */
   if(String(s).indexOf('<')>=0) el.innerHTML=s; else el.textContent=s;
   el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3500);}
@@ -67,6 +72,9 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  const KIND_TEXT = {residential:'住宅', mobile:'移动', business:'企业', hosting:'机房'};
  const ALIVE_TEXT = {ok:'可访问', '403':'被拒 403', timeout:'超时', none:'未测', no:'不转发'};
  let loadedTotal = 0, loading = false;
+// 行对象上的族值：只有 4/6 才算有结论，0 与 undefined 都当未知
+function famNumOf(r){ const f = Number(r && r.family); return f === 4 || f === 6 ? f : 0; }
+
  function rowOf(a){
   // 两种来源：服务端 ?data=1 给紧凑数组；预览稿的合成数据给对象。字段名与编码在这里统一。
   const at = (i, key) => (Array.isArray(a) ? a[i] : a[key]);
@@ -178,6 +186,9 @@ async function loadAll(){
       r.reach = out.reachable ? '可访问' : '不通';
       if (typeof out.reachMs === 'number' && out.reachMs > 0) r.ms = out.reachMs;
       if (out.family === 4 || out.family === 6) r.family = out.family;
+      // 网络类型与出口族同样要写回：批量探测此前只写质量/可达，面板一直显示「未测 / 未知」
+      if (out.kind && typeof out.kind === 'string') r.kind = out.kind;
+      if (!famNumOf(r) && out.famProbe === 'pending') pollFam(r);
      }
     } catch (e) {
      toast('第 ' + (i + 1) + ' 个探测失败：' + (e && e.message ? e.message : e));
@@ -231,7 +242,7 @@ async function loadAll(){
   const row = id ? rows.find((r) => r.id === id) : null;
   if (!row) return;
   row[box.getAttribute('data-role')] = box.checked;
-  update();
+  refreshCounts();
  });
  $('#rows').addEventListener('click', e => {
    const p = e.target.closest('[data-probe]');
