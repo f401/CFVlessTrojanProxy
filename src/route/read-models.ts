@@ -97,6 +97,9 @@ export function buildPanelRows(): RegionNodeRow[] {
     const keys = [...new Set([...alive.map((n) => `${n.h}:${n.p}`), ...seeds.keys(), ...POOL_MEMORY.rows.map((x) => `${x.h}:${x.p}`)])];
     // alive 上限 800，逐 key find() 是 64 万次拼接；Map 压成 O(n)。
     const liveByKey = new Map<string, (typeof alive)[number]>(alive.map((n) => [`${n.h}:${n.p}`, n]));
+    // 池子行自带国家码（来源里 ip:port#CC 解析出来的）：1600 行里绝大多数只有这一份 cc，
+    // 漏掉它就会把整表塞进「未知地区」一个分组（7.528 之前的线上就是这样）。
+    const poolCc = new Map<string, string>(POOL_MEMORY.rows.map((x) => [`${x.h}:${x.p}`, String(x.cc || '')]));
     rows = keys.map((key) => {
       const [h, p] = splitRelay(key, 443), ip = h, seedCc = seeds.get(key) || "", live = liveByKey.get(key);
       const q = QUALITY.getFor(h, p, now), cov = COVERAGE.rows.get(key), isoCc = QUALITY.getIso(h);
@@ -110,7 +113,7 @@ export function buildPanelRows(): RegionNodeRow[] {
       const deadRow = deadByIp.get(ip);
       return {
         key,
-        country: String(isoCc || det?.cc || live?.cc || seedCc || "").toUpperCase(),
+        country: String(isoCc || det?.cc || live?.cc || seedCc || poolCc.get(key) || "").toUpperCase(),
         family: familyOf(h),
         alive: !!live,
         source: live && seedCc ? "alive+seed" : live ? "alive" : "seed",
