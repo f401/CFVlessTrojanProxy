@@ -3,6 +3,7 @@
  * 从 `routes/tools.ts` 抽出来的原因：那个文件同时挂着 proxyip 与 debug 的再导出，
  * 面板逻辑占了大半篇幅，改动时看不出「这一改会影响谁」。
  */
+import { RELAY_FAMILY } from "../px/relay-family";
 import { EG } from "../facts/egfacts";
 import { REGION_CACHE, buildPanelRows, decoratePanelRows } from "../route/read-models";
 import { POOL_MEMORY } from "../px/pool-memory";
@@ -238,7 +239,9 @@ export class RegionsView {
       const tags = [String(q.level), String(q.kind), q.proxy ? "代理" : "", q.vpn ? "VPN" : ""].filter(Boolean);
       const cc = ccTag(countryOf(key));
       // 出口族（中继自己从哪个地址族出网）：跨 isolate 的客观事实，面板「出口族」列直接用它
-      const egressFam = EG.famOf(h);
+      // 族未知就顺手探一次：面板点「探测」时用户期待当场看到出口族，而族事实只由 cron 慢速积累
+      let egressFam = EG.famOf(h);
+      if (!egressFam) egressFam = await RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0);
       // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
       if (String(f.get("json") || "") === "1") {
         return Response.json({ ok: true, key, cc, fam: egressFam, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
