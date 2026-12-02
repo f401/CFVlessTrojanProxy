@@ -222,6 +222,17 @@ async function loadAll(){
    toast('单条探测失败：' + (e && e.message ? e.message : e));
   }
  }
+ // 行内复选框：勾选必须写回行对象，否则 update() 重渲染会把状态抹掉，批量按钮也拿不到目标
+ $('#rows').addEventListener('change', e => {
+  const box = e.target.closest('input[data-role]');
+  if (!box) return;
+  const rowEl = box.closest('.row');
+  const id = rowEl && rowEl.getAttribute('data-id');
+  const row = id ? rows.find((r) => r.id === id) : null;
+  if (!row) return;
+  row[box.getAttribute('data-role')] = box.checked;
+  update();
+ });
  $('#rows').addEventListener('click', e => {
    const p = e.target.closest('[data-probe]');
    if (!p) return;

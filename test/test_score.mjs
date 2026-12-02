@@ -4295,6 +4295,12 @@ ok("族补写也落副本", cliSrc540.includes("r.other = '不转发'; delete r.
 ok("副本带非 CF 列", cliSrc540.includes("other: r.other, at: now"), "刷新后不能退回未测");
 ok("op=fam 进得了探测分派", panelSrc539.includes('opRaw === "probe" || opRaw === "fam" ||'), "漏了白名单就会回整页 HTML");
 
+// [428] 7.542：行内复选框不写回行对象时，勾了也探测不到（批量按钮拿不到目标）
+const cliSrc542 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("勾选框写回行对象", cliSrc542.includes("row[box.getAttribute('data-role')] = box.checked;"), "change 处理器必须落到 r.saved / r.test");
+ok("勾选框在 #rows 上监听 change", cliSrc542.includes("$('#rows').addEventListener('change'"), "没有 change 监听就永远拿不到勾选");
+ok("批量探测取测试勾选", cliSrc542.includes("rows.filter((r) => r.test)"), "批量入口必须按 r.test 过滤");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
