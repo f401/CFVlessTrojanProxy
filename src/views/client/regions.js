@@ -180,6 +180,15 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    const body = new URLSearchParams({ op: 'requality', key: r.id, json: '1' });
    const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
    const data = resp.ok ? await resp.json().catch(() => null) : null;
+   // 把服务端结论写回这一行：只弹 toast 的话，质量列会一直停在「未测」（7.534）
+   if (data) {
+    if (data.level) r.quality = data.level === 'good' ? '良好' : data.level === 'normal' ? '一般' : data.level === 'bad' ? '风险' : '未测';
+    if (data.kind) r.kind = KIND_TEXT[data.kind] || r.kind;
+    if (typeof data.reachable === 'boolean') r.reach = data.reachable ? '可访问' : '不通';
+    if (Number(data.family) === 4 || Number(data.family) === 6) r.family = Number(data.family);
+    if (Number(data.reachMs) > 0) r.ms = Number(data.reachMs);
+    update();
+   }
    toast(data && data.badge ? '已探测 ' + r.id + '：' + data.badge : resp.ok ? '已提交单条探测：' + r.id : '单条探测失败：HTTP ' + resp.status);
   } catch (e) {
    toast('单条探测失败：' + (e && e.message ? e.message : e));
