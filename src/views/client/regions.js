@@ -23,7 +23,9 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  // 只刷新计数与会话读数：勾选期间不能整表重渲染（重建行会让连续勾选丢目标，滚动位置也会跳）
 function refreshCounts(){
   const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;
-  $('#resultText').innerHTML = `当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter((r) => r.saved).length}</strong>　·　测试 <strong>${rows.filter((r) => r.test).length}</strong>`;
+  // 这里不能用 render() 里的局部 list：refreshCounts 在勾选时也会被调用，
+ // 作用域里没有 list 会抛 ReferenceError，整个 update() 连同 render() 一起中断（页面卡在「正在载入节点」）
+ $('#resultText').innerHTML = `当前结果 <strong>${rows.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter((r) => r.saved).length}</strong>　·　测试 <strong>${rows.filter((r) => r.test).length}</strong>`;
 }
 function update(){refreshCounts();render();}
  function toast(s){const el=$('#toast');/* 服务端返回的 badge 带 <span class="b n"> 这类标签，用 textContent 会把标签当文字显示 */
