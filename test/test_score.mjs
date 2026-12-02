@@ -4288,6 +4288,7 @@ ok("族未知时回 pending", panelSrc539.includes('const famProbe = egressFam ?
 ok("有 op=fam 轮询入口", panelSrc539.includes('if (op === "fam") {'), "补写要有只读端点");
 ok("前端轮询三次", cliSrc539.includes("function pollFam(r, tries = 3)"), "不能无限轮询");
 ok("轮询成功即清掉备注", cliSrc539.includes("delete r.famNote"), "族补上后不能再显示超时");
+ok("op=fam 进得了探测分派", panelSrc539.includes('opRaw === "probe" || opRaw === "fam" ||'), "漏了白名单就会回整页 HTML");
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
