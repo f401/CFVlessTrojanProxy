@@ -186,10 +186,12 @@ async function loadAll(){
      if (out && out.ok) {
       r.quality = out.level === 'good' ? '良好' : out.level === 'normal' ? '一般' : out.level === 'bad' ? '风险' : r.quality;
       r.reach = out.reachable ? '可访问' : '不通';
+      // 「非 CF」列同样要写回：服务端已经给出 other（可达=不转发 / 不可达=未测），批量路径此前把它丢了
       if (typeof out.reachMs === 'number' && out.reachMs > 0) r.ms = out.reachMs;
       if (out.family === 4 || out.family === 6) r.family = out.family;
       // 网络类型与出口族同样要写回：批量探测此前只写质量/可达，面板一直显示「未测 / 未知」
       if (out.kind && typeof out.kind === 'string') r.kind = out.kind;
+      if (out.other) r.other = out.other;
       if (!famNumOf(r) && out.famProbe === 'pending') pollFam(r);
      }
     } catch (e) {
