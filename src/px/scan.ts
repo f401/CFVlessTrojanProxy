@@ -7,7 +7,7 @@ import { cnt } from "../core/counter";
 import { logErr } from "../nodes/metrics";
 import { NodeStatsTable, isBlack, isFrozen, CANDS } from "../nodes/score";
 import { COOLDOWN, pxGet, bumpProbeBad, noteProbe, AliveBoard, ALIVE_MAX } from "./alive";
-import { POOL_TTL_MS, refillPool, probeSni, chunks, probeProxy } from "./probe";
+import { POOL_TTL_MS, refillPool, probeSni, chunks, probeProxy, geoLabel } from "./probe";
 import { commitPool, ensurePool } from "./poolgen";
 import { SC } from "../core/const";
 import { keyOf } from "./const";
@@ -305,6 +305,32 @@ export class ScanHouse {
   }
 
   /**
+   * 功能：给池子里还没有国家码的行补 cc —— 面板按国家分组的数据来源。
+   * @param env Worker 环境（提交池子快照要用）
+   * @returns {Promise<number>} 本轮补上国家码的行数
+   */
+  async poolCountries(env: Env): Promise<number> {
+    const empty = POOL_MEMORY.rows.filter((x) => !x.cc);
+    if (!empty.length) return 0;
+    let filled = 0;
+    // 一轮只问 2 批（200 个 IP）：48 次子请求预算还要留给探活与站点判定
+    for (const part of chunks(empty, 100).slice(0, 2)) {
+      const geo = await geoLabel(part.map((x) => x.h), undefined, this.gate).catch(() => ({}) as Record<string, string>);
+      for (const x of part) {
+        const cc = geo[x.h];
+        // 只填还空着的那几条：这一批查询期间可能已被别的路径写过
+        if (cc && !x.cc) { x.cc = cc; filled += 1; }
+      }
+    }
+    if (!filled) return 0;
+    cnt("poolCcFill", filled);
+    // 写回共享池快照：别的 isolate 与下次冷启动才会带着国家码
+    const r = await commitPool(env, POOL_MEMORY.rows).catch(() => ({ ok: false }));
+    if (!r.ok) cnt("poolCcCommitFail");
+    return filled;
+  }
+
+  /**
    * 功能：给存活表补国家码（只影响展示与地区分组，不参与打分）。
    * @returns 无
    */
@@ -438,12 +464,6 @@ export async function probeBatch(keys: string[], gate: BudgetedIO = BudgetedIO.u
   return out;
 }
 
-// ---- 门面（对外导出面保持不变） ----
-// 池子维护的一轮编排：取池子 → 新候选扫描 → 存活复测 → 裁剪与统计 → 中转实测 → 落盘。
-//
-// 八段的具体动作分别住在三个文件里（`scan-probe.ts` 探新、`scan-alive.ts` 复测、
-// `scan-house.ts` 清理与记账），这里只保留顺序 —— 改一段不用再数行号，
-// 也能一眼看出「哪一段会花 connect 名额、哪一段会删数据、哪一段会写 KV」。
 
 
 /**
@@ -494,6 +514,13 @@ export class PoolScan {
     }
     // 国家码只影响展示与地区分组，放在裁剪之后（被裁掉的节点不必再查一次）
     await this.house.countries();
+    // 存活表补完之后再给池子行补国家码（面板分组的真正数据来源）
+    try {
+      await this.house.poolCountries(this.env);
+    } catch (e) {
+      cnt("poolCcFail");
+      logErr(`pool cc round: ${String((e as Error)?.message || e)}`);
+    }
     await this.house.trimStats();
     await this.house.relays();
     await this.house.persistSeed(this.env);
