@@ -21,7 +21,9 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个地区组`;
  }
  function update(){const saved=rows.filter(r=>r.saved),test=rows.filter(r=>r.test);$('#sSaved').textContent=saved.length;$('#sTest').textContent=test.length;$('#sRegions').textContent=new Set(saved.map(r=>r.cc)).size;$('#saveCount').textContent=`${saved.length} 个`;$('#testCount').textContent=`${test.length} 个`;render();}
- function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),2500);}
+ function toast(s){const el=$('#toast');/* 服务端返回的 badge 带 <span class="b n"> 这类标签，用 textContent 会把标签当文字显示 */
+  if(String(s).indexOf('<')>=0) el.innerHTML=s; else el.textContent=s;
+  el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3500);}
  /** 把浏览器留住的探测结果合并回行（只补「服务端这条 isolate 不知道」的事实列）。 */
  function applyProbeCache(){
   try {
@@ -185,8 +187,12 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
     if (data.level) r.quality = data.level === 'good' ? '良好' : data.level === 'normal' ? '一般' : data.level === 'bad' ? '风险' : '未测';
     if (data.kind) r.kind = KIND_TEXT[data.kind] || r.kind;
     if (typeof data.reachable === 'boolean') r.reach = data.reachable ? '可访问' : '不通';
-    if (Number(data.family) === 4 || Number(data.family) === 6) r.family = Number(data.family);
+    const famNum = Number(data.family || data.fam || 0);
+    if (famNum === 4 || famNum === 6) { r.family = famNum; r.other = famNum === 4 ? '不转发' : '未测'; }
     if (Number(data.reachMs) > 0) r.ms = Number(data.reachMs);
+    /* 情报源也会重新判定「是不是代理/VPN」，探完把标记写回，不然它们永远停在旧值 */
+    if (typeof data.proxy === 'boolean') r.proxy = data.proxy;
+    if (typeof data.vpn === 'boolean') r.vpn = data.vpn;
     update();
    }
    toast(data && data.badge ? '已探测 ' + r.id + '：' + data.badge : resp.ok ? '已提交单条探测：' + r.id : '单条探测失败：HTTP ' + resp.status);
