@@ -16,7 +16,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  const shown=()=>{const q=$('#q').value.trim().toLowerCase();return rows.filter(r=>(!regionSel.size||regionSel.has(r.cc||UNKNOWN))&&(!q||r.id.toLowerCase().includes(q)||r.cc.toLowerCase().includes(q))&&matches(r));};
  function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.reach==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
  function counts(list){const probed=list.filter(r=>r.quality!=='未测').length;return `${list.length} 节点　·　v4 ${list.filter(r=>r.family===4).length}　·　已探测 ${probed}　·　黑洞 ${list.filter(r=>r.hole).length}　·　已保存 ${list.filter(r=>r.saved).length}`;}
- function render(){const list=shown(),by=new Map();for(const r of list){const key=r.cc||r.bucket||UNKNOWN;if(!by.has(key))by.set(key,[]);by.get(key).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
+ function render(){const list=shown(),by=new Map();for(const r of list){const key=r.cc||UNKNOWN;if(!by.has(key))by.set(key,[]);by.get(key).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
   host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':'未知'}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');const noCc=!items[0].cc;return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${noCc?"—":cc}</span><span class="gtitle">${noCc?"未定位 · "+cc:esc(country)+" · "+cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button data-pick="${cc}">补选本区至每区上限</button><button data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个地区组`;
  }
@@ -147,31 +147,30 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
   const before = new Map(list.map(r => [r.id, [r.saved, r.test]]));
   let done = 0;
   $('#probeProgress').textContent = '探测中 0 / ' + list.length;
-  probeTimer = setInterval(() => {
-   done += 1;
-   $('#probeProgress').textContent = '探测中 ' + Math.min(done, list.length) + ' / ' + list.length;
-   if (done >= list.length) {
-    clearInterval(probeTimer);
-    probeTimer = null;
-    const stable = [...before].every(([id, v]) => { const x = rows.find(a => a.id === id); return !x || (x.saved === v[0] && x.test === v[1]); });
-    $('#probeProgress').textContent = '已完成 ' + list.length + ' / ' + list.length;
-    saveProbeCache();
-   toast(stable ? '探测完成：' + list.length + ' 个；选择状态保持不变' : '探测完成');
-    loadAll();
-   }
-  }, 40);
-  const chunk = 12;
+  // 逐节点走 requality：一个子请求换一条真实结论，比「一次 12 个的 TLS 批」快两个数量级
   (async () => {
-   for (let i = 0; i < list.length; i += chunk) {
-    const group = list.slice(i, i + chunk);
-    const body = new URLSearchParams({ op: 'probe', site, nodes: group.map(r => r.id).join(',') });
+   for (let i = 0; i < list.length; i += 1) {
+    const r = list[i];
     try {
-     await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+     const body = new URLSearchParams({ op: 'requality', key: r.id, json: '1' });
+     const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+     const out = await resp.json();
+     // 质量/可达/延迟就地写回：探测过的行立刻从「未测」变成结论
+     if (out && out.ok) {
+      r.quality = out.level === 'good' ? '良好' : out.level === 'normal' ? '一般' : out.level === 'bad' ? '风险' : r.quality;
+      r.reach = out.reachable ? '可访问' : '不通';
+      if (typeof out.reachMs === 'number' && out.reachMs > 0) r.ms = out.reachMs;
+      if (out.family === 4 || out.family === 6) r.family = out.family;
+     }
     } catch (e) {
-     toast('探测请求失败：' + (e && e.message ? e.message : e));
+     toast('第 ' + (i + 1) + ' 个探测失败：' + (e && e.message ? e.message : e));
      break;
     }
+    $('#probeProgress').textContent = '已探测 ' + (i + 1) + ' / ' + list.length;
+    update();
    }
+   saveProbeCache();
+   toast('探测完成：' + list.length + ' 个');
   })();
  }
  // 单条探测走 nodecheck 端点，结果写进该行（不动勾选）
