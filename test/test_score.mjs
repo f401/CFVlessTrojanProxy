@@ -4274,7 +4274,7 @@ ok("未测单独成态", cli455.includes("quality==='未测'?'unknown'"), "未�
 // [426] 7.538：非 CF 列与出口族解耦（中继只转发 CF 托管站点，拨通即可判）
 const panelSrc538 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
 const cliSrc538 = fs.readFileSync("src/views/client/regions.js", "utf8");
-ok("非 CF 由可达性决定", panelSrc538.includes('const other = reachable ? "不转发" : "未测";'), "族未知也要给出非 CF 结论");
+ok("非 CF 与族解耦、不可达写不通", panelSrc538.includes('const other = reachable ? "不转发" : "不通";'), "探了连不上要写「不通」，不能与「未测」同形");
 ok("族来源可区分缓存与待补", panelSrc538.includes('const famProbe = egressFam ? "cache" : "pending";'), "面板要能说明族为什么还没有");
 ok("7.539 现探改成后台跑", panelSrc538.includes("this.c.ctx.waitUntil(RELAY_FAMILY.probeOne("), "不能把现探挡在响应路径上");
 ok("族探测失败有可读文案", cliSrc538.includes("未知（探测超时）"), "不能只显示「未知」");

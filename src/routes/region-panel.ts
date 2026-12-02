@@ -246,7 +246,8 @@ export class RegionsView {
       if (!egressFam) this.c.ctx.waitUntil(RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0));
       // 「非 CF」列与族解耦：中继只转发 Cloudflare 托管站点（非 CF 站点一律不转发），
       // 所以只要这次拨号证明中继可用，非 CF 一栏就已经有结论 —— 不必等族探出来再判
-      const other = reachable ? "不转发" : "未测";
+      // 「不通」与「未测」必须分开：未测 = 还没探过（族与可达都未知），不通 = 探了、连不上
+      const other = reachable ? "不转发" : "不通";
       const famProbe = egressFam ? "cache" : "pending";
       // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
       if (String(f.get("json") || "") === "1") {
