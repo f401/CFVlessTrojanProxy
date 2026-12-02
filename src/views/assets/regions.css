@@ -31,3 +31,9 @@
   .savebar{background:#171d29;border-top-color:var(--line)}
   .footer,.hint,.agg,.sub,.muted{color:var(--muted)}
 }
+
+/* 7.541 底部操作条：保存/探测都在这里，滚动时吸底 */
+.selbar{position:sticky;bottom:0;z-index:6;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;margin:14px 0 6px;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:14px;box-shadow:0 -8px 20px rgba(15,23,42,.07);backdrop-filter:blur(6px)}
+.selinfo,.selgo,.selactions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.selbar .pill{font-size:12px}
+@media(max-width:720px){.selbar{align-items:stretch}.selinfo,.selgo{width:100%;justify-content:space-between}.selactions{gap:6px}}

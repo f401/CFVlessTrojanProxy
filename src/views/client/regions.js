@@ -300,6 +300,29 @@ async function loadAll(){
    el.addEventListener('change', () => { try { localStorage.setItem('rg:' + id, el.value); } catch (ignore) {} render(); });
  }
  try { const at = Number(localStorage.getItem('rg:draftAt') || 0); if (at && Date.now() - at > DRAFT_TTL) localStorage.removeItem('rg:draftAt'); } catch (ignore) {}
+ /** 批量动作：探测已勾选的“测试节点”，以及五类清空（7.541 之前这六个按钮一个都没绑定）。 */
+ function wireBulk(){
+  const on = (id, fn) => { const el = $('#' + id); if (el) el.addEventListener('click', fn); };
+  // 探测只认“测试节点”勾选：批量入口过去只能对当前结果集跑，勾了也不生效
+  on('probeTest', () => {
+   const picked = rows.filter((r) => r.test);
+   if (!picked.length) { toast('先勾选“测试节点”再点探测'); return; }
+   runProbe(picked);
+  });
+  // 清空分三档：本页可见 / 当前地区筛选 / 全部；测试勾选只有本页与全部两档
+  const clearFlag = (role, scope) => {
+   const pick = scope === 'all' ? rows : scope === 'page' ? shown() : rows.filter((r) => regionSel.has(r.cc || 'ZZ'));
+   if (!pick.length) { toast('当前范围内没有可取消的勾选'); return; }
+   for (const r of pick) r[role] = false;
+   update();
+  };
+  on('clearCurrent', () => clearFlag('saved', 'page'));
+  on('clearRegion', () => clearFlag('saved', 'region'));
+  on('clearSaved', () => clearFlag('saved', 'all'));
+  on('clearCurrentTest', () => clearFlag('test', 'page'));
+  on('clearTest', () => clearFlag('test', 'all'));
+ }
+ wireBulk();
  loadAll();
  window.review = { get rows() { return rows; }, visible: shown, get region() { return region; }, get filter() { return filter; } };
 })();
