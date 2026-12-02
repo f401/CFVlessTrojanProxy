@@ -4280,6 +4280,7 @@ ok("7.539 现探改成后台跑", panelSrc538.includes("this.c.ctx.waitUntil(REL
 ok("族探测失败有可读文案", cliSrc538.includes("未知（探测超时）"), "不能只显示「未知」");
 ok("客户端采用服务端非 CF 结论", cliSrc538.includes("if (data.other) r.other = data.other;"), "回填必须用服务端判断");
 
+const cliSrc540 = fs.readFileSync("src/views/client/regions.js", "utf8");
 // [427] 7.539：族现探改成后台跑（响应立刻回 pending，前端轮询补写）
 const panelSrc539 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
 const cliSrc539 = fs.readFileSync("src/views/client/regions.js", "utf8");
@@ -4288,6 +4289,10 @@ ok("族未知时回 pending", panelSrc539.includes('const famProbe = egressFam ?
 ok("有 op=fam 轮询入口", panelSrc539.includes('if (op === "fam") {'), "补写要有只读端点");
 ok("前端轮询三次", cliSrc539.includes("function pollFam(r, tries = 3)"), "不能无限轮询");
 ok("轮询成功即清掉备注", cliSrc539.includes("delete r.famNote"), "族补上后不能再显示超时");
+const saveCalls540 = (cliSrc540.match(/saveProbeCache\(\);/g) || []).length;
+ok("单条探测也写浏览器副本", saveCalls540 >= 3, `saveProbeCache 调用点 ${saveCalls540} 个，应含批量/单条/族补写`);
+ok("族补写也落副本", cliSrc540.includes("r.other = '不转发'; delete r.famNote; render(); saveProbeCache();"), "polFam 成功也要落副本");
+ok("副本带非 CF 列", cliSrc540.includes("other: r.other, at: now"), "刷新后不能退回未测");
 ok("op=fam 进得了探测分派", panelSrc539.includes('opRaw === "probe" || opRaw === "fam" ||'), "漏了白名单就会回整页 HTML");
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);

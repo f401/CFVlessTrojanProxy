@@ -35,6 +35,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
     if (r.quality === '未测' && e.quality && e.quality !== '未测') { r.quality = e.quality; r.family = e.family || r.family; }
     if (r.ms === null && typeof e.ms === 'number') r.ms = e.ms;
     if (r.reach === '未测' && e.reach && e.reach !== '未测') r.reach = e.reach;
+    if (r.other === '未测' && e.other && e.other !== '未测') r.other = e.other;
    }
   } catch (e) { /* 本地缓存坏掉不影响页面 */ }
  }
@@ -45,7 +46,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
    const now = Date.now();
    for (const r of rows) {
     if (r.quality === '未测' && r.ms === null && r.reach === '未测') continue;
-    cache[r.id] = { quality: r.quality, family: r.family, ms: r.ms, reach: r.reach, at: now };
+    cache[r.id] = { quality: r.quality, family: r.family, ms: r.ms, reach: r.reach, other: r.other, at: now };
    }
    localStorage.setItem(PROBE_CACHE_KEY, JSON.stringify(cache));
   } catch (e) { /* 配额满/隐私模式：只能少一份副本 */ }
@@ -105,7 +106,7 @@ function pollFam(r, tries = 3){
       const resp = await fetch(location.pathname, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
       const data = await resp.json();
       const fam = Number(data.fam || 0);
-      if (fam === 4 || fam === 6) { r.family = fam; delete r.famNote; render(); return; }
+      if (fam === 4 || fam === 6) { r.family = fam; r.other = '不转发'; delete r.famNote; render(); saveProbeCache(); return; }
     } catch (e) { /* 后台探测还没写完，下一轮再问 */ }
     pollFam(r, tries - 1);
   }, 2000);
@@ -213,6 +214,8 @@ async function loadAll(){
     if (typeof data.proxy === 'boolean') r.proxy = data.proxy;
     if (typeof data.vpn === 'boolean') r.vpn = data.vpn;
     update();
+    /* 单条探测结论只在当前 isolate 内存里，刷新落到别的 isolate 就没了 —— 立刻存浏览器副本 */
+    saveProbeCache();
    }
    toast(data && data.badge ? '已探测 ' + r.id + '：' + data.badge : resp.ok ? '已提交单条探测：' + r.id : '单条探测失败：HTTP ' + resp.status);
   } catch (e) {
