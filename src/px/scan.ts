@@ -53,7 +53,6 @@ export class RetestQueue {
 /** 待复测队列的进程内单例：ScanProbe 写、ScanAlive 读、proxyip 报表展示次数 */
 export const RETEST = new RetestQueue();
 
-// ---- 并入自 scan-probe.ts ----
 // 新候选扫描：在「还没有结论」的候选里轮转，探一批，成功的进存活表并记样本。
 //
 // 与「存活节点复测」（`scan-alive.ts`）分开：那边的对象已经在表里、失败要记账；
@@ -180,7 +179,6 @@ export class ScanProbe {
   }
 }
 
-// ---- 并入自 scan-alive.ts ----
 // 存活节点复测：准入复测队列 → 头部（游标 + 吞吐前 3）→ 其余环切刷新延迟。
 //
 // 三段的差别只在「谁被选中」与「失败要不要记账」，探活动作本身由 `probe-batch.ts` 收口。
@@ -278,7 +276,6 @@ export class ScanAlive {
   }
 }
 
-// ---- 并入自 scan-house.ts ----
 // 一轮维护的收尾三件事：裁两张表（存活表 / 节点统计表）、中转实测、把池子落盘。
 //
 // 三件事的共同点是「都不产生新候选，只清理与记账」：放在一起，读者一眼能看出
@@ -413,7 +410,6 @@ export class ScanHouse {
   }
 }
 
-// ---- 并入自 probe-batch.ts ----
 // 探活批处理：把「一批候选键」按并发上限切成段，逐段握手，结果原样交回。
 //
 // 抽出来是因为池子维护、头部复测、新候选扫描三处都做同一件事（切段 + 并发 + 收集），
@@ -469,6 +465,7 @@ export async function probeBatch(keys: string[], gate: BudgetedIO = BudgetedIO.u
 /**
  * 一轮池子维护的执行器。持有「这一轮」的池子快照与预算，每段一个执行器，`run()` 只负责顺序。
  */
+
 export class PoolScan {
   /** 这一轮的子请求账本：抓源走额度对象取号（7.491 起，之前是裸 fetch，账本里看不见） */
   private readonly gate = new BudgetedIO(new BudgetLedger("cron"));

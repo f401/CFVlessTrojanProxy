@@ -11,6 +11,7 @@ import { NODE_MEMORY } from "../core/node-memory";
 import { IpFamily, IpKind } from "../core/enums";
 import { QUALITY, qualityOf, COVERAGE, CONN_OBS } from "../px/regions";
 import { aliveList, ensurePool, nsOf } from "../px/pool";
+import { ScanHouse } from "../px/scan";
 import { SOCKS } from "../px/selector";
 import { geoLabel, probeSni } from "../px/probe";
 import { html } from "../edge/respond";
@@ -310,6 +311,18 @@ export class RegionsView {
     const target = (this.c.url.searchParams.get("site") || "").slice(0, 256);
     const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
     // 面板走这条：分段取回紧凑数组，客户端自己分组/筛选/渲染（一次给 1600 行实测被 1102 杀掉，见下）
+    if (this.c.url.searchParams.get("geocc") === "1") {
+      // 一次性补国家码：管理员触发，16 次子请求；补完面板立刻能按国家分组
+      const house = new ScanHouse();
+      let filled = 0;
+      // 8 轮 ×2 批 = 16 次子请求：一次把 1600 行的国家码补齐（常规路径是 cron 每轮 200 个）
+      for (let i = 0; i < 8; i++) {
+        const got = await house.poolCountries(this.c.env);
+        if (!got) break;
+        filled += got;
+      }
+      return Response.json({ ok: true, filled });
+    }
     if (this.c.url.searchParams.get("data") === "1") return this.dataView(rows, target);
     if (this.c.url.searchParams.get("format") === "json") {
       // 默认只回前 200 行：全量 1600 行序列化后仍近 400KB，3 并发实测 98% 被 1102 杀掉；
