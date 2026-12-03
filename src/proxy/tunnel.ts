@@ -129,6 +129,14 @@ export function pipeBack(
     .pipeTo(
       new WritableStream({
         async write(chunk) {
+          // 取证分支（?lean=1）：不走任何记账与拷贝，只把字节原样推给客户端。
+          // 与默认路径对比「断点字节数」，就能判断杀连接的是不是每消息的 CPU 开销。
+          if (st.debugLean) {
+            const raw = chunk instanceof Uint8Array ? chunk : toU8(chunk);
+            st.down += raw.length;
+            if (!safeSend(ws, raw)) throw new Error("client gone");
+            return;
+          }
           const u8 = toU8(chunk);
           // 热路径：加字节 → 比阈值 → 发送。其余全在 tick 里（每 512 KB）
           st.down += u8.length;
