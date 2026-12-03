@@ -134,7 +134,20 @@ export function pipeBack(
           if (st.debugLean) {
             const raw = chunk instanceof Uint8Array ? chunk : toU8(chunk);
             st.down += raw.length;
-            if (!safeSend(ws, raw)) throw new Error("client gone");
+            // 首字节看门狗必须撤销，否则 10 秒后它会把正在下载的连接掐掉（第一次 lean 对照
+            // 就是被它杀在 8.9 秒 / 6.9 MB，与平台断流无关）；两个调用都是幂等的
+            clearWd();
+            if (dlTimer === null) armDl();
+            // 首块仍要拼协议头（CONNECT 的 200 应答），否则客户端看到的第一段不是 TLS 记录
+            if (st.header && !st.headerSent) {
+              const merged = new Uint8Array(st.header.length + raw.length);
+              merged.set(st.header, 0);
+              merged.set(raw, st.header.length);
+              if (!safeSend(ws, merged)) throw new Error("client gone");
+              st.headerSent = true;
+            } else if (!safeSend(ws, raw)) {
+              throw new Error("client gone");
+            }
             return;
           }
           const u8 = toU8(chunk);
