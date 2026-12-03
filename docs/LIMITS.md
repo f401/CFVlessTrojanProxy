@@ -300,3 +300,46 @@ DO 的内存会短暂领先磁盘。
 - 已修：**DNS** 是唯一由客户端直接放大的子请求来源，7.508 给它单独的有限账本（`BudgetedIO.forRequest()`，`sub: 48`），超限只丢一个查询。
 - 观测：会话级账本的 `snapshot()` 不进 `/health`；要看单次连接花了多少，只能看 `dnsBudget`（DNS 被拒次数）与 `?debug?budget=1`（请求级）。
 - 未做：把会话级也改成有限账本。理由是它会改变拨号失败形态，而目前没有真实证据表明拨号级 2 次/流的累计能逼近 50；有证据再动。
+
+## Q. 长连接为什么会在半路断，以及 git clone 到底能不能跑（7.549–7.552 实测）
+
+结论先说：**单条 WS 连接活不过 40–60 秒**（字节数不固定），所以「一次请求传完」的大传输不可靠；
+**分段/重试路径可用**，因此 `git clone` 对中小仓库能用、大仓库要靠 `--depth 1 --filter=blob:none` 或 tarball 分段。
+
+### Q1. 断在哪、怎么取证
+
+- 触发：`.tmp-sim/bigdl.mjs tput - <MB>`（VLESS+WS 直连 CF 入口，下 `storage.googleapis.com` 的 chrome 安装包）。
+  同一份代码同一分钟重复跑，断点是 **77.3 MB / 40.9 s**、**120.0 MB / 62.4 s**、**98.7 MB / 39.6 s**：字节数与时间都不固定。
+- 判据：断流前后 `/<uuid>/logs` 里 `hb iso=25MB` 每 3 秒照打、字节数不再增长 ⇒ isolate 活着、数据面停住；
+  那几轮**没有** `dl close` / `pipe error`，说明不是我们代码主动关的。
+- 同分钟配对（`.tmp-sim/direct-dl.mjs` 直连源站）：`14.4 MB / 419 s = 35 KB/s` 后超时；紧接着隧道 `26.0 MB / 282 KB/s`。
+  ⇒ 本机到源站的裸链路本来就差，隧道反而快 8 倍 —— 「慢」与「断」是两件事。
+
+### Q2. 已做的两处修复
+
+- **7.549 / 7.552 停滞看门狗**（`src/proxy/tunnel.ts` 的 `armDl`）：下行 15 s 无增长且**已经传过 ≥8 KB** 才切断
+  （`cnt("dlStall")` + `ws.close(1011, "downlink stall")`）。8 KB 这个下限是 7.552 补的：握手阶段本来就安静
+  （服务端飞行发完、客户端在校验证书），那时切断会把「可能还有救」变成「一定失败」—— git 的 smart-HTTP 不能续传，
+  一次切断就整次 clone 失败。
+- **7.550 按站点切腿**（`src/core/traffic-memory.ts` 的 `stalledAt` / `markStall` / `preferRelay`）：某站点在直连腿停过一次，
+  10 分钟内同站的下一条连接改走中继腿（`src/proxy/fallback.ts` 的 `wantPin`）。效果：默认路径 27 段里 14 段成功 → 16/16；
+  整档 26 段 × 8 MB **26/26 成功**。
+
+### Q3. git clone 实测
+
+| 目标 | 结果 | 说明 |
+|---|---|---|
+| `octocat/Hello-World` | 成功 | 极小仓库，`--depth 1` |
+| `nodejs/node-gyp` | **成功，3.37 MB / 15 s** | 普通仓库，`--depth 1` |
+| `git/git` | **成功，65.9 MB / 60 s** | 大仓库，`--depth 1`，`Updating files: 100% (4876/4876)` |
+| `denoland/deno_docs` | 卡住 | **仓库不存在**（`api.github.com/repos/…` → 404）；GitHub 对 smart-HTTP 的 refs 请求回 **401**，git 于是调用 `git-credential-manager get` 等凭据输入 ⇒ 看起来像 hang |
+
+复现工具：`.tmp-sim/httpws.mjs` 是本地 HTTP CONNECT → WS 桥（VLESS 头 23 + len，下行首帧丢 2 字节）：
+
+```powershell
+node .tmp-sim/httpws.mjs 1093
+git -c http.proxy=http://127.0.0.1:1093 -c http.version=HTTP/1.1 clone --depth 1 https://github.com/git/git .tmp-sim/ct16
+```
+
+**诊断提示**：`git clone` 「卡住」先看目标是否真的存在 —— 对不存在的仓库 GitHub 回 401 而不是 404，
+git 会去问凭据管理器（非交互环境下就是无限等待）。用 `curl -x http://127.0.0.1:1093 -o NUL -w "%{http_code}" "https://github.com/<org>/<repo>.git/info/refs?service=git-upload-pack"` 一次就能分辨 200 与 401。
