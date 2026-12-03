@@ -306,12 +306,11 @@ export class SessionRouter {
   private async viaPinned(host: string, port: number): Promise<Socket | null> {
     const o = this.o;
     // 这个目标要不要绕中继：?px=1 明说要，或者它是 CF 托管/在名单里/失败学习过
-    // 再加一条：这一站最近在直连腿上停住过（大文件下载的典型表现）⇒ 本次改走中继腿，
-    // 否则客户端只会一次次拿到同一条会停的连接。
-    const wantPin =
-      o.pxForce === 1 ||
-      TRAFFIC_MEMORY.preferRelay(host) ||
-      (await DIALER.isCfTarget(o.env, host, o.budget).catch(() => false));
+    const cfTarget = await DIALER.isCfTarget(o.env, host, o.budget).catch(() => false);
+    // 「这一站停过」不能用来决定走不走中继：中继只可靠转发 CF 托管站点（见上面 2026-11-26 实测），
+    // 把 storage.googleapis.com 这类非 CF 站点推进中继腿等于必败 —— 7.550 上线后线上 5/5 次
+    // 都是 `empty close -> _R9`、7.7 秒零字节。停过只用来**换一条中继**，见下面的 `node`。
+    const wantPin = o.pxForce === 1 || cfTarget;
     if (!wantPin) {
       // 不需要中继：直连优先（本链路实测直连优于绕中继），但把用户点名的节点钉成中继候选，
       // 真需要绕时不换别的节点（`forceRelayIp` 只改候选来源，不强制走中继）
@@ -333,7 +332,8 @@ export class SessionRouter {
       }
     }
     // 用户点名节点：失败回调里记 rgFail 并关连接，绝不换节点/回落（?node= 的硬语义）
-    const node = o.pinnedNode || "";
+    // 但如果这一站刚在这条中继上停过，就别再撞同一条：留空让它按正常候选重挑
+    const node = TRAFFIC_MEMORY.preferRelay(host) ? "" : o.pinnedNode || "";
     stamp(o.conn, { cf: true });
     const onFail = (msg: string) => {
       o.conn.dead = true;

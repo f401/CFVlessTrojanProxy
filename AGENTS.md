@@ -1,4 +1,4 @@
-- 线上 **7.551**（已部署、可跑）｜仓库 **7.552**（握手阶段的停住不再被自己切断：下行不到 8 KB 就停住的连接交给客户端超时，只有传过大块数据又停住才切；共 319 个缺陷皆已修复）：两者差 1 个版本
+- 线上 **7.552**（已部署、可跑）｜仓库 **7.553**（「停过的站点」只用来换一条中继：非 CF 站点不再因为停过而被推进结构上转发不了它的中继腿；共 320 个缺陷皆已修复）：两者差 1 个版本
 
 # AGENTS.md
 
@@ -129,7 +129,7 @@ Account-level traps (all have happened):
 
 ## 9. Current state
 
-- Repo **7.552**; **live 7.551**（7.541 moves save/probe into a sticky bottom bar and wires the six bulk buttons that never had handlers）
+- Repo **7.553**; **live 7.552**（7.541 moves save/probe into a sticky bottom bar and wires the six bulk buttons that never had handlers）
 - The panel lists all alive ∪ seed nodes, groups by country, and shows quality badge / IP kind / family / proxy-VPN flags / eg-ps-dead-blk-dns facts / optional per-site RTT (`?site=`). `?format=json` keeps the old JSON contract. POST writes the user's own `regions` / `regionTopN` / `targetHost` through the shared `regionConfigList()` helper in `src/proxy/protocol.ts` (also used by admin `op=config`); GET is read-only over in-memory tables. Specified-site probes and per-node quality rechecks are available by POST and each has a 60 s cooldown. Template lives in `src/views/html/regions.html` (esbuild text loader).
 - Architecture phase is closed: 120 source files, 121 exported classes, 58 module-level singleton names / 59 declarations (`DNS` exists in two layers; `FAM` added in 7.389). `docs/ARCHITECTURE.md` lists every class and who owns it; `docs/命名约定.md` holds the naming rules and the ratcheted singleton admission test (`tools/check-singletons.mjs`).
 - Deliberately not done: merging the six fact tables (`VT`/`PS`/`EG`/`DNS`/`DEAD`/`BLK`) behind one root object. They appear ~540 times in `tests/` and `tools/`; the only gain is one less global. Rationale is recorded in `docs/命名约定.md`.

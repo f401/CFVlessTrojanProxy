@@ -7413,10 +7413,19 @@ export async function case311({ W, ok, fs }) {
   W.cnt("pinDirect");
   // 源码锁：分流写在 viaPinned 里，硬钉语义仍在
   const fb410 = fs.readFileSync("src/proxy/fallback.ts", "utf8");
-  ok("[410] 钉节点先判是否需要中继", /const wantPin =[\s\S]{0,200}o\.pxForce === 1[\s\S]{0,200}DIALER\.isCfTarget\(/.test(fb410), "没判目标类型");
+  // 7.553：判定拆成 `cfTarget` 一行（停过的站点不能再把非 CF 站点推进中继腿）
+  ok(
+    "[410] 钉节点先判是否需要中继",
+    /const cfTarget = await DIALER\.isCfTarget\([\s\S]{0,400}?const wantPin = o\.pxForce === 1 \|\| cfTarget;/.test(fb410),
+    "没判目标类型",
+  );
   ok("[410] 不需要中继时记 pinDirect", fb410.includes('cnt("pinDirect")'), "没记账");
   ok("[410] 不需要中继时仍钉中继候选", fb410.includes('o.conn.forceRelayIp = o.pinnedNode || ""'), "丢掉了用户点名的节点");
-  ok("[410] 需要中继仍硬钉", fb410.indexOf('const wantPin =') < fb410.indexOf('const node = o.pinnedNode || "";'), "硬钉分支被删");
+  ok(
+    "[410] 需要中继仍硬钉",
+    fb410.indexOf("const wantPin =") < fb410.indexOf("const node = TRAFFIC_MEMORY.preferRelay(host) ?"),
+    "硬钉分支被删",
+  );
   const dl410 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
   ok("[410] 拨号器暴露 isCfTarget", dl410.includes("  async isCfTarget(env: Env, host: string, budget: BudgetedIO): Promise<boolean> {"), "没有公有判定");
   ok("[410] DoH 判定只写一处", dl410.split("await withTimeout(isCfHost(host, budget), 1200)").length - 1 === 1, "DoH 判定被复制");
