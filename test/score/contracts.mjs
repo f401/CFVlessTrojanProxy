@@ -7142,7 +7142,7 @@ export async function case288({ fs, ok, W, eq }) {
   ok(`[${G}] cntKeys 登记 fbwd`, srcCnt386.includes('"fbwd"'));
   ok(`[${G}] pipeBack 有 firstByteMs 参数`, srcTun386.includes("firstByteMs: number = FIRST_BYTE_MS"));
   ok(`[${G}] 看门狗定时器 arm/clear`, srcTun386.includes("const armWd") && srcTun386.includes("const clearWd"));
-  ok(`[${G}] 收到字节撤销看门狗`, srcTun386.includes("if (st.down > 0) clearWd()"));
+  ok(`[${G}] 收到字节撤销看门狗`, /if \(st\.down > 0\) \{[\s\S]{0,80}?clearWd\(\)/.test(srcTun386));
   ok(`[${G}] 看门狗触发记 fbwd`, srcTun386.includes('cnt("fbwd")'));
   ok(`[${G}] 看门狗触发关 socket`, srcTun386.includes("closeQuietly(sock)"));
   ok(`[${G}] 看门狗触发不关客户端 WS`, srcTun386.includes("if (!clientGone && !wdFired)"));

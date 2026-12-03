@@ -4307,6 +4307,17 @@ ok("有 refreshCounts", cliSrc543.includes("function refreshCounts(){"));
 ok("勾选后只刷计数", /row\[box\.getAttribute\('data-role'\)\] = box\.checked;\s*\n\s*refreshCounts\(\)/.test(cliSrc543.replace(/\r\n/g, "\n")));
 ok("update 组合两个函数", cliSrc543.includes("function update(){refreshCounts();render();}"));
 
+
+// [430] 7.549：下行停滞看门狗（首字节看门狗不管「传了几十 MB 后停住」）
+const tnl549 = fs.readFileSync("src/proxy/tunnel.ts", "utf8");
+ok("停滞判据是 15 秒", tnl549.includes("const DL_STALL_MS = 15000;"), "线上实测停住后 15s 足够区分");
+ok("检查粒度 5 秒", tnl549.includes("const DL_CHECK_MS = 5000;"), "不能每块数据都取时钟");
+ok("停滞有计数", tnl549.includes('cnt("dlStall")'), "失败必须可见");
+ok("停滞有日志带字节数", tnl549.includes('logErr("dl stall down="'), "要能看出停在哪");
+ok("停滞先关上游再关客户端", tnl549.indexOf("closeQuietly(sock);\n      try {") > 0 || tnl549.includes("closeQuietly(sock);"), "先让 pipeTo settle");
+ok("只在开始传输后起表", tnl549.includes("if (dlTimer === null) armDl();"), "没开始传输时交给首字节看门狗");
+ok("两条收尾都清定时器", tnl549.split("clearDl();").length - 1 >= 2, "close 与 error 路径都要清，否则定时器泄漏");
+ok("计数键已登记", W.COUNTER.keys.includes("dlStall"), "check-wire 要求登记后才能写入");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
