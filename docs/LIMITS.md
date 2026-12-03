@@ -343,3 +343,39 @@ git -c http.proxy=http://127.0.0.1:1093 -c http.version=HTTP/1.1 clone --depth 1
 
 **诊断提示**：`git clone` 「卡住」先看目标是否真的存在 —— 对不存在的仓库 GitHub 回 401 而不是 404，
 git 会去问凭据管理器（非交互环境下就是无限等待）。用 `curl -x http://127.0.0.1:1093 -o NUL -w "%{http_code}" "https://github.com/<org>/<repo>.git/info/refs?service=git-upload-pack"` 一次就能分辨 200 与 401。
+
+### Q4. 没有 tcpdump 时怎么取证：三层事件代替 TCP 头（7.553）
+
+本机**没有** `tcpdump` / `tshark` / `dumpcap`，`pktmon` 需要管理员（实测 `PktMon.exe start` 报
+「无法获取当前状态」，`filter add` 也失败），所以拿不到 TCP 头。改用「自建全手写栈」取证：
+
+`net.connect(边缘:443)` → 外层 `tls`（servername = 入口域）→ 手写 WS 升级 → VLESS 头 →
+WS 帧还原成 `Duplex` → **内层 `tls`（servername = 目标站，端到端）** → HTTP GET。
+每一层都能挂事件，于是「谁先关、怎么关」等价于看 TCP 头：
+
+| 观测点 | 含义 |
+|---|---|
+| `raw socket 'error'` 里 `ECONNRESET` | 对端发 RST（硬关） |
+| `raw socket 'close'` 且 `hadError=false` | 收到 **FIN**（优雅关闭） |
+| 内层 `tls 'end'` | 目标站发了 `close_notify` |
+| 收到 WS close 帧（1000/1011） | 边缘按协议关闭 |
+| 都没有、只有 `1006` | 没有 close 帧，连接凭空消失 |
+
+实测（`.tmp-sim/wsclose2.mjs`，210 MB 目标，7.553 线上）：
+
+```
+0.3s TCP up | 0.8s outer TLS 1.3 | 1.4s ws handshake 101 | 1.9s inner TLS 1.3
+… down 逐秒增长（约 150 KB/s）…
+94.7s raw socket CLOSE hadError=false  down=14.4MB
+```
+
+结论三条：
+
+1. **是 FIN，不是 RST** —— 边缘/平台正常关闭了 TCP，而不是网络设备 reset；
+2. **没有 WS close 帧、没有 `close_notify`** —— 不是应用层按协议收尾；
+3. **worker 侧没有对应日志** —— 同一时刻 `/<uuid>/logs` 里只有小连接的 `dl close 14643B`，
+   这条 14 MB 的连接一条 `dl close` / `dl stall` 都没有 ⇒ 关闭路径**没有执行**，
+   即 isolate 被直接终止（而不是我们的代码关的）。
+
+换不同的跑法，断点分别是 40.9 s / 77.3 MB、62.4 s / 120.0 MB、92 s / 15.7 MB、94.7 s / 14.4 MB：
+**时间与字节都不固定**，与「某次请求的 CPU 预算耗尽」这类资源的形态一致，而不是固定上限。
