@@ -83,6 +83,8 @@ export function pipeBack(
       if (Date.now() - dlAt < DL_STALL_MS) return;
       clearDl();
       cnt("dlStall");
+      // 把这一站记成「直连腿停过」：本次连接已经救不回来了，但下一次同站连接会改走中继腿
+      TRAFFIC_MEMORY.markStall(st.host);
       logErr("dl stall down=" + Math.round(st.down / 1048576) + "MB", st.node || "");
       // 先关上游 socket 让 pipeTo 立刻 settle（close 会带 down>0 走 onClose(true)），
       // 再关客户端 WS：避免补救链在这个已经死掉的上游上继续挂着。
@@ -300,4 +302,3 @@ export function pipeBack(
       }
     });
 }
-

@@ -7413,7 +7413,7 @@ export async function case311({ W, ok, fs }) {
   W.cnt("pinDirect");
   // 源码锁：分流写在 viaPinned 里，硬钉语义仍在
   const fb410 = fs.readFileSync("src/proxy/fallback.ts", "utf8");
-  ok("[410] 钉节点先判是否需要中继", fb410.includes('const wantPin = o.pxForce === 1 || (await DIALER.isCfTarget('), "没判目标类型");
+  ok("[410] 钉节点先判是否需要中继", /const wantPin =[\s\S]{0,200}o\.pxForce === 1[\s\S]{0,200}DIALER\.isCfTarget\(/.test(fb410), "没判目标类型");
   ok("[410] 不需要中继时记 pinDirect", fb410.includes('cnt("pinDirect")'), "没记账");
   ok("[410] 不需要中继时仍钉中继候选", fb410.includes('o.conn.forceRelayIp = o.pinnedNode || ""'), "丢掉了用户点名的节点");
   ok("[410] 需要中继仍硬钉", fb410.indexOf('const wantPin =') < fb410.indexOf('const node = o.pinnedNode || "";'), "硬钉分支被删");

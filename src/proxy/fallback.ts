@@ -1,4 +1,5 @@
 import { NodeStatsTable, CANDS } from "../nodes/score";
+import { TRAFFIC_MEMORY } from "../core/traffic-memory";
 import { CONNECT_MS, errMsg, withTimeout } from "../core/util";
 import { checkTarget, parseProxyIp } from "./dial";
 import { DIALER } from "./dialer";
@@ -305,7 +306,12 @@ export class SessionRouter {
   private async viaPinned(host: string, port: number): Promise<Socket | null> {
     const o = this.o;
     // 这个目标要不要绕中继：?px=1 明说要，或者它是 CF 托管/在名单里/失败学习过
-    const wantPin = o.pxForce === 1 || (await DIALER.isCfTarget(o.env, host, o.budget).catch(() => false));
+    // 再加一条：这一站最近在直连腿上停住过（大文件下载的典型表现）⇒ 本次改走中继腿，
+    // 否则客户端只会一次次拿到同一条会停的连接。
+    const wantPin =
+      o.pxForce === 1 ||
+      TRAFFIC_MEMORY.preferRelay(host) ||
+      (await DIALER.isCfTarget(o.env, host, o.budget).catch(() => false));
     if (!wantPin) {
       // 不需要中继：直连优先（本链路实测直连优于绕中继），但把用户点名的节点钉成中继候选，
       // 真需要绕时不换别的节点（`forceRelayIp` 只改候选来源，不强制走中继）
