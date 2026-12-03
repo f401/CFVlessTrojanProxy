@@ -379,3 +379,22 @@ WS 帧还原成 `Duplex` → **内层 `tls`（servername = 目标站，端到端
 
 换不同的跑法，断点分别是 40.9 s / 77.3 MB、62.4 s / 120.0 MB、92 s / 15.7 MB、94.7 s / 14.4 MB：
 **时间与字节都不固定**，与「某次请求的 CPU 预算耗尽」这类资源的形态一致，而不是固定上限。
+
+**第 4 条补充（7.553 复测，把「没日志」这件事钉死）**：断流后**立刻**读 `/<uuid>/logs`，日志环里
+只有同期几条 4–14 KB 的探针 `dl close`，**没有任何一条以 MB 结尾的 `dl close`**；`n=10` 说明环也没被挤爆
+（环上限 40 条、同前缀去重 8 条），所以这不是「日志被冲掉」，而是**这条连接的关闭路径从未执行**
+—— 与「FIN 且无 close 帧」互相印证：**是平台把连接/isolate 收掉了，不是我们关的**。
+
+平台侧判定（`outcome` = exceededCpu / killed）在本机拿不到，已逐个排除：
+
+- Workers Tail API：`POST /accounts/{acc}/workers/scripts/proxyx/tails` 能建会话（返回 tail id 与
+  `wss://tail.developers.workers.dev/<id>`），但本机 DNS 把 `tail.developers.workers.dev`
+  解析到 `154.85.102.30`（连接 ETIMEDOUT）；钉 Cloudflare 边缘 IP + SNI 重连得到 `ECONNRESET`；
+  `wrangler tail` 走同一域名，同样 ETIMEDOUT；
+- 公共 DoH（`1.1.1.1` / `dns.google` / `cloudflare-dns.com`）在本机全部不可达，拿不到权威 IP；
+- GraphQL 分析 API 的 `workersInvocationsAdaptive` **没有 `outcome` 维度**（实测报
+  `unknown field "outcome"`），只有 requests/errors/subrequests。
+
+结论：**没有 tcpdump（缺管理员）、也没有 Tail（DNS 污染）时，能做到的极限就是「FIN + 无 close 帧
++ 无关闭日志」这三条互相独立的证据**；剩下的「到底触发了哪条平台限额」只能靠控制变量实验
+（例如把 `WS_MAX_BUFFER` 从 64 MB 降到 8 MB，看 FIN 是否消失）在下一轮收敛。
