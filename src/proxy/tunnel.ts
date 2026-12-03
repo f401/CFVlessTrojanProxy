@@ -297,6 +297,9 @@ export function pipeBack(
       clearDl(); // 流已 settle：无论走哪条收尾路径都要停掉停滞检查
       if (!clientGone && !wdFired) {
         try {
+          // 握手尺寸（<8 KB）就报错的连接，多半是这条出口被目标站重置（CF 出站 v4/v6 混用），
+          // 记成「这一站该走中继腿」，下一次同一站点换腿再试（下载场景由 7.550 负责补这一刀）。
+          if (st.down < 8192) TRAFFIC_MEMORY.markStall(st.host);
           ws.close(1011, "pipe error");
         } catch (e) {}
       }
