@@ -81,6 +81,10 @@ export function pipeBack(
         return;
       }
       if (Date.now() - dlAt < DL_STALL_MS) return;
+      // 下行还不到 8 KB 就停住：这多半停在 TLS 握手/首个响应头（git 这类客户端会一直等
+      // 服务端后续字节，而服务端以为已经发完）。这时关连接会把「还有救」变成「一定失败」，
+      // 而且客户端自己就有超时；只有「已经传过大块数据又停住」才值得我们动手切断。
+      if (st.down < 8192) return;
       clearDl();
       cnt("dlStall");
       // 把这一站记成「直连腿停过」：本次连接已经救不回来了，但下一次同站连接会改走中继腿
