@@ -172,10 +172,12 @@ export async function streamUpstreamByWs(target: string): Promise<Response> {
       while ((server.bufferedAmount || 0) > 1048576) {
         await new Promise<void>((r) => setTimeout(r, 4));
       }
-      server.send(value);
+      // 必须拷成当前 realm 的 Uint8Array：tunnelfetch 的 chunk 是它自己那份 Buffer 实现，
+      // 直接丢给 workerd 的 send 会报 TypeError: The value cannot be converted …（7.555 实测）
+      server.send(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
     }
     finish(1000, "done");
-  })().catch((e: unknown) => finish(1011, errWithStack(e, 60)));
+  })().catch((e: unknown) => finish(1011, errWithStack(e, 200)));
   return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
 }
 /**
