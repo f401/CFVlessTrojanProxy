@@ -1,4 +1,4 @@
-import { closeQuietly, enc, errMsg, safeSend, toU8 } from "../core/util";
+import { closeQuietly, enc, errMsg, safeSend, streamZerosByWs, toU8 } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
 import type { Socket } from "cloudflare:sockets";
 import { Connection } from "./connection";
@@ -95,7 +95,6 @@ export class ProxySession {
     // hb=1：调试心跳（判断断流是 isolate 被杀还是连接被掐）；rx=<ip[:port]>：诊断钉一条中继（吞吐体检用）
     const qrx = (q.get("rx") || "").trim();
     this.rxPin = qrx && /^[0-9a-zA-Z.:\[\]-]{3,64}$/.test(qrx) ? qrx : "";
-
     this.conn = new Connection(env, ctx, this.mode, this.ipTag);
     this.conn.debugBeat = q.get("hb") === "1"; // hb=1：调试心跳，断流取证用；burn=MS：每 512KB 烧 MS 毫秒 CPU
     this.conn.debugBurn = Number(q.get("burn") || 0) || 0; this.conn.debugLean = q.get("lean") === "1"; // 取证开关
@@ -124,7 +123,6 @@ export class ProxySession {
    * @returns {Promise<Response>} 101 响应
    */
   async run(): Promise<Response> {
-    // 鉴权表在升级之前读：解析首帧要用它，而 loadUsers 有缓存，冷启动也只是一次 KV 读。
     this.users = await loadUsers(this.env);
     // 计数放在这里而不是构造里：构造在请求被拒时也会跑，看着像「连上了」的假信号。
     cnt("conn");
@@ -201,6 +199,8 @@ export class ProxySession {
     }
     // 首包写入 + 双向搬运 + 0 字节关闭的补救链都在 Attacher 里（P5-4）：
     // 目标是 CF 托管站点时首个连接会被静默丢弃，靠 onClose 重试到 proxyip。
+    const vz = Number(this.queryParams().get("vzeros") || 0); // VLESS 包装但不拨上游：排除「上游 connect」变量
+    if (vz > 0) return streamZerosByWs(this.serverWS, vz);
     const sock = await this.dial(r.host, r.port);
     if (!sock) return;
     await this.attacher.run(

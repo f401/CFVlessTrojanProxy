@@ -467,3 +467,34 @@ export const VERSION = "7.556";
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。
 
+/**
+ * 功能：往一条已升级的 WebSocket 灌纯零字节（取证用：验证「不拨上游」时这条写路径能跑多久）。
+ *
+ * 为什么需要它（7.556 取证）：真实隧道在 11–120 MB / 40–127 s 被 FIN，而纯 WS 零流 400 MB 跑完。
+ * 两者的差别除了「有没有上游 connect」，还有「有没有 VLESS 头解析」。这个函数补的就是后者：
+ * 客户端照常用 VLESS 封包，服务端解析完协议头后**不拨号**，直接在这里灌零流。
+ * @param ws 已 accept 的服务端 socket
+ * @param mb 要发多少 MB
+ * @returns {Promise<void>} 发完或客户端断开时返回
+ */
+export async function streamZerosByWs(
+  ws: { send(data: Uint8Array): void; close(code?: number, reason?: string): void; bufferedAmount?: number },
+  mb: number,
+): Promise<void> {
+  const block = new Uint8Array(16384);
+  const total = Math.max(0, Math.floor(mb)) * 1048576;
+  try {
+    for (let sent = 0; sent < total; sent += block.length) {
+      // 背压与真实隧道的 pipeBack 保持一致：缓冲超过 1 MB 就让一步
+      while ((ws.bufferedAmount || 0) > 1048576) await new Promise<void>((r) => setTimeout(r, 4));
+      if (!safeSend(ws as unknown as Parameters<typeof safeSend>[0], block)) break;
+    }
+    ws.close(1000, "vzeros done");
+  } catch (e) {
+    try {
+      ws.close(1011, errMsg(e));
+    } catch (ignore) {
+      /* 已经关了 */
+    }
+  }
+}
