@@ -1,5 +1,5 @@
 // 建连已统一走 BudgetedIO.openSocket（7.362）：这个文件不再直接 import cloudflare:sockets
-import { Client, openConnection } from "tunnelfetch";
+import { Client } from "tunnelfetch";
 import { splitRelay } from "./relay-addr";
 import { BudgetedIO } from "./budgeted-io";
 import { CONNECT_MS, withTimeout } from "./util";
@@ -123,84 +123,6 @@ export class TunnelFetchTransport implements ProbeTransport {
   }
 }
 
-/**
- * 功能：把一条上游连接的字节直接灌进 WebSocket —— 只为取证，不是数据面。
- *
- * 为什么需要它（7.555）：三组对照已排除「平台流式上限 / WS 写路径 / 每消息 CPU」，
- * 只剩隧道里的上游 `connect()` socket。这个函数不解析 VLESS、不记账、不做任何帧处理，
- * 只做「拨上游 → 把响应体原样灌进 WS」：如果它也 30–60 秒被 FIN，说明死的是上游连接；
- * 如果它能跑完，问题就在我们的帧层。
- * @param target 目标 URL（`https://host/path`）
- * @returns {Promise<Response>} 101 升级响应
- */
-export async function streamUpstreamByWs(target: string, note?: (m: string) => void): Promise<Response> {
-  // 取证端点必须能自证：没有日志就无法区分「fetch 没返回」与「reader 不给块」（7.555 实测卡 171 s 零字节）
-  const startedAt = Date.now();
-  const pair = new WebSocketPair();
-  const [client, server] = Object.values(pair);
-  server.accept();
-  const url = new URL(target);
-  // 请求级额度：这一条取证连接只花一次 connect，和真实数据面共用同一个闸门口径
-  const gate = BudgetedIO.forRequest();
-  const upstream = new Client({
-    connect: (host: string, port: number) => gate.openSocket(host, port),
-    forceTunnel: true,
-  } as unknown as ConstructorParameters<typeof Client>[0]);
-  let closed = false;
-  // 收尾只做一次：reader 读完、上游报错、客户端断开都会走到这里
-  const finish = (code: number, reason: string): void => {
-    if (closed) return;
-    closed = true;
-    try {
-      server.close(code, reason);
-    } catch (e) {
-      /* 已经关了 */
-    }
-    void upstream.close().catch(() => undefined);
-  };
-  void (async () => {
-    // 用 openConnection 而不是 Client.fetch：7.555 实测「有 connect、没有中继」的直拨形态下
-    // fetch 永不 resolve（零字节卡到客户端超时）。openConnection 只做建连 + TLS 握手，
-    // HTTP 头由我们自己写 —— 这正是这条取证要的形状（不经过 Client 的 HTTP 层）。
-    const conn = await openConnection({
-      input: url.toString(),
-      // ConnectFn 要的是 Duplex：把运行时 Socket 拆成流，交给 tunnelfetch 的 TLS 层
-      connect: async (addr: { hostname: string; port: number }) => {
-        // 两条 note 是这次取证的关键：openConnection 挂住时，靠它们区分是「建连没回来」还是「TLS 握手没回来」
-        note?.(`wsu dial ${addr.hostname}:${addr.port}`);
-        const sock = await gate.openSocket(addr.hostname, addr.port);
-        note?.(`wsu sock open ${addr.hostname}:${addr.port}`);
-        return { readable: sock.readable, writable: sock.writable };
-      },
-    } as unknown as Parameters<typeof openConnection>[0]);
-    note?.(`wsu open ${url.host} in ${Date.now() - startedAt}ms`);
-    const writer = conn.writable.getWriter();
-    // 最小请求：只要响应体；`Connection: close` 让上游传完即关，省掉 keep-alive 判断
-    const head = `GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nAccept: */*\r\nConnection: close\r\n\r\n`;
-    await writer.write(new TextEncoder().encode(head));
-    writer.releaseLock();
-    const reader = conn.readable.getReader();
-    let movedAt = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      if (!movedAt && value && value.byteLength) { movedAt = Date.now(); note?.(`wsu first chunk ${value.byteLength}B after ${movedAt - startedAt}ms`); }
-      if (!value || !value.byteLength) continue;
-      // 背压：WS 缓冲超过 1 MB 就让一步，避免把整份文件排进内存
-      while ((server.bufferedAmount || 0) > 1048576) {
-        await new Promise<void>((r) => setTimeout(r, 4));
-      }
-      // 必须拷成当前 realm 的 Uint8Array：tunnelfetch 的 chunk 是它自己那份 Buffer 实现，
-      // 直接丢给 workerd 的 send 会报 TypeError: The value cannot be converted …（7.555 实测）
-      server.send(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
-    }
-    note?.(`wsu done in ${Date.now() - startedAt}ms`);
-
-    finish(1000, "done");
-  })().catch((e: unknown) => finish(1011, errWithStack(e, 200)));
-  return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
-}
 /**
  * 功能：用运行时自带的 `fetch` 做探测 —— 只能直连，用来看「运行时出口 到目标」这一条腿。
  *
