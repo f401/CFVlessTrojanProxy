@@ -670,10 +670,10 @@ ok(`不超额（pool ${poolN}）`, q.adm <= W.SC.SCAN_SUB, String(q.adm));
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case044({ ok, W, eq }) {
-  ok("并发上限是 6", W.SC.PROBE_CONC === 6, String(W.SC.PROBE_CONC));
+  ok("并发上限是 4（给数据面留 2 个名额）", W.SC.PROBE_CONC === 4, String(W.SC.PROBE_CONC));
   const c1 = W.chunks([...Array(13).keys()], W.SC.PROBE_CONC);
-  eq("13 个切成 3 段", String(c1.length), "3");
-  eq("段大小 6/6/1", c1.map((x) => x.length).join(","), "6,6,1");
+  eq("13 个切成 4 段", String(c1.length), "4");
+  eq("段大小 4/4/4/1", c1.map((x) => x.length).join(","), "4,4,4,1");
   const total = c1.reduce((a, x) => a + x.length, 0);
   eq("切完不丢不多", String(total), "13");
   ok("每段都不超上限", c1.every((x) => x.length <= W.SC.PROBE_CONC), String(Math.max(...c1.map((x) => x.length))));
