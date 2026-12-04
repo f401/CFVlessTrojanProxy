@@ -166,7 +166,10 @@ export async function streamUpstreamByWs(target: string, note?: (m: string) => v
       input: url.toString(),
       // ConnectFn 要的是 Duplex：把运行时 Socket 拆成流，交给 tunnelfetch 的 TLS 层
       connect: async (addr: { hostname: string; port: number }) => {
+        // 两条 note 是这次取证的关键：openConnection 挂住时，靠它们区分是「建连没回来」还是「TLS 握手没回来」
+        note?.(`wsu dial ${addr.hostname}:${addr.port}`);
         const sock = await gate.openSocket(addr.hostname, addr.port);
+        note?.(`wsu sock open ${addr.hostname}:${addr.port}`);
         return { readable: sock.readable, writable: sock.writable };
       },
     } as unknown as Parameters<typeof openConnection>[0]);
