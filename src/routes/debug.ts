@@ -264,6 +264,31 @@ export class DebugMeterProbes {
    * @returns {Promise<Response | null>} 命中参数时返回响应；六个参数都没有时返回 `null`，交给调用方的其余分支
    */
   async run(c: RouteCtx & { id: string }, url: URL, id: string): Promise<Response | null> {
+    // 取证端点（?zeros=<MB>）：不经 WS 隧道、不做任何记账，直接把 N MB 零字节流回去。
+    // 用途：区分「任何 Worker 的流式响应都会在 30–50 s 被平台切断」与「只有我们的 WS 数据面会被切」。
+    const zerosMb = Number(url.searchParams.get("zeros") || 0);
+    if (zerosMb > 0) {
+      const deny = await adminOnly(c);
+      if (deny) return deny;
+      const total = Math.min(zerosMb, 600) * 1048576;
+      const chunk = new Uint8Array(65536);
+      let sent = 0;
+      const body = new ReadableStream({
+        // 每块 64 KB，纯零填充：没有 DO 调用、没有记账，每消息开销接近 0
+        pull(ctl) {
+          if (sent >= total) {
+            ctl.close();
+            return;
+          }
+          const left = total - sent;
+          ctl.enqueue(left >= chunk.length ? chunk : chunk.subarray(0, left));
+          sent += left >= chunk.length ? chunk.length : left;
+        },
+      });
+      return new Response(body, {
+        headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
+      });
+    }
     const spec = this.specs.find((s) => url.searchParams.get(s.param) !== null);
     // 不是这六个参数中的任何一个：让 `debug()` 继续往下走它自己的分支
     if (!spec) return null;
