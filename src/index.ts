@@ -3,6 +3,7 @@ import { ISOLATE } from "./core/state";
 import { errMsg } from "./core/util";
 
 import { handleUpgrade } from "./proxy/session";
+import { streamUpstreamByWs } from "./core/transport";
 import { health } from "./routes/health";
 import { runCron } from "./routes/cron";
 import { admin } from "./routes/admin";
@@ -45,6 +46,10 @@ export default {
       ISOLATE.capture(host, cf.colo); // 本 isolate 的机房：所有统计按它分桶
 
       if ((request.headers.get("Upgrade") || "").toLowerCase() === "websocket") {
+        // 取证（7.555）：`?wsu=<url>` 只验证「上游 socket 寿命」—— 不解析 VLESS、不记账、不做帧处理。
+        // 判定树见 docs/LIMITS.md §Q6：它也 30–60 秒断 ⇒ 死的是上游连接；能跑完 ⇒ 问题在我们的帧层。
+        const wsu = url.searchParams.get("wsu") || "";
+        if (wsu) return await streamUpstreamByWs(wsu);
         return await handleUpgrade(request, env, ctx);
       }
 

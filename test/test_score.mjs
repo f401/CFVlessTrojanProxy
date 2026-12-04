@@ -4318,6 +4318,13 @@ ok("停滞先关上游再关客户端", tnl549.indexOf("closeQuietly(sock);\n   
 ok("只在开始传输后起表", tnl549.includes("if (dlTimer === null) armDl();"), "没开始传输时交给首字节看门狗");
 ok("两条收尾都清定时器", tnl549.split("clearDl();").length - 1 >= 2, "close 与 error 路径都要清，否则定时器泄漏");
 ok("计数键已登记", W.COUNTER.keys.includes("dlStall"), "check-wire 要求登记后才能写入");
+
+// [431] 7.555：?wsu 取证端点只做「上游 → WS」，不解析 VLESS、不记账
+const tfSrc555 = fs.readFileSync("src/core/transport.ts", "utf8");
+const idxSrc555 = fs.readFileSync("src/index.ts", "utf8");
+ok("streamUpstreamByWs 通过 connect 直拨上游", tfSrc555.includes("connect: (host: string, port: number) => gate.openSocket(host, port)"), "取证端点必须走真实 socket");
+ok("streamUpstreamByWs 不碰 VLESS", !tfSrc555.includes("parseHead") && tfSrc555.includes('finish(1000, "done")'), "它只能原样转发字节");
+ok("入口把 ?wsu 分流到取证端点", idxSrc555.includes('searchParams.get("wsu")') && idxSrc555.includes("return await streamUpstreamByWs(wsu);"), "分支要在 handleUpgrade 之前");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

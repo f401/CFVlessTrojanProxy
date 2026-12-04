@@ -124,6 +124,61 @@ export class TunnelFetchTransport implements ProbeTransport {
 }
 
 /**
+ * 功能：把一条上游连接的字节直接灌进 WebSocket —— 只为取证，不是数据面。
+ *
+ * 为什么需要它（7.555）：三组对照已排除「平台流式上限 / WS 写路径 / 每消息 CPU」，
+ * 只剩隧道里的上游 `connect()` socket。这个函数不解析 VLESS、不记账、不做任何帧处理，
+ * 只做「拨上游 → 把响应体原样灌进 WS」：如果它也 30–60 秒被 FIN，说明死的是上游连接；
+ * 如果它能跑完，问题就在我们的帧层。
+ * @param target 目标 URL（`https://host/path`）
+ * @returns {Promise<Response>} 101 升级响应
+ */
+export async function streamUpstreamByWs(target: string): Promise<Response> {
+  const pair = new WebSocketPair();
+  const [client, server] = Object.values(pair);
+  server.accept();
+  const url = new URL(target);
+  // 请求级额度：这一条取证连接只花一次 connect，和真实数据面共用同一个闸门口径
+  const gate = BudgetedIO.forRequest();
+  const upstream = new Client({
+    connect: (host: string, port: number) => gate.openSocket(host, port),
+    forceTunnel: true,
+  } as unknown as ConstructorParameters<typeof Client>[0]);
+  let closed = false;
+  // 收尾只做一次：reader 读完、上游报错、客户端断开都会走到这里
+  const finish = (code: number, reason: string): void => {
+    if (closed) return;
+    closed = true;
+    try {
+      server.close(code, reason);
+    } catch (e) {
+      /* 已经关了 */
+    }
+    void upstream.close().catch(() => undefined);
+  };
+  void (async () => {
+    const resp = await upstream.fetch(url.toString(), { redirect: "manual" });
+    const body = resp.body;
+    if (!body) {
+      finish(1000, "empty");
+      return;
+    }
+    const reader = body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      // 背压：WS 缓冲超过 1 MB 就让一步，避免把整份文件排进内存
+      while ((server.bufferedAmount || 0) > 1048576) {
+        await new Promise<void>((r) => setTimeout(r, 4));
+      }
+      server.send(value);
+    }
+    finish(1000, "done");
+  })().catch((e: unknown) => finish(1011, errWithStack(e, 60)));
+  return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
+}
+/**
  * 功能：用运行时自带的 `fetch` 做探测 —— 只能直连，用来看「运行时出口 到目标」这一条腿。
  *
  * 为什么保留它：`tunnelfetch` 只回答「中继到目标」，而排障时经常需要同一个目标的直连对照。
