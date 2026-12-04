@@ -3421,7 +3421,9 @@ await views.case320({ readView, ok });
   ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env, gate)") < cron.indexOf("await tfbRound(env)"));
   // 钉节点路径必须补 cf 事实，否则整页成功也记不进出口族
   const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
-  ok("钉节点分支写 cf 事实", fb.includes("stamp(o.conn, { cf: true })"));
+  // 7.565：原来恒写 `cf: true`，`?px=1` 把非 CF 目标推进中继腿时会向 viaFallback 与
+  // emptyCloseNonCf 谎称目标是 CF 托管站点；改成写 viaPinned 里刚算出的真实判定。
+  ok("钉节点分支写真实 cf 判定", fb.includes("stamp(o.conn, { cf: cfTarget })"));
   ok("attacher 的 v6 兜底走 stamp", fs.readFileSync("src/proxy/attacher.ts", "utf8").includes('stamp(conn, { via: "v6" })'));
 
   // 陈旧结论必须能被挑出来复验：从页面尺寸反推的族可能写错，错标（v6 标成 v4）会按 ×1 优先，

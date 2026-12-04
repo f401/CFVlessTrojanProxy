@@ -334,7 +334,9 @@ export class SessionRouter {
     // 用户点名节点：失败回调里记 rgFail 并关连接，绝不换节点/回落（?node= 的硬语义）
     // 但如果这一站刚在这条中继上停过，就别再撞同一条：留空让它按正常候选重挑
     const node = TRAFFIC_MEMORY.preferRelay(host) ? "" : o.pinnedNode || "";
-    stamp(o.conn, { cf: true });
+    // 这里不能恒写 `cf: true`：`?px=1` 会把非 CF 目标也推进中继腿，恒写 true 等于向
+    // 下游（viaFallback 的门、emptyCloseNonCf 的判据）谎称目标是 CF 托管站点。
+    stamp(o.conn, { cf: cfTarget });
     const onFail = (msg: string) => {
       o.conn.dead = true;
       o.conn.failed = true;
