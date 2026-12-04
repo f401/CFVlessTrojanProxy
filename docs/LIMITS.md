@@ -531,3 +531,22 @@ WS 帧还原成 `Duplex` → **内层 `tls`（servername = 目标站，端到端
 - `git clone` 用 `--filter=blob:none --no-checkout --depth 1` + `sparse-checkout set --cone <dirs>` + `checkout`；
 - 并发 ≤2、每段独立重试（`curl -C -` / `aria2c -x1 -s1 -k16M --max-tries=8`）；
 - 单连接只用于交互式浏览：可用边界取 **≤30 MB 或 ≤60 秒**（观测到的最早断点 11.4 MB / 40 s 之外仍不保证）。
+
+### Q8. 环境底数：低于 800 KB/s 时，任何测量都没有判别力
+
+2026-12-05 的排查里，同一份代码在几小时内给出完全矛盾的结论：先能跑完 40 MB，随后每次都在 2.5–5 MB 断。
+原因是本机到 Cloudflare 的链路速度本身在 190 KB/s 与 1.1 MB/s 之间漂移，而断点位置主要由链路决定。
+
+因此所有对外部网络的测量都必须先跑 .tmp-sim/envgate.mjs：
+
+`
+direct 4.8MB in 10.8s = 453 KB/s
+GATE fail（链路太差，先不要下结论）
+`
+
+判据是直连 Cloudflare 5 MB 的速率 ≥ 800 KB/s。低于这条线时：
+
+- 「早断在 3 MB」既可能是链路，也可能是代码，二者无法区分，禁止据此改代码；
+- 隧道里 435–600 KB/s 反而比直连 453 KB/s 快，说明瓶颈在本机出口，与 Worker 无关；
+- 需要对比时，先记录环境底数，再在同一次会话内交替跑两组，跨时段数据不可比。
+
