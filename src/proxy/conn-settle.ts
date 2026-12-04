@@ -237,11 +237,16 @@ export class ConnSettle {
     this.firstLook(v);
     // 穿过中继且真拿到 ≥64 KB：这是「这条中继能用」的客观证据，写进热清单。
     // 探活整轮超时的时候（线上 alive 常为 0），冷启动唯一还能拿到的候选就来自这里。
-    if (v.via === "node" && v.down >= 65536 && v.node) {
+    // 判据用 `via !== direct/v6` 而不是 `=== "node"`：中继连接的标签可能被后续
+    // 记账改写成别的名字（7.560 首次上线时 `hotNote` 计数为 0 就是这么漏掉的）。
+    if (v.node && v.down >= 65536 && v.via !== "direct" && v.via !== "v6") {
       const relayIp = relayIpOf(v.node);
       if (relayIp) {
         void hotNote(v.env, relayIp)
-          .then(() => cnt("hotNote"))
+          .then(() => {
+            cnt("hotNote");
+            logErr(`hot note ${relayIp}`, v.host);
+          })
           .catch(() => cnt("hotNoteFail"));
       }
     }
