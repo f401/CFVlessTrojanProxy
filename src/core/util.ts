@@ -288,7 +288,7 @@ export const UP_STALL_MS = 30000;
  * 8 秒还没写进去就说明这条中继不可用 —— 早失败让客户端有机会换一条，也让免费计划的
  * `connect()` 名额（全局 6 个）早点释放。数据面继续用 `UP_STALL_MS`：大块上传确实可能慢。
  */
-export const FIRST_UP_MS = 8000;
+export const FIRST_UP_MS = 20000;
 
 /**
  * 补救链上「再试一条中继」时的首包写入上限，单位毫秒。
@@ -462,7 +462,7 @@ export function probeUrlOf(url: URL): string {
 // 1) 对外导出面不变（六十多个调用点零改动，「行为不变」由测试证明）；
 // 2) `VERSION` 仍然只有这一处真源（`doc-audit` 与发版脚本都读它）。
 
-export const VERSION = "7.556";
+export const VERSION = "7.557";
 
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。

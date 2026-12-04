@@ -131,7 +131,9 @@ export function pipeBack(
         async write(chunk) {
           // 取证分支（?lean=1）：不走任何记账与拷贝，只把字节原样推给客户端。
           // 与默认路径对比「断点字节数」，就能判断杀连接的是不是每消息的 CPU 开销。
-          if (st.debugLean) {
+          // 大响应自动走这条路（7.557）：平台按 CPU 结算，传过 4 MB 之后每字节的记账/拷贝
+          // 都在花同一份预算（线上 exceededResources 的 CPU 恰好顶在 2.02 s）。
+          if (st.debugLean || st.down > 4194304) {
             const raw = chunk instanceof Uint8Array ? chunk : toU8(chunk);
             st.down += raw.length;
             // 首字节看门狗必须撤销，否则 10 秒后它会把正在下载的连接掐掉（第一次 lean 对照

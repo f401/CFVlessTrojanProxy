@@ -3698,7 +3698,7 @@ export async function case207({ fs, ok, eq, W }) {
     "export function toU8", "export function toHex", "export function uuidFromBytes",
     "export function sha224Bytes", "export const SHA_K",
     "export const WS_OPEN", "export const WS_MAX_BUFFER", "export function safeSend", "export function closeQuietly",
-    "export const CONNECT_MS = 2500", "export const UP_STALL_MS = 30000", "export const FIRST_UP_MS = 8000", "export async function withTimeout",
+    "export const CONNECT_MS = 2500", "export const UP_STALL_MS = 30000", "export const FIRST_UP_MS = 20000", "export async function withTimeout",
     "export async function eachLimit",
     "export const SHADOW_DEFAULT", "export function shadowRate", "export const secretPwd",
     "export const P_V", "export const P_T",

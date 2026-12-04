@@ -349,7 +349,7 @@ c.down += 1024;
 c.onUp(10);
 eq("down 累计", c.down, 1024);
 eq("up 累计", c.up, 10);
-eq("初始水位 = 512KB", c.mark, 512 * 1024);
+eq("初始水位 = 2MB", c.mark, 2 * 1024 * 1024);
 
 // 造一个 2 秒、2MB 的窗口
 c.node = "n:443";
@@ -2776,7 +2776,7 @@ await transport.case187({ W, ok, eq, dialerSrc269 });
 // ---- 第 270 组：首包写入上限比数据面短（黑洞中继早失败） ----
 // 首包写不进去说明这条中继不可用：等满 30 秒会让客户端先放弃（实测 17.5 秒）。
 
-eq("首包上限是 8 秒", W.FIRST_UP_MS, 8000);
+eq("首包上限是 20 秒", W.FIRST_UP_MS, 20000);
 eq("数据面仍是 30 秒", W.UP_STALL_MS, 30000);
 ok("首包上限确实比数据面短", W.FIRST_UP_MS < W.UP_STALL_MS);
 

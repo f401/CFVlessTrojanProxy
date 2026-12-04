@@ -205,7 +205,7 @@ export class ClientFlow {
 
 // ---- 门面（对外导出面保持不变） ----
 /** 每收到多少字节触发一次 tick */
-export const TICK_BYTES = 512 * 1024;
+export const TICK_BYTES = 2 * 1024 * 1024;
 
 /**
  * 一条 WebSocket 连接的全部状态与行为。
