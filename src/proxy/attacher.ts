@@ -159,6 +159,9 @@ export class Attacher {
     const { env, clientSocket, conn, host, region } = o;
     // 已经走中转还是 0 字节关闭 → 这次中转失败，必须计数（否则面板上看不出中转在失败）
     cnt("eCloseP");
+    // 非 CF 托管目标结构上走不了中继（中继只可靠转发 CF 托管站点）：这类回空是**预期**结果，
+    // 与「中继本身坏了」分开计数，否则面板上的 eCloseP 会把两种事混成一件事。
+    if (!conn.cf) cnt("emptyCloseNonCf");
     NodeStatsTable.nsEmptyClose(conn.node, true);
     // 经中继 0 字节返回 ⇒ 给「这个站 × 这条中继」记十分钟的短负面记忆。
     // 不记的后果在 7.459 线上看得很清楚：两次失败都是 4 秒 + 4 秒打在同一条出口上，
