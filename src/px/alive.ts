@@ -326,6 +326,29 @@ export async function hotSave(env: Env): Promise<number> {
 }
 
 /**
+ * 功能：把「一条真的传过数据的中继」补进 KV 热清单。
+ *
+ * 为什么需要它：`hotSave` 只认 `EG.v4List()`，而族事实要探活成功才有；线上只要本机链路
+ * 慢到探活整轮超时（8.559 那段实测 alive 0 / eg4 0 / 面板 1600 行全 `probed:0`），热清单
+ * 就一直是空的，冷启动直接进入「盲选」——挑到死中继就是几 MB 后的 `empty close`。
+ * 而「这条中继刚才真的把 ≥64 KB 数据送到了客户端」本身就是最硬的可用证据，不该被浪费。
+ * @param env Worker 环境
+ * @param ip 中继地址（不带端口）
+ * @returns {Promise<boolean>} 是否已在清单里（含本来就在）
+ */
+export async function hotNote(env: Env, ip: string): Promise<boolean> {
+  const host = String(ip || "").trim();
+  if (!host) return false;
+  // 读失败就当空清单：这一条证据还是要写下去，否则下次冷启动依旧没有候选
+  const old = await hotLoad(env).catch(() => [] as string[]);
+  if (old.includes(host)) return true;
+  // 新证据放最前面：`hotLoad` 只取前 `HOT_MAX` 条，最近的才最可能还活着
+  const ips = [host, ...old].slice(0, HOT_MAX);
+  await kvSet(env, HOT_KEY, { at: Date.now(), ips });
+  return true;
+}
+
+/**
  * 功能：取轮换模块的对外快照。冷启动只继承「本机房」的信誉（名单只有名字）。
  * @param env Worker 环境
  * @returns 当前游标、存活条目与面板状态

@@ -25,6 +25,8 @@ export class Counter {
     "cronHbFail",
   "hotSaved",
   "hotSaveFail",
+  "hotNote",
+  "hotNoteFail",
     "hbFail",
     "errPushFail",
     "snapWriteFail",

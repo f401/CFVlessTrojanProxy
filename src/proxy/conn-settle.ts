@@ -12,6 +12,7 @@ import { relayIpOf } from "../core/relay-addr";
 import { CAP } from "../facts/capfacts";
 import { JUDGE } from "../facts/judge";
 import { relNote } from "../facts/relperf";
+import { hotNote } from "../px/alive";
 
 // ---- 并入自 src\proxy\conn-sample.ts ----
 /** 低于这个下行字节数的窗口不构成「吞吐样本」（512KB / 1s 算一个标准样本） */
@@ -234,6 +235,16 @@ export class ConnSettle {
     this.stallShare(v);
     this.aggregate(v);
     this.firstLook(v);
+    // 穿过中继且真拿到 ≥64 KB：这是「这条中继能用」的客观证据，写进热清单。
+    // 探活整轮超时的时候（线上 alive 常为 0），冷启动唯一还能拿到的候选就来自这里。
+    if (v.via === "node" && v.down >= 65536 && v.node) {
+      const relayIp = relayIpOf(v.node);
+      if (relayIp) {
+        void hotNote(v.env, relayIp)
+          .then(() => cnt("hotNote"))
+          .catch(() => cnt("hotNoteFail"));
+      }
+    }
   }
 
   /**
