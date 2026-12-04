@@ -27,6 +27,7 @@ export class Counter {
   "hotSaveFail",
   "hotNote",
   "hotNoteFail",
+  "pxFallbackDirect",
     "hbFail",
     "errPushFail",
     "snapWriteFail",

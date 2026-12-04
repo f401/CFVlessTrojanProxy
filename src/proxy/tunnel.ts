@@ -22,7 +22,8 @@ import type { Connection } from "./connection";
  * @returns 无
  */
 function noteHot(st: Connection): void {
-  if (st.hotNoted || st.down < 65536 || !st.node) return;
+  if (st.hotNoted || st.down < 65536) return;
+  logErr(`hot dbg via=${st.via} node=${st.node || "-"} force=${st.forceRelayIp || "-"}`, st.host);
   st.hotNoted = true;
   const ip = relayIpOf(st.node);
   if (!ip) return;

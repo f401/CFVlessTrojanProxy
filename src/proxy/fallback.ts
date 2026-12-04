@@ -344,6 +344,12 @@ export class SessionRouter {
       o.onHangUp(1011, msg);
     };
     const picked = await o.regionPicker.openPinned(o.env, node, o.conn, o.budget, onFail);
+    // 本该走中继却没拿到 socket（候选为空 / 全被判死）⇒ 调用方会静默落到直连。
+    // 这不是用户意图，必须留痕：线上 `?px=1` 曾 12 MB 全程走直连而日志里看不出来。
+    if (!picked) {
+      cnt("pxFallbackDirect");
+      logErr(`px fallback direct ${host} (wantPin, no relay)`, host);
+    }
     return picked || null;
   }
 
