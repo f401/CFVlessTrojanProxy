@@ -8,9 +8,31 @@ import { nsDecay, NodeStatsTable } from "../nodes/score";
 import { cnt } from "../core/counter";
 import { PEND, pendAdd } from "../store/pend";
 import { doFetch } from "../store/meter-client";
+import { relayIpOf } from "../core/relay-addr";
+import { hotNote } from "../px/alive";
 import type { Connection } from "./connection";
 
 // 传输停滞判据：已开始下行后连续这么久没有新字节，就认定这一跳停住了（线上实测 15 s 足以区分）
+/**
+ * 功能：下行越过 64 KB 且这条连接走的是中继时，把中继记进热清单（每个连接一次）。
+ *
+ * 为什么记在这里：结算阶段 `conn.node` 可能已被清空（7.560 首版 `hotNote` 计数一直是 0），
+ * 而 `write()` 是唯一确定还拿得到 `st.node` 的地方；只在首次越过 64 KB 时写一次，避免每块都打 KV。
+ * @param st 连接状态。
+ * @returns 无
+ */
+function noteHot(st: Connection): void {
+  if (st.hotNoted || st.down < 65536 || !st.node) return;
+  st.hotNoted = true;
+  const ip = relayIpOf(st.node);
+  if (!ip) return;
+  void hotNote(st.env, ip)
+    .then(() => {
+      cnt("hotNote");
+      logErr(`hot note ${ip}`, st.host);
+    })
+    .catch(() => cnt("hotNoteFail"));
+}
 const DL_STALL_MS = 15000;
 // 停滞检查粒度：5 s 一次，避免每块数据都取时钟
 const DL_CHECK_MS = 5000;
@@ -136,6 +158,7 @@ export function pipeBack(
           if (st.debugLean) {
             const raw = chunk instanceof Uint8Array ? chunk : toU8(chunk);
             st.down += raw.length;
+            noteHot(st);
             // 首字节看门狗必须撤销，否则 10 秒后它会把正在下载的连接掐掉（第一次 lean 对照
             // 就是被它杀在 8.9 秒 / 6.9 MB，与平台断流无关）；两个调用都是幂等的
             clearWd();
@@ -155,6 +178,7 @@ export function pipeBack(
           const u8 = toU8(chunk);
           // 热路径：加字节 → 比阈值 → 发送。其余全在 tick 里（每 512 KB）
           st.down += u8.length;
+          noteHot(st);
           // 第一次收到下行就启动停滞看门狗：此后每 5 s 检查一次有没有新字节
           TRAFFIC_MEMORY.egressBytes += u8.length; // 累计到 isolate 级：断点按连接看是随机的，按 isolate 看可能撞同一个数
           // 取证开关（?burn=MS）：每 512 KB 同步空转 MS 毫秒。若断点随 CPU 消耗等比提前，
