@@ -465,3 +465,25 @@ WS 帧还原成 `Duplex` → **内层 `tls`（servername = 目标站，端到端
 所以被 FIN 那几轮里「心跳与连接在同一时刻一起消失」只能有一个解释 ——
 **平台先把 isolate 杀了，连接随后被边缘 FIN 掉**；不是连接先断、isolate 跟着收尾。
 这也再次说明「没有 `dl close` 日志」不是日志问题：关闭路径确实没机会执行。
+
+## Q5. 三个对照把断流钉在「上游 connect() 那一腿」（7.554）
+
+同一台机器、同一个 Worker，三条路各跑一次（目标都是 `storage.googleapis.com` 上的大文件）：
+
+| 路径 | 实现 | 结果 |
+|---|---|---|
+| 纯 HTTP 流 | `/<uuid>/debug?zeros=400`（Streaming Zero，64 KB/块） | 跑过 **12 分钟 / ≥165 MB / 229 KB/s** 仍存活（手动中止） |
+| 纯 WebSocket 流 | `/<uuid>/?wsz=400`（16 KB/块，`bufferedAmount>1MB` 让路） | **400 MB / 10.8 s（≈37 MB/s）**，`code=1000 reason=done` |
+| 真实隧道 | `?mode=tput` + VLESS 帧 + 上游 `connect()` | 30–160 MB / 32–58 s 被服务端 FIN（11 次断点：11.4–120 MB、40–127 s） |
+
+再叠加两条反证：
+
+- `?burn=2`（每 512 KB 多烧约 2 ms）→ **34.7 MB / 102.1 s**，同段对照 **11.4 MB / 121.5 s**：加 CPU 反而更久；
+- `?lean=1`（跳过 `toU8` 拷贝、不累计 `egressBytes`、不跑 `tick`）→ **55.4 MB / 38.7 s** 仍被 FIN。
+
+⇒ 不是平台对流式响应的上限，不是 WS 写路径，也不是每消息 CPU；
+**只剩隧道里的上游 `connect()` socket**（目标侧、中间路径或平台 socket 层在 30–60 s 关它）。
+速率差也指向同一处：纯 WS 37 MB/s vs 隧道 2.6 MB/s。
+
+工程对策（已验证可行）：**不依赖单连接** —— 大文件按 `Range` 分段（26/26 段全过）、
+`git clone` 用 `--filter=blob:none --depth 1` 再 sparse-checkout；单连接只用于交互式浏览。
