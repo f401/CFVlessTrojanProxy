@@ -6,7 +6,7 @@ import { errMsg } from "../core/util";
 
 import { SEED_WRITE_GAP } from "../core/const";
 import { PX_TTL, SEED_KEY, SEED_MAX, SEED_READ_MS, SEED_VER } from "./const";
-import { cnt, cntDelta, cntUnsend } from "../core/counter";
+import { cnt } from "../core/counter";
 import { costOf } from "../nodes/score";
 import { splitRelay } from "../core/relay-addr";
 import { kvGetStrictCached, kvSet } from "../store/index";
@@ -155,7 +155,6 @@ export class SeedStore {
       prevG = this.gen,
       prevDirty = NODE_MEMORY.statisticsDirty,
       prevAt = this.readAt;
-    let sentDelta: Record<string, number> | null = null;
     const bucket = this.bucket();
     const base = new Map();
     for (const n of bucket.nodes || []) if (n && n.k) base.set(n.k, { ...n });
@@ -194,12 +193,10 @@ export class SeedStore {
         return { ok: false, err: String(errMsg(e)).slice(0, 80) };
       }
     }
-    // 全局日计数合并进 seed（跨 isolate 聚合，最多 20 分钟延迟）
-    const d0 = new Date().toISOString().slice(0, 10);
-    const gc: CounterDoc = this.document.cnt && this.document.cnt.d === d0 ? ({ ...this.document.cnt } as CounterDoc) : { d: d0 };
-    const dlt = cntDelta();
-    sentDelta = dlt;
-    for (const [k, n] of Object.entries(dlt)) gc[k] = (Number(gc[k]) || 0) + n;
+    // 日计数只走 pend→DO（/meter/cnt）这一条路：以前这里也调 cntDelta() 写进 px:seed.cnt，
+    // 但那个字段全仓无人读取，且 cntDelta 会推进 sent 基线 —— seed 先跑就把本该进 DO 的
+    // 事件偷走（面板 ?day=1 永远少一截）。保留旧字段只读继承，不再消费增量。
+    const gc = this.document.cnt || null;
 
     const byColo = { ...(this.document.byColo || {}) };
     // 站点偏好（hostNode）不再落盘：哪家 CDN 在这个机房里对哪个节点友好，
@@ -248,7 +245,6 @@ export class SeedStore {
       this.gen = prevG;
       NODE_MEMORY.statisticsDirty = prevDirty;
       this.readAt = prevAt;
-      if (sentDelta) cntUnsend(sentDelta);
       return { ok: false, err: String(errMsg(e)).slice(0, 80) };
     }
   }

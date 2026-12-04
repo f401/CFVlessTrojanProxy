@@ -3742,6 +3742,10 @@ ok("池子落盘失败同样回退", poolSrc479.includes("SEED_STORE.nodeWritten
 ok("池子落盘失败有计数", poolSrc479.includes('cnt("seedMarkFail")'), "flushPx 的失败必须可见");
 ok("计数键已登记", W.COUNTER.keys.includes("seedMarkFail"), "check-wire 要求登记后才能写入");
 
+// [421b] 7.566：计数增量只能由 pend→DO 消费；seed 若也调 cntDelta 会偷走同一批事件
+ok("seed 不再消费计数增量", !seedSrc479.includes("const dlt = cntDelta();"), "px:seed.cnt 无人读取，偷增量会让 ?day=1 漏计");
+ok("seed 未导入 cntDelta", seedSrc479.includes('import { cnt } from "../core/counter";'), "import 也必须去掉");
+
 // [422] 7.480：没配 adminKey 时不能签发/认可会话令牌（空密钥等于公开令牌）
 const authSrc480 = fs.readFileSync("src/edge/auth.ts", "utf8");
 eq("空 adminKey 不签发会话令牌", await W.sessionToken({ adminKey: "" }), "");
