@@ -1,5 +1,5 @@
 // 建连已统一走 BudgetedIO.openSocket（7.362）：这个文件不再直接 import cloudflare:sockets
-import { Client } from "tunnelfetch";
+import { Client, openConnection } from "tunnelfetch";
 import { splitRelay } from "./relay-addr";
 import { BudgetedIO } from "./budgeted-io";
 import { CONNECT_MS, withTimeout } from "./util";
@@ -159,15 +159,24 @@ export async function streamUpstreamByWs(target: string, note?: (m: string) => v
     void upstream.close().catch(() => undefined);
   };
   void (async () => {
-    const resp = await upstream.fetch(url.toString(), { redirect: "manual" });
-
-    note?.(`wsu status ${resp.status} ${url.host} ct=${resp.headers.get("content-type") || "-"} in ${Date.now() - startedAt}ms`);
-    const body = resp.body;
-    if (!body) {
-      finish(1000, "empty");
-      return;
-    }
-    const reader = body.getReader();
+    // 用 openConnection 而不是 Client.fetch：7.555 实测「有 connect、没有中继」的直拨形态下
+    // fetch 永不 resolve（零字节卡到客户端超时）。openConnection 只做建连 + TLS 握手，
+    // HTTP 头由我们自己写 —— 这正是这条取证要的形状（不经过 Client 的 HTTP 层）。
+    const conn = await openConnection({
+      input: url.toString(),
+      // ConnectFn 要的是 Duplex：把运行时 Socket 拆成流，交给 tunnelfetch 的 TLS 层
+      connect: async (addr: { hostname: string; port: number }) => {
+        const sock = await gate.openSocket(addr.hostname, addr.port);
+        return { readable: sock.readable, writable: sock.writable };
+      },
+    } as unknown as Parameters<typeof openConnection>[0]);
+    note?.(`wsu open ${url.host} in ${Date.now() - startedAt}ms`);
+    const writer = conn.writable.getWriter();
+    // 最小请求：只要响应体；`Connection: close` 让上游传完即关，省掉 keep-alive 判断
+    const head = `GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nAccept: */*\r\nConnection: close\r\n\r\n`;
+    await writer.write(new TextEncoder().encode(head));
+    writer.releaseLock();
+    const reader = conn.readable.getReader();
     let movedAt = 0;
     for (;;) {
       const { done, value } = await reader.read();
