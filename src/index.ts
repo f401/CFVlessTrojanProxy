@@ -49,7 +49,7 @@ export default {
         // 取证（7.555）：`?wsu=<url>` 只验证「上游 socket 寿命」—— 不解析 VLESS、不记账、不做帧处理。
         // 判定树见 docs/LIMITS.md §Q6：它也 30–60 秒断 ⇒ 死的是上游连接；能跑完 ⇒ 问题在我们的帧层。
         const wsu = url.searchParams.get("wsu") || "";
-        if (wsu) return await streamUpstreamByWs(wsu);
+        if (wsu) return await streamUpstreamByWs(wsu, (m) => logErr(m, "wsu"));
         return await handleUpgrade(request, env, ctx);
       }
 

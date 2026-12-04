@@ -133,7 +133,9 @@ export class TunnelFetchTransport implements ProbeTransport {
  * @param target 目标 URL（`https://host/path`）
  * @returns {Promise<Response>} 101 升级响应
  */
-export async function streamUpstreamByWs(target: string): Promise<Response> {
+export async function streamUpstreamByWs(target: string, note?: (m: string) => void): Promise<Response> {
+  // 取证端点必须能自证：没有日志就无法区分「fetch 没返回」与「reader 不给块」（7.555 实测卡 171 s 零字节）
+  const startedAt = Date.now();
   const pair = new WebSocketPair();
   const [client, server] = Object.values(pair);
   server.accept();
@@ -158,15 +160,20 @@ export async function streamUpstreamByWs(target: string): Promise<Response> {
   };
   void (async () => {
     const resp = await upstream.fetch(url.toString(), { redirect: "manual" });
+
+    note?.(`wsu status ${resp.status} ${url.host} ct=${resp.headers.get("content-type") || "-"} in ${Date.now() - startedAt}ms`);
     const body = resp.body;
     if (!body) {
       finish(1000, "empty");
       return;
     }
     const reader = body.getReader();
+    let movedAt = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+
+      if (!movedAt && value && value.byteLength) { movedAt = Date.now(); note?.(`wsu first chunk ${value.byteLength}B after ${movedAt - startedAt}ms`); }
       if (!value || !value.byteLength) continue;
       // 背压：WS 缓冲超过 1 MB 就让一步，避免把整份文件排进内存
       while ((server.bufferedAmount || 0) > 1048576) {
@@ -176,6 +183,8 @@ export async function streamUpstreamByWs(target: string): Promise<Response> {
       // 直接丢给 workerd 的 send 会报 TypeError: The value cannot be converted …（7.555 实测）
       server.send(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
     }
+    note?.(`wsu done in ${Date.now() - startedAt}ms`);
+
     finish(1000, "done");
   })().catch((e: unknown) => finish(1011, errWithStack(e, 200)));
   return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);

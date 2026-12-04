@@ -4324,7 +4324,7 @@ const tfSrc555 = fs.readFileSync("src/core/transport.ts", "utf8");
 const idxSrc555 = fs.readFileSync("src/index.ts", "utf8");
 ok("streamUpstreamByWs 通过 connect 直拨上游", tfSrc555.includes("connect: (host: string, port: number) => gate.openSocket(host, port)"), "取证端点必须走真实 socket");
 ok("streamUpstreamByWs 不碰 VLESS", !tfSrc555.includes("parseHead") && tfSrc555.includes('finish(1000, "done")'), "它只能原样转发字节");
-ok("入口把 ?wsu 分流到取证端点", idxSrc555.includes('searchParams.get("wsu")') && idxSrc555.includes("return await streamUpstreamByWs(wsu);"), "分支要在 handleUpgrade 之前");
+ok("入口把 ?wsu 分流到取证端点", idxSrc555.includes('searchParams.get("wsu")') && idxSrc555.includes("streamUpstreamByWs(wsu"), "分支要在 handleUpgrade 之前");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
