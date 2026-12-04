@@ -181,6 +181,8 @@ export class ProxySession {
     // 已经拨通：后续帧只有转发，没有解析。上游写是数据面上唯一没有上限的操作（黑洞中继接了连接
     // 却不读时 write() 永不返回），上限与归因都收在 upWrite 里。
     if (st.sock) return st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk));
+    const vz = Math.max(Number(this.queryParams().get("vzeros") || 0), Number(this.queryParams().get("wsz") || 0)); // 零流：零流对照：在解析协议头之前就分流，完全不碰 VLESS
+    if (vz > 0) return streamZerosByWs(this.serverWS, vz);
 
     const u8 = toU8(chunk);
     // 同一个 UDP 连接里的后续 DNS 报文：首包已经解析过，不能再当协议头。
@@ -199,8 +201,6 @@ export class ProxySession {
     }
     // 首包写入 + 双向搬运 + 0 字节关闭的补救链都在 Attacher 里（P5-4）：
     // 目标是 CF 托管站点时首个连接会被静默丢弃，靠 onClose 重试到 proxyip。
-    const vz = Number(this.queryParams().get("vzeros") || 0); // VLESS 包装但不拨上游：排除「上游 connect」变量
-    if (vz > 0) return streamZerosByWs(this.serverWS, vz);
     const sock = await this.dial(r.host, r.port);
     if (!sock) return;
     await this.attacher.run(
