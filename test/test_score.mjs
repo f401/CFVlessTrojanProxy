@@ -3746,6 +3746,11 @@ ok("计数键已登记", W.COUNTER.keys.includes("seedMarkFail"), "check-wire �
 ok("seed 不再消费计数增量", !seedSrc479.includes("const dlt = cntDelta();"), "px:seed.cnt 无人读取，偷增量会让 ?day=1 漏计");
 ok("seed 未导入 cntDelta", seedSrc479.includes('import { cnt } from "../core/counter";'), "import 也必须去掉");
 
+// [421c] 7.567：空关闭过半的中继只给 3 秒首字节，失败要快（否则白等到客户端耐心边上）
+const attachSrc567 = fs.readFileSync("src/proxy/attacher.ts", "utf8");
+ok("可疑中继走短首字节窗口", attachSrc567.includes("emptyCloseSuspect(conn.node)) return FIRST_BYTE_SUSPECT_MS"), "判据必须来自 emptyCloseSuspect");
+ok("短窗口常量存在", W.FIRST_BYTE_SUSPECT_MS === 3000, "必须是 3 秒");
+
 // [422] 7.480：没配 adminKey 时不能签发/认可会话令牌（空密钥等于公开令牌）
 const authSrc480 = fs.readFileSync("src/edge/auth.ts", "utf8");
 eq("空 adminKey 不签发会话令牌", await W.sessionToken({ adminKey: "" }), "");

@@ -10,6 +10,7 @@ import {
   FIRST_UP_MS,
   FIRST_UP_RETRY_MS,
   FIRST_BYTE_RESCUE_MS,
+  FIRST_BYTE_SUSPECT_MS,
   closeQuietly,
   releaseAll,
   WS_OPEN,
@@ -24,6 +25,7 @@ import { rosterRelay } from "../px/pool";
 import { kickFlush } from "../store/pend";
 import { checkTarget, expandV6, isV6Literal, parseProxyIp } from "./dial";
 import { dialAnother } from "./fallback";
+import { emptyCloseSuspect } from "../nodes/score";
 import { SOCKET_DIALER } from "./socket-dialer";
 import { isBudgetExhausted } from "../core/budget-ledger";
 import type { BudgetedIO } from "../core/budgeted-io";
@@ -83,6 +85,9 @@ export class Attacher {
     // 直连腿（via 仍是默认的 direct）才给满 10 秒：它要自己做完 DNS 与 TLS 握手；
     // 中继腿与 v6 腿都已经有一跳在客户端侧完成探路了，主机名在首包里，4 秒写不出下行就是黑洞。
     if (conn.via === "direct") return FIRST_BYTE_MS;
+    // 这条中继已被证明「接了连接就回空」（≥5 次尝试、空关闭过半）：不要再给它满窗口，
+    // 失败得快一点，客户端才能尽快重连（7.567）。判据与面板共用 `emptyCloseSuspect`。
+    if (conn.node && emptyCloseSuspect(conn.node)) return FIRST_BYTE_SUSPECT_MS;
     // pxTries 在每条 proxyip 候选被真正拨号前自增，所以 >= 2 就是「已经在第二条中继上」
     return (conn.pxTries || 0) >= 2 ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS;
   }

@@ -224,6 +224,6 @@ export { ProxySession, handleUpgrade } from "./proxy/session";
 
 
 
-export { CONNECT_MS, FIRST_BYTE_MS, FIRST_BYTE_RESCUE_MS, FIRST_BYTE_RETRY_MS, FIRST_UP_MS, UP_STALL_MS } from "./core/util";
+export { CONNECT_MS, FIRST_BYTE_MS, FIRST_BYTE_RESCUE_MS, FIRST_BYTE_RETRY_MS, FIRST_BYTE_SUSPECT_MS, FIRST_UP_MS, UP_STALL_MS } from "./core/util";
 export { safeSend } from "./core/util";
 export { QUAL_SNAP, QUAL_SNAP_KEY, QualSnapState, qualSnapGet, qualSnapWrite } from "./store/qual-snap";

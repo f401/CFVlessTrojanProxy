@@ -331,6 +331,15 @@ export const FIRST_BYTE_RETRY_MS = 4000;
 export const FIRST_BYTE_RESCUE_MS = 2500;
 
 /**
+ * 已被判定「空关闭过半」的中继的首字节上限，单位毫秒（7.567）。
+ *
+ * 为什么比补救跳还短：`emptyCloseSuspect` 要求「至少 5 次尝试、空关闭过半」，这种中继
+ * 大概率接了连接就回空。再给 2.5–4 秒只是把失败拖到客户端耐心边上；3 秒仍留出 20 倍余量
+ * （健康中继首字节 146–163 ms），但失败得足够快，客户端能立刻重连而不是卡死。
+ */
+export const FIRST_BYTE_SUSPECT_MS = 3000;
+
+/**
  * 可选的请求超时信号：运行时没有 AbortSignal.timeout 时返回 undefined（不影响请求）。
  * 只用于 cron / 诊断这类「慢一点没关系、但不能无限挂」的外层 fetch。
  */
@@ -462,7 +471,7 @@ export function probeUrlOf(url: URL): string {
 // 1) 对外导出面不变（六十多个调用点零改动，「行为不变」由测试证明）；
 // 2) `VERSION` 仍然只有这一处真源（`doc-audit` 与发版脚本都读它）。
 
-export const VERSION = "7.566";
+export const VERSION = "7.567";
 
 // `sha224` 单独一行：它 `import { toU8 } from "./bytes"`，若挂在 `bytes.ts` 的再导出里
 // 就会形成 `bytes → sha224 → bytes` 的真循环（`tools/check-arch.js` 会报文件级循环）。
