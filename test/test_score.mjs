@@ -4363,6 +4363,12 @@ eq("[458] 显式 caps 会覆盖 profile 默认值", new W.BudgetLedger("cron", {
 ok("[458] 额度门禁已接进 preflight", preSrc458.includes("tools/check-budget.mjs"), "没接线等于没有门禁");
 eq("[458] 非 core 目录不再出现无 caps 的构造点",
   [scanSrc458, netsSrc458].reduce((n, src) => n + src.split("new BudgetLedger(").length - 1, 0), 0);
+// [459] ClientHello 的字节结构：长度字段写错只会在服务端表现为 decode_error，本地必须自证一致
+const hello459 = W.tlsHello("example.com");
+eq("[459] 记录类型是 handshake", hello459[0], 0x16);
+eq("[459] 记录长度字段与真实长度一致", (hello459[3] << 8) | hello459[4], hello459.length - 5);
+eq("[459] 握手体长度字段与真实长度一致", ((hello459[6] << 16) | (hello459[7] << 8) | hello459[8]) + 9, hello459.length);
+ok("[459] SNI 里带着目标域名", Buffer.from(hello459).includes(Buffer.from("example.com")), "SNI 写错等于探测打错站");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

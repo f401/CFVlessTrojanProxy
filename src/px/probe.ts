@@ -385,79 +385,77 @@ export async function probeProxy(h: string, p: number, gate: BudgetedIO = Budget
   }
 }
 
+/** 按大端追加 16 位整数（TLS 全是网络序，写反会让解析器读串位） */
+function pushU16(out: number[], value: number): void {
+  out.push((value >> 8) & 0xff, value & 0xff);
+}
+
+/**
+ * 功能：server_name（SNI）扩展。
+ * @param name 已编码的域名
+ * @returns 扩展字节（含 type 与 ext_len）
+ */
+function tlsSniExtension(name: Uint8Array): number[] {
+  const ext: number[] = [];
+  pushU16(ext, 0x0000);
+  // ext_len = list_len(2) + type(1) + name_len(2) + name：少算 2 字节会让整条扩展链错位 → decode_error
+  pushU16(ext, name.length + 5);
+  pushU16(ext, name.length + 3);
+  ext.push(0x00);
+  pushU16(ext, name.length);
+  for (const byte of name) ext.push(byte);
+  return ext;
+}
+
 /**
  * 构造一个只带 SNI 的最小 TLS ClientHello。
  *
  * 用途：诊断「某个节点能不能把这个站转出去」—— 不需要完成握手（那要实现密钥交换），
  * 只要让中转读到 SNI 并把 TCP 接过去，看目标回不回 ServerHello：回了就说明链路通。
- *
  * @param {string} sni 目标域名
  * @returns {Uint8Array} 完整的 ClientHello 记录
  */
 export function tlsHello(sni: string): Uint8Array {
-  const name = enc.encode(sni);
-  const out: number[] = [];
-  const u16 = (n: number) => {
-    out.push((n >> 8) & 0xff, n & 0xff);
-  };
-  const u24 = (n: number) => {
-    out.push((n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff);
-  };
-
-  // ---- extensions ----
-  const ext: number[] = [];
-  const e16 = (n: number) => {
-    ext.push((n >> 8) & 0xff, n & 0xff);
-  };
-  // server_name
-  e16(0x0000);
-  e16(name.length + 5);
-  e16(name.length + 3);
-  ext.push(0x00);
-  e16(name.length);
-  for (let i = 0; i < name.length; i++) ext.push(name[i]);
-  // supported_groups: x25519, secp256r1
-  //   ext_len = 6（list_len 2 字节 + 两个 group），写 4 会让解析器读串位 → decode_error
-  e16(0x000a);
-  e16(6);
-  e16(4);
-  e16(0x001d);
-  e16(0x0017);
+  const ext = tlsSniExtension(enc.encode(sni));
+  // supported_groups: x25519, secp256r1（ext_len 6 = list_len 2 + 两个 group）
+  pushU16(ext, 0x000a);
+  pushU16(ext, 6);
+  pushU16(ext, 4);
+  pushU16(ext, 0x001d);
+  pushU16(ext, 0x0017);
   // ec_point_formats: uncompressed（TLS1.2 走 ECDHE 时服务端要求）
-  e16(0x000b);
-  e16(2);
+  pushU16(ext, 0x000b);
+  pushU16(ext, 2);
   ext.push(0x01, 0x00);
   // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256（list_len 4 → ext_len 6）
-  e16(0x000d);
-  e16(6);
-  e16(4);
-  e16(0x0403);
-  e16(0x0804);
-  // supported_versions: **只报 TLS1.2**。
-  //   报 1.3 就必须带 key_share，否则服务端直接 missing_extension；
-  //   而 1.2 的 ServerHello + Certificate 是明文，能顺带看到证书。
-  e16(0x002b);
-  e16(3);
+  pushU16(ext, 0x000d);
+  pushU16(ext, 6);
+  pushU16(ext, 4);
+  pushU16(ext, 0x0403);
+  pushU16(ext, 0x0804);
+  // supported_versions: **只报 TLS1.2** —— 报 1.3 就必须带 key_share，否则 missing_extension；
+  // 1.2 的 ServerHello + Certificate 是明文，能顺带看到证书
+  pushU16(ext, 0x002b);
+  pushU16(ext, 3);
   ext.push(0x02);
-  e16(0x0303);
+  pushU16(ext, 0x0303);
 
-  // ---- handshake body ----
-  const hs: number[] = [];
-  hs.push(0x03, 0x03); // legacy_version
-  const rnd = crypto.getRandomValues(new Uint8Array(32));
+  // 握手体：legacy_version + 随机数 + 空 session_id + 密码套件 + 压缩 + 扩展
+  const hs: number[] = [0x03, 0x03];
+  const rnd = crypto.getRandomValues(new Uint8Array(32)); // 服务端只回显，不参与校验
   for (let i = 0; i < 32; i++) hs.push(rnd[i]);
   hs.push(0x00); // session_id len
   hs.push(0x00, 0x08, 0xc0, 0x2f, 0xc0, 0x30, 0x00, 0x9c, 0x00, 0x9d); // cipher suites（TLS1.2 ECDHE/RSA）
   hs.push(0x01, 0x00); // compression: null
-  hs.push((ext.length >> 8) & 0xff, ext.length & 0xff);
-  for (const b of ext) hs.push(b);
+  pushU16(hs, ext.length);
+  for (const byte of ext) hs.push(byte);
 
-  // ---- record ----
-  out.push(0x16, 0x03, 0x01); // handshake, TLS1.0 record version
-  u16(hs.length + 4);
+  // 记录层：handshake(0x16) + TLS1.0 记录版本 + 长度（握手头 4 字节 + 握手体）
+  const out: number[] = [0x16, 0x03, 0x01];
+  pushU16(out, hs.length + 4);
   out.push(0x01); // client_hello
-  u24(hs.length);
-  for (const b of hs) out.push(b);
+  out.push((hs.length >> 16) & 0xff, (hs.length >> 8) & 0xff, hs.length & 0xff);
+  for (const byte of hs) out.push(byte);
   return new Uint8Array(out);
 }
 
