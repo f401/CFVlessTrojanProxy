@@ -13,6 +13,7 @@ import { cronScan, flushPx } from "../px/pool";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { hotSave } from "../px/alive";
 import { DNS_BATCH, planRound } from "../route/budget";
+import type { Plan } from "../route/budget";
 import { runTfb } from "../route/tfb";
 import { TFB } from "../facts/tfbbook";
 import { DNS } from "../facts/dnsfacts";
@@ -25,9 +26,13 @@ import { vtLoad } from "../store/verdictsync";
 /**
  * 定时任务（每 30 分钟）：探活候选池 → 推计量 → 落 seed → 续回并写用量快照。
  * 每轮每类最多写一次 KV，避免额度被定时任务吃掉。
- * cronBusy：Cron Triggers 偶发重投递（同事件 30 分钟内可能来两次），或者手动
+ * cronBusy：Cron Triggers 偶发重投递（同事件 30 分钟里可能来两次），或者手动
  * refresh=1 和 cron 撞车；两轮 cronScan 同时跑会双写 seed、双跑探活。
- */export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
+ * @param env 环境变量
+ * @param ctx 执行上下文（整轮挂在 `waitUntil` 上，不阻塞响应）
+ * @returns 无
+ */
+export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
   // 闸门检查在 waitUntil 之前：忙时连任务都不排，而不是排一个立即返回的空任务。
   // 同一 isolate 内 JS 单线程，check + set 之间不会被打断。
   // 闸门是「持有时间戳 + 截止时间」：上一轮超过 CRON_STALE_MS 还没收尾就允许接管，
@@ -41,7 +46,7 @@ import { vtLoad } from "../store/verdictsync";
       await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage: "start" }).catch(() => cnt("cronHbFail"));
       let stage = "once";
       try {
-        await cronOnce(env);
+        await new CronRound(env).run();
         stage = "done";
       } catch (e) {
         // 失败也要落心跳：只在日志里留一行的话，部署后 isolate 一换就再也看不到
@@ -56,74 +61,73 @@ import { vtLoad } from "../store/verdictsync";
 }
 
 /**
- * 功能：每轮挑一个待验站点跑一批 tfb（每站点 30 分钟最多 3 批，不写 KV）。
- * @param env 环境变量
- * @returns 无
+ * 一轮 cron 的全部动作。
+ *
+ * 为什么是一个类而不是一串自由函数：`env` / `plan`（本轮额度分账）/ `gate`（子请求账本）
+ * 这三个值要被八段动作共享，而它们**必须来自同一个 plan** —— 以前靠参数逐个往下传，
+ * 任何一段漏传就会静默跑在别的账本上（7.567 的 `plan.sub` 就是这样算完就丢的）。
+ * 收成字段后，「这一轮用哪份额度」只有一个来源，构造时就固定下来。
  */
-async function tfbRound(env: Env): Promise<void> {
-  const now = Date.now();
-  // 站点过期就把「上一批判定」一起清；起搏记账由 TFB.sweep 按 keep 清理 ——
-  // 它同时覆盖「被 trimAged 从 needPx 挤掉」的站点，旧版只清过期那一类，剩下的是永久留行
-  for (const [h, t] of RELAY_DEMAND) if (t <= now) { RELAY_DEMAND.delete(h); TFB.verdicts.delete(h); }
-  TFB.sweep(RELAY_DEMAND, now);
-  for (const [host, until] of RELAY_DEMAND) {
-    if (until <= now) continue;
-    // due() 里含三道坎：10 分钟间隔、30 分钟窗口归零、每窗口最多 3 批
-    if (!TFB.due(host, now)) continue;
-    TFB.take(host, now);
-    cnt("tfb");
-    await runTfb({ env } as unknown as Parameters<typeof runTfb>[0], host, 2);
-    return;
+export class CronRound {
+  /** 本轮环境（KV / DO / 变量绑定）。 */
+  private readonly env: Env;
+  /** 本轮额度分账：准入次数、可分配子请求额度、三批「每人一次 DO」的人数上限。 */
+  private readonly plan: Plan;
+  /** 本轮子请求账本：上限直接取 `plan.sub`，不再是另一套默认值。 */
+  private readonly gate: BudgetedIO;
+
+  /**
+   * 功能：开一轮 cron，先把额度算清再动手。
+   * @param env 环境变量
+   */
+  constructor(env: Env) {
+    this.env = env;
+    // 一轮 cron 的额度先算清：探活次数（connect 账）与剩余 fetch 额度（子请求账）。
+    this.plan = planRound(POOL_MEMORY.rows.length, NODE_MEMORY.alive.size);
+    // 一轮 cron = 一份额度：池子扫描、站点判定、DoH 探测都从这里取号（7.362）
+    // `plan.sub` 必须真的交给账本：不带 caps 时它是注释，谁都能在 dnsBatch 里多发几次而没人拦
+    this.gate = new BudgetedIO(new BudgetLedger("cron", { sub: this.plan.sub }));
   }
-}
 
-
-
-/**
- * 功能：为待决策站点确证「有没有 AAAA」—— 纯 v4 站点在 v6 出口上结构性过不去，
- * 提前知道就能少发一条注定失败的请求、也少浪费一次探索预算。
- * 只处理 `needPx` 里尚未过期的站点、每轮最多 DNS_BATCH 个（每个站点最多 DOH_ENDPOINTS.length 次 DoH：
- * @returns {Promise<void>}
- */
-async function dnsRound(gate: BudgetedIO): Promise<void> {
-  try {
-    const now = Date.now();
-    const hosts = [...RELAY_DEMAND.entries()]
-      .filter(([, until]) => until > now)
-      .map(([h]) => h)
-      .filter((h) => DNS.v6Of(h, now) < 0)
-      .slice(0, DNS_BATCH);
-    for (const h of hosts) {
-      const r = await probeFam(h, gate);
-      if (r.answered) DNS.note(h, r.v6, now);
-    }
-    if (hosts.length) cnt("dnsProbe", hosts.length);
-  } catch {
-    // DoH 失败不影响其它环节，但必须留痕：静默吞掉会让「一轮探测有没有生效」无法从仪表回答
-    cnt("dnsFail");
-  }
-}
-/**
- * 功能：cron 主流程：算预算 → 准入复测 → 站点探测 → 入口扫描 → 快照。
- * @param env 环境变量
- * @returns 无
- */
-async function cronOnce(env: Env): Promise<void> {
-  // 一轮 cron 的额度先算清：探活次数（connect 账）与剩余 fetch 额度（子请求账）。
-  // 放在最外层是因为下面三段都要用：准入探活用 adm，续回用户数用 sub。
-  const plan = planRound(POOL_MEMORY.rows.length, NODE_MEMORY.alive.size);
-  // 一轮 cron = 一份额度：池子扫描、站点判定、DoH 探测都从这里取号（7.362）
-  // 把 plan.sub 真正交给账本：以前这里不带 caps，cron 轮的 fetch 子请求额度只是注释，
-  // 谁都能在 dnsRound / tfbRound 里随意多发几次而没人拦（额度算出来却没人消费）。
-  const gate = new BudgetedIO(new BudgetLedger("cron", { sub: plan.sub }));
-  try {
-    // 准入吃满本轮预算即可：加码函数 alivePlan 在 7.179 删除（它永远是恒等变换，见 ALIVE_TARGET 的文档）
-    await cronScan(env, plan.adm);
-    // 探活刚刷新完存活表：趁这一轮额度还在，把「族未知」的中继问到答案。
-    // 必须放在判定之前 —— 选路完全依赖这条事实（未知族按 ×2 探索、v6 被 ×40 压后）。
+  /**
+   * 功能：跑完整一轮。
+   * @returns 无
+   */
+  async run(): Promise<void> {
+    // 前四段（探活 / 族探测 / 热清单 / 事实快照）共用一份 gate，任何一段抛错都只废掉后续的网络动作，
+   // 但持久化的三段（待上报 / seed / 用量快照）必须照跑 —— 它们才是「这一轮有没有留下东西」的证据。
     try {
-      // 学到 0 条有三种可能：存活表空、都已有结论、候选全连不上。三者都会让快照写不出来，所以要留痕
-      const famRound = await RELAY_FAMILY.round(env, gate);
+      await this.scanPool();
+      await this.familyFacts();
+      await this.hotList();
+      await this.qualSnapshot();
+      await this.siteFacts();
+    } catch (e) {
+      logErr(`cron: ${errMsg(e)}`);
+    }
+    await this.flushPending();
+    await this.seedBackfill();
+    await this.usageBackfill();
+    await this.flushSnapshot();
+  }
+
+  /**
+   * 功能：候选池准入探活（吃 connect 账，不吃 fetch 子请求）。
+   * @returns 无
+   */
+  private async scanPool(): Promise<void> {
+    // 准入吃满本轮预算即可：加码函数 alivePlan 在 7.179 删除（它永远是恒等变换，见 ALIVE_TARGET 的文档）
+    await cronScan(this.env, this.plan.adm);
+  }
+
+  /**
+   * 功能：把「族未知」的中继问到答案（选路完全依赖这条事实）。
+   * @returns 无
+   */
+  private async familyFacts(): Promise<void> {
+    // 必须放在判定之前 —— 选路依赖这条事实（未知族按 ×2 探索、v6 被压后）
+    try {
+      const famRound = await RELAY_FAMILY.round(this.env, this.gate);
       cnt("famRound", famRound.learned);
       // 两种「学到 0」要分开记：`tried:0` 是没得探（存活表空或都已有结论，属正常），
       // `tried>0` 才是白烧 —— 混成一条日志会把「正常的空轮」看成故障（7.467）。
@@ -132,26 +136,38 @@ async function cronOnce(env: Env): Promise<void> {
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
     }
-    // 把「已验证 v4 中继」写成一个小热清单：冷 isolate 起步时先读它（不到 1 KB），
-    // 比等 `px:pool` 那个几十 KB 的大值或等探测便宜得多；cron 每轮最多一次 KV 写（48 次/天）。
+  }
+
+  /**
+   * 功能：把「已验证 v4 中继」写成小热清单，供冷 isolate 起步时先读。
+   * @returns 无
+   */
+  private async hotList(): Promise<void> {
+    // 不到 1 KB，比等 `px:pool` 那个几十 KB 的大值或等探测便宜得多；cron 每轮最多一次 KV 写（48 次/天）
     try {
-      const hotN = await hotSave(env);
+      const hotN = await hotSave(this.env);
       if (hotN) cnt("hotSaved", hotN);
     } catch (e) {
       cnt("hotSaveFail");
       logErr(`hot save: ${errMsg(e)}`);
     }
-    // 探测刚更新完事实表：顺手把「族+国家+网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
-    // 放在这里而不是每个请求里，是因为它每天最多 24 次写（KV 免费额度 1000 写/天）。
+  }
+
+  /**
+   * 功能：把「族 + 国家 + 网络类型」写进 KV 快照，给冷 isolate 的第一次请求用。
+   * @returns 无
+   */
+  private async qualSnapshot(): Promise<void> {
+    // 每天最多 24 次写（KV 免费额度 1000 写/天），所以放在 cron 里而不是每个请求里
     try {
       // 先把计量 DO 已汇总的事实拉回本地：cron 每轮都是新 isolate，本内存里往往一行都没有，
       // 于是快照永远是空的（7.463 上线后线上仍是 0 行就是这个原因）。快照要发布的是
       // 「系统已知的客观事实」，不是「这一轮自己探到的」。
-      // 发布「系统已知的事实」：`vtLoad` 内部已经吞掉失败并记 `vtLoadFail`（7.506），
-      // 这里不再挂 `.catch(() => 0)` —— 那只吞得掉「vtLoad 自己抛出来的意外」，而那种情况
-      // 应该让本轮 cron 判成 fail（心跳 `cron.stage` 会显示），而不是悄悄少掉半份快照。
-      await vtLoad(env);
-      const snapResult = await qualSnapWrite(env);
+      // `vtLoad` 内部已经吞掉失败并记 `vtLoadFail`（7.506），这里不再挂 `.catch(() => 0)` ——
+      // 那只吞得掉「vtLoad 自己抛出来的意外」，而那种情况应该让本轮 cron 判成 fail
+      // （心跳 `cron.stage` 会显示），而不是悄悄少掉半份快照。
+      await vtLoad(this.env);
+      const snapResult = await qualSnapWrite(this.env);
       // 只有 ok 才算真写了：其余三种都要在日志里看得见（7.463 之前这里是静默 catch）。
       // 计数必须写成两条字面量调用 —— 三元表达式里的键名 check-wire 扫不到（7.445 踩过）。
       if (snapResult === "ok") cnt("snapQualOk");
@@ -160,67 +176,143 @@ async function cronOnce(env: Env): Promise<void> {
     } catch (e) {
       logErr(`qual snap: ${errMsg(e)}`);
     }
-    await tfbRound(env);
-    await dnsRound(gate);
-    SEL.afterScan(env);
-  } catch (e) {
-    logErr(`cron: ${errMsg(e)}`);
   }
-  // 定时持久化的唯一入口：每轮 cron 最多各写 1 次
-  try {
-    await PEND.flush(env, true, plan.pend);
-  } catch (e) {
-    // 待上报账本刷不出去 = 用量/事实一直堆在内存里等下一轮，静默吞掉就没人知道它卡了（7.478）
-    cnt("pendFlushFail");
-    logErr(`pend flush: ${errMsg(e)}`);
+
+  /**
+   * 功能：站点侧两件事 —— 中继判定批（tfb）与「有没有 AAAA」确证（DoH），再让选路收尾。
+   * @returns 无
+   */
+  private async siteFacts(): Promise<void> {
+    await this.tfbBatch();
+    await this.dnsBatch();
+    SEL.afterScan(this.env);
   }
-  // cronScan 内部已经落过一次 seed（且自带 55 分钟节流），这里只补写脏数据
-  try {
-    if (NODE_MEMORY.statisticsDirty) {
-      // flushPx 不抛错，只用返回值报告失败（seed 读失败、KV 写失败都在里面）：
-      // 以前直接把返回值丢掉，于是「池子代际没前进」在别处表现为「选路慢慢变差」，查不到源头
-      const fx = await flushPx(env);
-      if (!fx.ok) {
-        cnt("seedWriteFail");
-        logErr(`seed write: ${fx.err || "unknown"}`);
+
+  /**
+   * 功能：为一处待验站点跑一批 tfb（每站点 30 分钟最多 3 批，不写 KV）。
+   * @returns 无
+   */
+  private async tfbBatch(): Promise<void> {
+    const now = Date.now();
+    // 站点过期就把「上一批判定」一起清；起搏记账由 TFB.sweep 按 keep 清理 ——
+    // 它同时覆盖「被 trimAged 从 needPx 挤掉」的站点，旧版只清过期那一类，剩下的是永久留行
+    for (const [h, t] of RELAY_DEMAND) if (t <= now) { RELAY_DEMAND.delete(h); TFB.verdicts.delete(h); }
+    TFB.sweep(RELAY_DEMAND, now);
+    for (const [host, until] of RELAY_DEMAND) {
+      if (until <= now) continue;
+      // due() 里含三道坎：10 分钟间隔、30 分钟窗口归零、每窗口最多 3 批
+      if (!TFB.due(host, now)) continue;
+      TFB.take(host, now);
+      cnt("tfb");
+      await runTfb({ env: this.env } as unknown as Parameters<typeof runTfb>[0], host, 2);
+      return;
+    }
+  }
+
+  /**
+   * 功能：为待决策站点确证「有没有 AAAA」—— 纯 v4 站点在 v6 出口上结构性过不去，
+   * 提前知道就能少发一条注定失败的请求、也少浪费一次探索预算。
+   * 只处理 `needPx` 里尚未过期的站点、每轮最多 DNS_BATCH 个（每个站点最多 DOH_ENDPOINTS.length 次 DoH）。
+   * @returns 无
+   */
+  private async dnsBatch(): Promise<void> {
+    try {
+      const now = Date.now();
+      const hosts = [...RELAY_DEMAND.entries()]
+        .filter(([, until]) => until > now)
+        .map(([h]) => h)
+        .filter((h) => DNS.v6Of(h, now) < 0)
+        .slice(0, DNS_BATCH);
+      for (const h of hosts) {
+        const probe = await probeFam(h, this.gate);
+        if (probe.answered) DNS.note(h, probe.v6, now);
       }
+      if (hosts.length) cnt("dnsProbe", hosts.length);
+    } catch {
+      // DoH 失败不影响其它环节，但必须留痕：静默吞掉会让「一轮探测有没有生效」无法从仪表回答
+      cnt("dnsFail");
     }
-  } catch (e) {
-    // flushPx 本身只用返回值报错；能走到这里说明是异常（例如 seed 文档结构损坏）
-    cnt("seedWriteFail");
-    logErr(`seed flush: ${errMsg(e)}`);
   }
-  try {
-    // 先把快照续回 DO（重建脚本后不会从 0 开始），再写新快照。
-    // 用户一多时 50 个 /set 同时飞出去会把 cron 的 CPU 拉满，限 8 并发。
-    const snap = await usageSnapGet(env);
-    if (snap && snap.users) {
-      // 每次恢复 = 1 个 DO 子请求：不限量时用户一多就会撞 50 个子请求上限，
-      // 而这里的 catch 会吞掉异常、顺带跳过下面的快照写 —— 表现为「用量越用越不记」。
-      const allIds = Object.keys(snap.users);
-      // 一轮能续回多少个用户，由剩余 fetch 额度决定（plan.sub）：以前写死 12，
-      // 与 48 的硬上限没有任何数量关系，加到第 5 个消费者时就会静默撞线（7.186）。
-      const pick = restorePick(allIds, plan.restore);
-      cnt("restore", pick.length);
-      if (allIds.length > pick.length) cnt("restoreSkip", allIds.length - pick.length);
-      await eachLimit(pick, 8, (id) => restoreUsage(env, id, snap).then(() => undefined));
+
+  /**
+   * 功能：把内存里攒着的增量推给计量 DO（定时持久化的唯一入口，每轮最多一次）。
+   * @returns 无
+   */
+  private async flushPending(): Promise<void> {
+    try {
+      await PEND.flush(this.env, true, this.plan.pend);
+    } catch (e) {
+      // 待上报账本刷不出去 = 用量/事实一直堆在内存里等下一轮，静默吞掉就没人知道它卡了（7.478）
+      cnt("pendFlushFail");
+      logErr(`pend flush: ${errMsg(e)}`);
     }
-    const users = await loadUsers(env);
-    // 读 KV 失败且没有完整缓存时 list 可能缺托管用户：此时写快照会把
-    // 这些用户的历史用量整份抹掉，宁可这一轮不写
-    if (users.ok !== false) await usageSnapWrite(env, users.list, plan.snap, snap);
-    else cnt("snapUsersFail"); // 用户表读失败 → 这轮不写快照（防抹掉用量），但要能看见
-  } catch (e) {
-    // 这一块是「续回用量 + 写灾备快照」：抛错时快照与恢复都停了，必须留痕（7.478）
-    cnt("usageRunFail");
-    logErr(`usage run: ${errMsg(e)}`);
   }
-  // 不传 force：让 flushSnap 走「1h/2h + 全局 45 分钟闸门」的节奏
-  try {
-    await flushSnap(env);
-  } catch (e) {
-    // commitSnap 内部已按写失败计过数；能抛到这里的多是读快照/解封失败，同样不能静默
-    cnt("snapRunFail");
-    logErr(`snap run: ${errMsg(e)}`);
+
+  /**
+   * 功能：补写脏的 seed（cronScan 内部已落过一次并自带 55 分钟节流）。
+   * @returns 无
+   */
+  private async seedBackfill(): Promise<void> {
+    try {
+      if (NODE_MEMORY.statisticsDirty) {
+        // flushPx 不抛错，只用返回值报告失败（seed 读失败、KV 写失败都在里面）：
+        // 以前直接把返回值丢掉，于是「池子代际没前进」在别处表现为「选路慢慢变差」，查不到源头
+        const fx = await flushPx(this.env);
+        if (!fx.ok) {
+          cnt("seedWriteFail");
+          logErr(`seed write: ${fx.err || "unknown"}`);
+        }
+      }
+    } catch (e) {
+      // flushPx 本身只用返回值报错；能走到这里说明是异常（例如 seed 文档结构损坏）
+      cnt("seedWriteFail");
+      logErr(`seed flush: ${errMsg(e)}`);
+    }
+  }
+
+  /**
+   * 功能：先把用量快照续回 DO（重建脚本后不会从 0 开始），再写新快照。
+   * @returns 无
+   */
+  private async usageBackfill(): Promise<void> {
+    try {
+      // 用户一多时 50 个 /set 同时飞出去会把 cron 的 CPU 拉满，限 8 并发
+      const snap = await usageSnapGet(this.env);
+      if (snap && snap.users) {
+        // 每次恢复 = 1 个 DO 子请求：不限量时用户一多就会撞 50 个子请求上限，
+        // 而这里的 catch 会吞掉异常、顺带跳过下面的快照写 —— 表现为「用量越用越不记」。
+        const allIds = Object.keys(snap.users);
+        // 一轮能续回多少个用户，由剩余额度决定（plan.restore）：以前写死 12，
+        // 与 48 的硬上限没有任何数量关系，加到第 5 个消费者时就会静默撞线（7.186）。
+        const pick = restorePick(allIds, this.plan.restore);
+        cnt("restore", pick.length);
+        if (allIds.length > pick.length) cnt("restoreSkip", allIds.length - pick.length);
+        await eachLimit(pick, 8, (id) => restoreUsage(this.env, id, snap).then(() => undefined));
+      }
+      const users = await loadUsers(this.env);
+      // 读 KV 失败且没有完整缓存时 list 可能缺托管用户：此时写快照会把
+      // 这些用户的历史用量整份抹掉，宁可这一轮不写
+      if (users.ok !== false) await usageSnapWrite(this.env, users.list, this.plan.snap, snap);
+      else cnt("snapUsersFail"); // 用户表读失败 → 这轮不写快照（防抹掉用量），但要能看见
+    } catch (e) {
+      // 这一块是「续回用量 + 写灾备快照」：抛错时快照与恢复都停了，必须留痕（7.478）
+      cnt("usageRunFail");
+      logErr(`usage run: ${errMsg(e)}`);
+    }
+  }
+
+  /**
+   * 功能：按「1h/2h + 全局 45 分钟闸门」的节奏写灾备快照。
+   * @returns 无
+   */
+  private async flushSnapshot(): Promise<void> {
+    // 不传 force：让 flushSnap 走自己的节奏
+    try {
+      await flushSnap(this.env);
+    } catch (e) {
+      // commitSnap 内部已按写失败计过数；能抛到这里的多是读快照/解封失败，同样不能静默
+      cnt("snapRunFail");
+      logErr(`snap run: ${errMsg(e)}`);
+    }
   }
 }

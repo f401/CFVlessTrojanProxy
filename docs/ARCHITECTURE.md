@@ -268,6 +268,7 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `HostProfile`（`HOSTS`） | `src/nodes/metrics.ts` | 站点画像（站点族 × 节点的成败/字节/ttfb/bps）；`markNode()` 只按「取行 `entryOf()` → 过期减半 `decay()` → 计数 `count()` → 采样 `measure()` → 打时间」编排，两张表的上限各自一个方法（`evictHost()` 按族内最近更新淘汰、`evictNode()` 按行内时间淘汰）；`siteKey`/`hostKey`/`hostScore` 与同名薄包装同在此文件 |
 | `ErrRing`（`ERRS`） | `src/nodes/errlog.ts` | 错误账本（5 秒去重、10 分钟直方图、限流丢弃计数） |
 | 预算分配（自由函数 `planRound`） | `src/route/budget.ts` | 每轮预算分配（准入/复核）：判定额度这一项在 7.149 随 `round.ts` 一起删掉，现在只有 `adm` 与 `cap` |
+| `CronRound` | `src/routes/cron.ts` | 一轮 cron 的全部动作（探活 / 族探测 / 热清单 / 事实快照 / 站点批 / 待上报 / seed / 用量回填 / 灾备快照）：`env` / `plan` / `gate` 是字段而不是逐层传参，因为「这一轮用哪份额度」必须只有一个来源 —— 7.567 的 `plan.sub` 就是漏传后算完即丢的 |
 | `FactMerger` | `src/store/factmerge.ts` | 把 DO 车身里的五类事实并进本地表：每张表一个私有方法（族号、历史最好、判死行、`|` 键、容量淘汰各不相同），`merge()` 只负责分派 |
 | `FactsStore` | `src/facts/factsstore.ts` | 事实表同步，纯静态方法：冷启动合并 → 上行增量 → ack/nack 三段生命周期；内部逐类点名五张表（7.360 起无模块级 `FACTS` 实例） |
 | `EgFacts`（`EG`） | `src/facts/egfacts.ts` | 出口族事实（中继 IP → v4/v6）与族偏置，含 pending/ack；`biasFor()` 按站点×族实测放松偏置 |

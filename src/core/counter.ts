@@ -79,6 +79,8 @@ export class Counter {
     "capNoise",
     "rehab",
     "dnsProbe",
+  // DoH 探测整段失败（catch 里计数）：以前是静默 catch，仪表里看不出这一轮到底有没有探
+  "dnsFail",
     "dnsDO",
     "egDO",
     "cfObs",

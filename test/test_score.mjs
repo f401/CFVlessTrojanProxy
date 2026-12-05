@@ -2427,7 +2427,7 @@ eq("固定支出合计", W.SUB_FIXED_N, W.SUB_FIXED.refill + W.SUB_FIXED.tfb + W
 eq("planRound 扣掉固定支出后的自由额度", W.planRound(0, 0).sub, 48 - W.SUB_FIXED_N);
 ok("最坏一轮（固定 + 三批分账）仍在 48 以内", W.SUB_FIXED_N + W.planRound(0, 0).pend + W.planRound(0, 0).snap + W.planRound(0, 0).restore <= 48);
 const budgetSrc239 = fs.readFileSync("src/route/budget.ts", "utf8");
-const cronSrc239 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc239 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("budget.ts 里 dns 一笔由常量推导", budgetSrc239.includes("dns: DNS_BATCH * DOH_ENDPOINTS.length"));
 ok("budget.ts 导出 DNS_BATCH", budgetSrc239.includes("export const DNS_BATCH = 2;"));
 ok("cron.ts 用 DNS_BATCH 切片", cronSrc239.includes(".slice(0, DNS_BATCH);"));
@@ -2467,7 +2467,7 @@ ok("最坏一轮（固定 + 三批分账）仍在硬上限以内", W.SUB_FIXED_N
 // 行为面：真跑一批，数调用方这一侧发出的 DO 子请求次数
 await policy.case165({ W, eq, ok });
 const budSrc241 = fs.readFileSync("src/route/budget.ts", "utf8");
-const cronSrc241 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc241 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("budget.ts 导出 TFB_CALLS", budSrc241.includes("export const TFB_CALLS = 2;"));
 ok("budget.ts 的 tfb 一笔由常量推导", budSrc241.includes("tfb: TFB_CALLS,"));
 ok("budget.ts 不再写死 tfb: 1", !budSrc241.includes("tfb: 1,"));
@@ -3416,9 +3416,9 @@ await views.case320({ readView, ok });
   eq("通道字段只由 stamp() 写", offenders.join(","), "");
 
   // 族探测接线：必须在 cron 的判定之前跑，否则选路读不到新事实
-  const cron = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const cron = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   ok("cron 调 RELAY_FAMILY.round", cron.includes("RELAY_FAMILY.round(env, gate)"));
-  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env, gate)") < cron.indexOf("await tfbRound(env)"));
+  ok("族探测排在站点判定之前", cron.indexOf("RELAY_FAMILY.round(env, gate)") < cron.indexOf("await tfbBatch();"));
   // 钉节点路径必须补 cf 事实，否则整页成功也记不进出口族
   const fb = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   // 7.565：原来恒写 `cf: true`，`?px=1` 把非 CF 目标推进中继腿时会向 viaFallback 与
@@ -3557,7 +3557,7 @@ ok("被全部判封锁时仍试最不坏的一条", fbSrc.includes('let spare = 
 // 7.463：族快照写不出去时必须能看见 —— 之前读与写共用一个闸门，请求 isolate 读过快照后
 // 同一 isolate 的 cron 永远写不进 KV，且 cron 的 catch 是空的，线上表现为「KV 里从没有 qual:snap」。
 const qsSrc = fs.readFileSync("src/store/qual-snap.ts", "utf8");
-const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("快照读写的闸门分开记", qsSrc.includes("readAt = 0;") && qsSrc.includes("writeAt = 0;"));
 ok("读快照只推读的时刻", qsSrc.includes("QUAL_SNAP.readAt = now;"));
 ok("写快照只推写的时刻", qsSrc.includes("QUAL_SNAP.writeAt = now;"));
@@ -3717,7 +3717,7 @@ const shardSrc476 = fs.readFileSync("src/store/metershard.ts", "utf8");
 
 // 7.478：静默吞错的几处后台/入口路径改成可观测
 {
-  const cron478 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const cron478 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   ok("cron 里没有空 catch", (cron478.match(/catch \(e\) \{\}/g) || []).length === 0);
   ok("待上报刷失败有计数", cron478.includes('cnt("pendFlushFail")') && cron478.includes("pend flush:"));
   ok("用量轮失败有计数", cron478.includes('cnt("usageRunFail")') && cron478.includes("usage run:"));
@@ -4121,7 +4121,7 @@ eq("KV 恢复后不必等一小时", await W.qualSnapGet(env504), 1);
 
 // [444] 7.505：cron 心跳必须有人读，且写失败要留痕迹（否则仪表本身在撒谎）
 const constSrc505 = fs.readFileSync("src/core/const.ts", "utf8");
-const cronSrc505 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc505 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 const healthSrc505 = fs.readFileSync("src/routes/health.ts", "utf8");
 ok("心跳键定义在 core", constSrc505.includes('export const CRON_HEART_KEY = "cron:last";'), "写端与读端要共用一个家");
 ok("cron 从 core 取键", cronSrc505.includes('import { CRON_HEART_KEY } from "../core/const";'), "路由之间不该互相 import");
@@ -4151,7 +4151,7 @@ eq("没有心跳时明确回 null", empty505.cron, null);
 
 // [445] 7.506：事实装载失败必须留痕（否则与「这个 isolate 还没有事实」同形）
 const vsSrc506 = fs.readFileSync("src/store/verdictsync.ts", "utf8");
-const cronSrc506 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc506 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("装载失败记计数", vsSrc506.includes('cnt("vtLoadFail")'), "失败路径必须有痕迹");
 ok("装载计数键已登记", W.COUNTER.keys.includes("vtLoadFail"), "check-wire 要求登记后才能写入");
 ok("cron 不再吞掉装载异常", !cronSrc506.includes("vtLoad(env).catch("), "死分支要去掉，让意外抛成 cron fail");
@@ -4249,7 +4249,7 @@ const constSrc513 = fs.readFileSync("src/core/const.ts", "utf8");
 const aliveSrc513 = fs.readFileSync("src/px/alive.ts", "utf8");
 const famSrc513 = fs.readFileSync("src/px/relay-family.ts", "utf8");
 const egSrc513 = fs.readFileSync("src/facts/egfacts.ts", "utf8");
-const cronSrc513 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc513 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("热清单键定义在 core", constSrc513.includes('export const HOT_KEY = "px:hot";'), "跨路由共享的键放 core");
 ok("冷启动先吃热清单", aliveSrc513.includes("for (const ip of await hotLoad(env))"), "ensureAlive 必须先读热清单再落到种子名单");
 ok("热清单有过期与上限", aliveSrc513.includes("HOT_TTL_MS") && aliveSrc513.includes("HOT_MAX"), "过期的名字不该被当成可用中继");
@@ -4346,7 +4346,7 @@ ok("[457] 账本按传入上限扣账", (() => {
 })() === 3, "传了 sub=3 就只该发出 3 次");
 ok("[457] 超上限后账本拒绝继续花", new W.BudgetLedger("cron", { sub: 1 }).tryTake("sub", 2) === false,
   "要 2 次而上限只有 1，必须拒绝而不是静默放行");
-const cronSrc457 = fs.readFileSync("src/routes/cron.ts", "utf8");
+const cronSrc457 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
 ok("[457] cron 账本显式带 sub 上限", cronSrc457.includes('new BudgetLedger("cron", { sub: plan.sub })'),
   "不带 caps 时 plan.sub 只是注释");
 ok("[457] DoH 失败会计数而不是静默", cronSrc457.includes('cnt("dnsFail")'), "静默吞掉无法从仪表回答");

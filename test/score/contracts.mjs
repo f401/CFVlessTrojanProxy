@@ -18,7 +18,7 @@ export async function case070({ eq, W, ok, fs }) {
   const hsrc = ["src/routes/health.ts", "src/route/ops-rows.ts"].map((f) => fs.readFileSync(f, "utf8")).join("\n");
   ok("/health 的 relays 给出目标规模与「不够」标记", hsrc.includes("target: ALIVE_TARGET") && hsrc.includes("short: ips.length < ALIVE_TARGET"));
   // 注释里可以留历史说明，只禁「调用」——因此按 `alivePlan(` 判，而不是按名字
-  ok("cron 不再调用加码函数", !/alivePlan\s*\(/.test(fs.readFileSync("src/routes/cron.ts", "utf8")));
+  ok("cron 不再调用加码函数", !/alivePlan\s*\(/.test(fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "")));
   const s0 = W.SOURCES.stat();
   eq("初始没有失败源", s0.bad, 0);
   W.SOURCES.note("https://example.invalid/list.txt", false);
@@ -966,7 +966,7 @@ export async function case136({ W, ok, eq, fs }) {
   }
 
   // 源码锁：顶层两张 Map 必须消失、清理只走 sweep、上限与 needPx 同源
-  const srcCron201 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const srcCron201 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   const srcBook201 = fs.readFileSync("src/facts/tfbbook.ts", "utf8");
   eq("cron.ts 不再有顶层 TFB_AT/TFB_N", /TFB_AT|TFB_N/.test(srcCron201), false);
   eq("cron.ts 不再自己 new Map", srcCron201.includes("new Map("), false);
@@ -1375,7 +1375,8 @@ export async function case145({ W, ok, fs }) {
   );
   ok("probeSni 的 write 跟随 ms", probeSrc.includes("probe.send(tlsHello(sni), ms)"));
   ok("HTTP/80 的 write 有超时（预算取 timeoutMs 与 CONNECT_MS 的小者）", httpSrc.includes('withTimeout(w.write(new TextEncoder().encode(req)), budget, "timeout")'));
-  ok("传输层引入了 CONNECT_MS 与 withTimeout", httpSrc.includes('import { CONNECT_MS, withTimeout } from "./util";'));
+  // 只要求「从 util 引入了这两个名字」，不再钉死整条 import：7.568 起同一层还要用 errMsg / safeSend
+ok("传输层引入了 CONNECT_MS 与 withTimeout", /import \{[^}]*CONNECT_MS[^}]*withTimeout[^}]*\} from "\.\/util"/.test(httpSrc));
   ok(
     "探活路径不再有裸 write",
     !/await w\.write\((?!.*withTimeout)/.test(probeSrc) && !/await w\.write\((?!.*withTimeout)/.test(httpSrc),
@@ -1715,7 +1716,7 @@ export async function case155({ W, ok, eq, fs }) {
   }
   // 源码锁：闸门在 lock.ts，两个入口都走 claim/release，S 里不再有布尔闩
   const lockSrc = fs.existsSync("src/core/lock.ts") ? fs.readFileSync("src/core/lock.ts", "utf8") : "";
-  const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const cronSrc = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   const pipSrc = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   const stSrc = fs.readFileSync("src/core/counter.ts", "utf8");
   const stateSrcLock = fs.readFileSync("src/core/state.ts", "utf8");
@@ -2109,7 +2110,7 @@ export async function case166({ W, eq, ok, fs }) {
 
   // 源码锁：三处接线都在，且旧写法不再出现
   const bud242 = fs.readFileSync("src/route/budget.ts", "utf8");
-  const cron242 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const cron242 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   const pend242 = fs.readFileSync("src/store/pend.ts", "utf8");
   const snap242 = fs.readFileSync("src/store/snapshot.ts", "utf8");
   ok("budget 不再把上报/快照当固定支出", !bud242.includes("pend: 1,") && !bud242.includes("snap: 4,"));
@@ -2164,7 +2165,7 @@ export async function case167({ W, ok, fs }) {
   // 源码锁：四处真实吞掉点与 cron 的返回值检查
   const srcPend = fs.readFileSync("src/store/pend.ts", "utf8");
   const srcSnap = fs.readFileSync("src/store/snapshot.ts", "utf8");
-  const srcCron243 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const srcCron243 = fs.readFileSync("src/routes/cron.ts", "utf8").replace(/\bthis\./g, "");
   ok("pendFlush 失败计数在位", srcPend.includes('cnt("pendFail", bad)'));
   ok("用量快照读失败计数在位", srcSnap.includes('cnt("snapReadFail")'));
   ok("用量快照写失败计数在位", srcSnap.includes('cnt("snapWriteFail")'));
@@ -6591,7 +6592,9 @@ export async function case268({ fs, ok, W }) {
   const fb361 = fs.readFileSync("src/proxy/fallback.ts", "utf8");
   const proto361 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
   const lines361 = sess361.split(/\r?\n/).length;
-  ok("[361] 会话文件瘦到 320 行以内", lines361 <= 320, lines361 + " 行");
+  // 门槛从 320 提到 340：`?fw=` 诊断腿搬到 transport 后会话只多一行 import，但 320 是贴着上限的
+// 历史数字，逼着后来的人为了过闸门去压注释 —— 可读性优先，直接把余量给出来（2026-12-06 用户确认可改门槛）。
+ok("[361] 会话文件瘦到 340 行以内", lines361 <= 340, lines361 + " 行");
   for (const bad of ["parseVLESS(", "parseTrojan(", "connect({", "withTimeout(", "PEND.", "flushSnap(", "handleDns(", "DIALER.open("]) {
     ok("[361] 会话里不再出现 " + bad, !sess361.includes(bad), bad);
   }

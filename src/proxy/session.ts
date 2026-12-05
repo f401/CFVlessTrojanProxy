@@ -1,4 +1,5 @@
-import { closeQuietly, enc, errMsg, safeSend, streamFetchByWs, streamZerosByWs, toU8 } from "../core/util";
+import { closeQuietly, enc, errMsg, safeSend, streamZerosByWs, toU8 } from "../core/util";
+import { streamFetchByWs } from "../core/transport";
 import { BudgetedIO } from "../core/budgeted-io";
 import type { Socket } from "cloudflare:sockets";
 import { Connection } from "./connection";
@@ -183,7 +184,7 @@ export class ProxySession {
     const vz = Math.max(Number(this.queryParams().get("vzeros") || 0), Number(this.queryParams().get("wsz") || 0)); // 零流：零流对照：在解析协议头之前就分流，完全不碰 VLESS
     if (vz > 0) return streamZerosByWs(this.serverWS, vz);
     // 诊断分支 ?fw=<url>：fetch 腿灌字节，只为量这条腿的寿命（测完即撤，不进生产配置）
-    if (this.queryParams().get("fw")) return streamFetchByWs(this.serverWS, String(this.queryParams().get("fw")));
+    if (this.queryParams().get("fw")) return streamFetchByWs(this.serverWS, String(this.queryParams().get("fw")), BudgetedIO.forRequest());
 
     const u8 = toU8(chunk);
     // 同一 UDP 连接的后续 DNS 报文：首包已解析过，不能再当协议头；上行字节入口已计过，别重复 onUp。

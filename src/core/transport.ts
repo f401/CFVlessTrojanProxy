@@ -2,7 +2,7 @@
 import { Client } from "tunnelfetch";
 import { splitRelay } from "./relay-addr";
 import { BudgetedIO } from "./budgeted-io";
-import { CONNECT_MS, withTimeout } from "./util";
+import { CONNECT_MS, errMsg, safeSend, withTimeout } from "./util";
 
 // ---- 并入自 transport-types.ts ----
 // 探测传输的契约：诊断路径要的是「给一个目标（可选中继），发一次请求并回报结果」，
@@ -386,3 +386,63 @@ export const TRANSPORTS = new TransportRegistry(TUNNEL_TRANSPORT, [
   [GATEWAY_TRANSPORT, new GatewayFetchTransport()],
   [HTTP80_TRANSPORT, new Http80Transport()],
 ]);
+
+/**
+ * 功能：只要「能带额度发起一次 fetch」这件事的最小结构类型。
+ * 为什么不用 `BudgetedIO`：`budgeted-io.ts` 已经 import 了本文件，直接 import 回来会成环；
+ * 结构化声明让本文件继续做叶子，同时保证调用方交进来的是额度出口而不是裸 `fetch`。
+ */
+export interface FetchGate {
+  /**
+   * 功能：发起一次已记账的 fetch。
+   * @param url 绝对地址
+   * @param init 只用到请求头
+   * @returns 上游响应
+   */
+  fetch(url: string, init?: { headers?: Record<string, string> }): Promise<Response>;
+}
+/**
+ * 功能：诊断用——用 `fetch()` 腿把一个大文件的字节流灌进 WS，量这条腿能活多久。
+ *
+ * 为什么值得测：数据面走 `connect()` 的裸 TCP，平台在 11–120 MB / 40–127 s 就切；
+ * `fetch()` 是运行时自己的 HTTP 客户端，是另一条腿。跑得一样远说明瓶颈在**这条 WS 本身**
+ * （换腿没意义），fetch 明显更远才说明换腿有价值。与订阅、选路、记账都无关。
+ * @param ws 已 accept 的服务端 socket
+ * @param url 大文件绝对地址（须支持长连接流式响应）
+ * @param gate 额度出口：诊断腿也要计入子请求账
+ * @returns {Promise<void>} 流结束 / 出错 / 客户端断开时返回
+ */
+export async function streamFetchByWs(
+  ws: { send(data: Uint8Array): void; close(code?: number, reason?: string): void; bufferedAmount?: number },
+  url: string,
+  gate: BudgetedIO,
+): Promise<void> {
+  let sent = 0;
+  try {
+    // identity 是硬要求：否则拿到的是压缩流，字节数不再等于文件的字节数
+    // 走额度出口而不是裸 fetch：诊断腿也吃免费计划 50 次子请求硬上限（结构类型，避免 core 内部成环）
+    const up = await gate.fetch(url, { headers: { "Accept-Encoding": "identity" } });
+    // 非 2xx 必须当成失败：错误页只有几百字节，会被误读成「腿活着且传完了」
+    if (!up.ok || !up.body) throw new Error(`http ${up.status}`);
+    const reader = up.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      // 背压与真实隧道同一水位（1 MB）：否则内存先被撑爆，量的就不是腿的寿命了
+      while ((ws.bufferedAmount || 0) > 1048576) await new Promise<void>((r) => setTimeout(r, 4));
+      sent += value.byteLength;
+      if (!safeSend(ws as unknown as Parameters<typeof safeSend>[0], value)) break;
+    }
+    // 诊断结论只走 console：observability 已开，可在 Workers Logs 里按时间对齐
+    console.log(`fw done ${Math.round(sent / 1048576)}MB`);
+    ws.close(1000, "fw done");
+  } catch (e) {
+    console.log(`fw err ${errMsg(e)} sent=${Math.round(sent / 1048576)}MB`);
+    try {
+      ws.close(1011, "fw err");
+    } catch {
+      /* 已经关了 */
+    }
+  }
+}
