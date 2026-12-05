@@ -2441,7 +2441,7 @@ export async function case173({ W, eq, ok, debugAll, fs }) {
   ok("转发分支不再无条件写 ok: true", !srcDbg248.includes("return json({ ok: true, burn: await resp.json() })"));
   const srcMeter275 = debugSrc(fs);
   ok("转发分支带出 DO 状态码", srcMeter275.includes("ok: resp.ok, doStatus: resp.status"));
-  ok("六个转发分支已交给 DebugMeterProbes", srcDbg248.includes("DEBUG.probes.run(c, url, id)") && !srcDbg248.includes("searchParams.get(\"burn\")"));
+  ok("六个转发分支已交给 DebugMeterProbes", srcDbg248.includes("DEBUG.probes.run(x, x.url, x.id)") && !srcDbg248.includes("searchParams.get(\"burn\")"));
   ok("回填分支用 seedOk", srcDbg248.includes("let seedOk = false;") && srcDbg248.includes("return json({ ok: seedOk, doStatus: seedStatus, seeded });"));
   ok("钉节点分支用 fx.ok 判定落盘", srcDbg248.includes('anchor: fx.ok ? "ok" : "fail"'));
 }
@@ -3126,7 +3126,7 @@ export async function case192({ W, eq, ok, debugAll, fs }) {
     ["burn", "stage", "tim", "iter", "burnjs", "crypto"].every((p) => W.DEBUG.probes.specs.some((x) => x.param === p)),
   );
   const dbgSrc275 = debugAll().split(/\r?\n/).join("\n");
-  ok("debug.ts 只留一行委托", dbgSrc275.includes("DEBUG.probes.run(c, url, id)"));
+  ok("debug.ts 只留一行委托", dbgSrc275.includes("DEBUG.probes.run(x, x.url, x.id)"));
   ok("debug.ts 不再自己读这六个参数", !dbgSrc275.includes("searchParams.get(\"burn\")") && !dbgSrc275.includes("searchParams.get(\"burnjs\")") && !dbgSrc275.includes("searchParams.get(\"crypto\")"));
   const dmSrc275 = debugSrc(fs);
   ok("派发路径带出真实状态码", dmSrc275.includes("ok: resp.ok, doStatus: resp.status"));
@@ -3504,14 +3504,15 @@ export async function case200({ fs, netsAll, ok, eq, W }) {
     return i < 0 ? "" : whole283.slice(i, j < 0 ? whole283.length : j);
   };
   const orch = cut283("export async function debug(", "");
+  const orchAll = fs.readFileSync("src/routes/debug.ts", "utf8");
   // 7.439 起只读表搬进 route 层的读模型：整份 read-models.ts 就是「读」这一层
   const tabs = fs.readFileSync("src/route/read-models.ts", "utf8");
   const nets = netsAll();
   const acts = cut283("export class DebugActions", "// ---- 并入自 debug-meter.ts ----");
   // 编排层只按固定顺序调用三个组件，自己不再读任何参数：这条锁防的是「拆完之后又往编排里塞逻辑」
   ok(`[${g}] 编排层不再自己判断参数`, !orch.includes("searchParams.get(\"dd\")") && !orch.includes("searchParams.get(\"bench\")"));
-  eq(`[${g}] 编排层按顺序调用十二个组件方法`, ["DEBUG.tables.read(", "DEBUG.nets.bench(", "DEBUG.nets.diag(", "DEBUG.nets.rawProbe(", "DEBUG.actions.refill(", "DEBUG.actions.pinCurrent(", "DEBUG.nets.http(", "DEBUG.probes.run(", "DEBUG.nets.tfb(", "DEBUG.nets.tf(", "DEBUG.actions.restore(", "DEBUG.actions.seed(", "DEBUG.nets.host("].every((x) => orch.includes(x)), true);
-  ok(`[${g}] 编排层保持「只读在测量与写之前」`, orch.indexOf("DEBUG.tables.read(") < orch.indexOf("DEBUG.nets.bench(") && orch.indexOf("DEBUG.nets.bench(") < orch.indexOf("DEBUG.actions.refill("));
+  eq(`[${g}] 编排层按顺序调用十二个组件方法`, ["DEBUG.tables.read(", "DEBUG.nets.bench(", "DEBUG.nets.diag(", "DEBUG.nets.rawProbe(", "DEBUG.actions.refill(", "DEBUG.actions.pinCurrent(", "DEBUG.nets.http(", "DEBUG.probes.run(", "DEBUG.nets.tfb(", "DEBUG.nets.tf(", "DEBUG.actions.restore(", "DEBUG.actions.seed(", "DEBUG.nets.host("].every((x) => orchAll.includes(x)), true);
+  ok(`[${g}] 编排层保持「只读在测量与写之前」`, orchAll.indexOf("DEBUG.tables.read(") < orchAll.indexOf("DEBUG.nets.bench(") && orchAll.indexOf("DEBUG.nets.bench(") < orchAll.indexOf("DEBUG.actions.refill("));
   ok(`[${g}] 编排层不超 120 行`, orch.length > 0 && orch.split(/\r?\n/).length <= 121);
   // 只读表：十一个分支都在这里，且不出现拨号/建连/写 KV 的能力
   eq(`[${g}] 只读表层持有十一个分支`, ["\"dd\"", "\"pss\"", "\"eg\"", "\"rt\"", "\"blk\"", "\"facts\"", "\"plan\"", "\"vt\"", "\"hl\"", "\"prefs\"", "\"cl\""].every((x) => tabs.includes("q.get(" + x + ")")), true);

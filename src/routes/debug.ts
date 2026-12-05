@@ -346,86 +346,99 @@ export const DEBUG = new DebugSuite();
 // ---- 门面（对外导出面保持不变） ----
 
 /**
+ * 功能：`&do=1` —— 先把本 isolate 学到的强证据写回 DO，再把 DO 里的合并回来。
+ *
+ * 为什么先写后读：`VT` 表是本 isolate 的内存副本，DO 里才有跨边缘的合并结果。
+ * 只读不写时，别的边缘永远看不到这台边缘刚学到的封锁；只写不读时，本次诊断仍用旧表。
+ * 失败一律 `nack`（保留 pending 让下一轮重发），并且不阻塞本次诊断。
+ * @param env 环境绑定
+ * @returns {Promise<void>} 无返回值
+ */
+async function debugFlushEvidence(env: Env): Promise<void> {
+  try {
+    const rows = vtDelta();
+    if (rows.length) {
+      // 走 `doFetch`：它同时把这次子请求记进 `METER_CLIENT.calls`，绕过它 `/health` 的计数就少一块
+      const userId = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
+      const r = await doFetch(env, userId, "https://meter/add", {
+        method: "POST",
+        body: JSON.stringify({ vt: rows }),
+      });
+      // 成功后必须 ack：否则 pending 一直留着，下次 cron flush 会把同一批证据重复上报。
+      // 非 2xx 当失败处理（nack），让下一轮重新登记；原来只看「没抛异常」就当成功。
+      if (r.ok) vtAck();
+      else vtNack();
+    }
+  } catch {
+    // 写回失败不影响本次诊断：nack 让 pending 下轮重发，vtLoad 会重新尝试读
+    vtNack();
+  }
+  VT_SYNC.loaded = false;
+  await vtLoad(env);
+}
+
+/** 一个诊断分支：命中返回响应，未命中返回 null 让下一个分支继续 */
+type DebugStep = (c: DebugCtx) => Promise<Response | null>;
+
+/**
+ * 功能：按固定顺序列出所有诊断分支（顺序就是语义，见 `debug` 的说明）。
+ * 为什么写成数组而不是 if 链：只读分支必须排在测量与写操作之前，而 if 链里任何人插一行
+ * 都可能把顺序改掉且没有任何门禁会发现；数组让「顺序」成为一眼可见的数据。
+ * @returns 分支列表，按执行顺序
+ */
+function debugSteps(): DebugStep[] {
+  return [
+    // 1) 只读表：不花流量、不改状态，必须排最前（`?diag=x&refill=1` 不该先抓源）
+    async (x) => {
+      const table = await DEBUG.tables.read(x.env, x.id, x.url);
+      return table ? json(table) : null;
+    },
+    // 2) 会对外拨号的测量（bench 与 diag 都要花真流量）
+    (x) => DEBUG.nets.bench(x.url),
+    (x) => DEBUG.nets.diag(x, x.url),
+    (x) => DEBUG.nets.rawProbe(x.url),
+    // 3) 会改状态的写操作（都先过 `adminOnly`）
+    (x) => DEBUG.actions.refill(x, x.url),
+    (x) => DEBUG.actions.pinCurrent(x, x.url),
+    // 手动跑一轮出口族探测：部署后不必等 cron tick 就能验证这条链
+    (x) => DEBUG.actions.famProbe(x, x.url),
+    // 4) 明文 HTTP 与计量 DO 诊断（各自一次 DO 或直连往返）
+    (x) => DEBUG.nets.http(x, x.url),
+    // 六个「计量 DO 诊断」端点（?burn= / ?stage= / ?tim= / ?iter= / ?burnjs= / ?crypto=）交给
+    // `DebugMeterProbes`：它们的形状完全一样（校验管理员 → 取带实例名的 DO → 带超时 fetch →
+    // 包成 { ok, doStatus, <item> }），写成六个 if 块时每一步都可能在某一块里漏掉。
+    (x) => DEBUG.probes.run(x, x.url, x.id),
+    (x) => DEBUG.nets.tfb(x, x.url),
+    (x) => DEBUG.nets.tf(x, x.url),
+    // 5) 回填类（都要管理员）
+    (x) => DEBUG.actions.restore(x, x.url, x.id),
+    (x) => DEBUG.actions.seed(x, x.url, x.id),
+  ];
+}
+
+/**
  * `/<uuid>/debug`：把所有诊断入口按固定顺序分派给三类组件。
  *
- * - `TABLES`（`debug-tables.ts`）：只读表 —— 判定、事实层、健康度、连接记录；
- * - `NETS`（`debug-nets.ts`）：会对外拨号的测量 —— 出口测速、站点诊断、原始探活、明文 HTTP、判定批；
- * - `ACTIONS`（`debug-actions.ts`）：会改状态的写操作 —— 抓源、钉节点、回填用量（都先过 `adminOnly`）。
+ * - `tables`（`debug-tables.ts`）：只读表 —— 判定、事实层、健康度、连接记录；
+ * - `nets`（`debug-nets.ts`）：会对外拨号的测量 —— 出口测速、站点诊断、原始探活、明文 HTTP、判定批；
+ * - `actions`（`debug-actions.ts`）：会改状态的写操作 —— 抓源、钉节点、回填用量（都先过 `adminOnly`）。
  *
  * 顺序是有意义的：只读分支必须排在测量与写操作之前，否则 `?diag=x&refill=1` 这种组合
- * 会先花掉一次抓源再回答一个只读问题。`METER_PROBES` 与 `?tfb=`/`?tf=` 排在最后，
- * 因为它们各自要占一次 DO 往返。
+ * 会先花掉一次抓源再回答一个只读问题。`probes` 与 `?tfb=`/`?tf=` 排在最后，因为它们各自要占一次 DO 往返。
  *
  * @param c 路由上下文（含 `env` / `id` / `url`）
  * @returns 命中的诊断分支响应；一个参数都没有时退化成 `?host=` 的 DNS/v6 可达性检查
  */
 export async function debug(c: DebugCtx): Promise<Response> {
-  const { env, url, id } = c;
-  // &do=1：先把这个 isolate 学的强证据写回 DO，再把 DO 里的合并回来，
+  const { env, url } = c;
+  // &do=1：先把本 isolate 学的强证据写回 DO，再把 DO 里的合并回来，
   // 这样从任意边缘读都能看到「刚刚在别的 isolate 学到的封锁」。
-  if (url.searchParams.get("do") === "1" && env.METER) {
-    try {
-      const rows = vtDelta();
-      if (rows.length) {
-        // 走 `doFetch`：它同时把这次子请求记进 `METER_CLIENT.calls`，绕过它 `/health` 的计数就少一块
-        const userId = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
-        const r = await doFetch(env, userId, "https://meter/add", {
-          method: "POST",
-          body: JSON.stringify({ vt: rows }),
-        });
-        // 成功后必须 ack：否则 pending 一直留着，下次 cron flush 会把同一批证据重复上报。
-        // 非 2xx 当失败处理（nack），让下一轮重新登记；原来只看「没抛异常」就当成功。
-        if (r.ok) vtAck();
-        else vtNack();
-      }
-    } catch {
-      // 写回失败不影响本次诊断：nack 让 pending 下轮重发，vtLoad 会重新尝试读
-      vtNack();
-    }
-    VT_SYNC.loaded = false;
-    await vtLoad(env);
+  if (url.searchParams.get("do") === "1" && env.METER) await debugFlushEvidence(env);
+  // 顺序即语义：逐个问分支要不要接手，第一个命中的就是答案
+  for (const step of debugSteps()) {
+    const hit = await step(c);
+    if (hit) return hit;
   }
-
-  // 1) 只读表
-  const table = await DEBUG.tables.read(env, id, url);
-  if (table) return json(table);
-
-  // 2) 会对外拨号的测量（顺序敏感：bench 与 diag 都要花真流量）
-  const bench = await DEBUG.nets.bench(url);
-  if (bench) return bench;
-  const diag = await DEBUG.nets.diag(c, url);
-  if (diag) return diag;
-  const probe = await DEBUG.nets.rawProbe(url);
-  if (probe) return probe;
-
-  // 3) 会改状态的写操作
-  const refill = await DEBUG.actions.refill(c, url);
-  if (refill) return refill;
-  const pin = await DEBUG.actions.pinCurrent(c, url);
-  if (pin) return pin;
-  // 手动跑一轮出口族探测：部署后不必等 cron tick 就能验证这条链
-  const fam = await DEBUG.actions.famProbe(c, url);
-  if (fam) return fam;
-
-  // 4) 明文 HTTP 与计量 DO 诊断（各自一次 DO 或直连往返）
-  const http = await DEBUG.nets.http(c, url);
-  if (http) return http;
-  // 六个「计量 DO 诊断」端点（?burn= / ?stage= / ?tim= / ?iter= / ?burnjs= / ?crypto=）交给
-  // `DebugMeterProbes`：它们的形状完全一样（校验管理员 → 取带实例名的 DO → 带超时 fetch →
-  // 包成 { ok, doStatus, <item> }），写成六个 if 块时每一步都可能在某一块里漏掉。
-  const meterProbe = await DEBUG.probes.run(c, url, id);
-  if (meterProbe) return meterProbe;
-  const tfb = await DEBUG.nets.tfb(c, url);
-  if (tfb) return tfb;
-  const tf = await DEBUG.nets.tf(c, url);
-  if (tf) return tf;
-
-  // 5) 回填类（都要管理员）
-  const restore = await DEBUG.actions.restore(c, url, id);
-  if (restore) return restore;
-  const seed = await DEBUG.actions.seed(c, url, id);
-  if (seed) return seed;
-
   // 6) 兜底：两个地址族各查一次，再试一次 v6 建连
   return DEBUG.nets.host(url, c.budget);
 }
