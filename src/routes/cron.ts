@@ -99,7 +99,8 @@ async function dnsRound(gate: BudgetedIO): Promise<void> {
     }
     if (hosts.length) cnt("dnsProbe", hosts.length);
   } catch {
-    /* DoH 失败不影响其它环节 */
+    // DoH 失败不影响其它环节，但必须留痕：静默吞掉会让「一轮探测有没有生效」无法从仪表回答
+    cnt("dnsFail");
   }
 }
 /**
@@ -112,7 +113,9 @@ async function cronOnce(env: Env): Promise<void> {
   // 放在最外层是因为下面三段都要用：准入探活用 adm，续回用户数用 sub。
   const plan = planRound(POOL_MEMORY.rows.length, NODE_MEMORY.alive.size);
   // 一轮 cron = 一份额度：池子扫描、站点判定、DoH 探测都从这里取号（7.362）
-  const gate = new BudgetedIO(new BudgetLedger("cron"));
+  // 把 plan.sub 真正交给账本：以前这里不带 caps，cron 轮的 fetch 子请求额度只是注释，
+  // 谁都能在 dnsRound / tfbRound 里随意多发几次而没人拦（额度算出来却没人消费）。
+  const gate = new BudgetedIO(new BudgetLedger("cron", { sub: plan.sub }));
   try {
     // 准入吃满本轮预算即可：加码函数 alivePlan 在 7.179 删除（它永远是恒等变换，见 ALIVE_TARGET 的文档）
     await cronScan(env, plan.adm);
