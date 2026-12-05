@@ -118,77 +118,116 @@ function vtShape(b: unknown): b is WireBody {
   return FACT_TABLES.every((k) => Array.isArray((o as unknown as Record<string, unknown>)[k]));
 }
 
+/** 缓存接口的结构化声明：Workers 的 `caches.default` 不在默认 TS lib 里，为它引 dom 类型不划算 */
+type CacheLike = {
+  match: (r: Request) => Promise<Response | undefined>;
+  put: (r: Request, x: Response) => Promise<void>;
+};
+
 /**
- * 功能：真正的一次读取（single-flight 的内核）—— 先看 colo 缓存，未命中再问 DO，并顺手回写缓存。
+ * 功能：取本 POP 的 facts 缓存句柄。
+ * 为什么允许为 null：本地跑测试与部分运行时没有 Cache API，缺它只该退化成「每次都问 DO」。
+ * @returns 缓存句柄，没有则 null
+ */
+function vtCache(): CacheLike | null {
+  const cs = (globalThis as unknown as { caches?: { default?: CacheLike } }).caches;
+  return cs && cs.default ? cs.default : null;
+}
+
+/**
+ * 功能：从 POP 缓存取一次事实快照，坏缓存当未命中。
+ * 为什么还要筛形状：修复前写进去的错误体（5xx 的错误对象）会在这 90 秒里被同一 POP 的
+ * 每个 isolate 当成「事实为空」，越读越确信自己没有事实。
+ * @param ckey 缓存键
+ * @param cache 缓存句柄
+ * @returns 形状合格的事实体；未命中或坏缓存返回 null
+ */
+async function vtFromCache(ckey: Request, cache: CacheLike | null): Promise<WireBody | null> {
+  if (!cache) return null;
+  const hit = await cache.match(ckey);
+  if (!hit) return null;
+  const bo = await hit.json();
+  if (!vtShape(bo)) {
+    cnt("vtCacheBad");
+    return null;
+  }
+  cnt("factsCacheHit");
+  return bo;
+}
+
+/**
+ * 功能：问 DO 要一次事实快照，并顺手回写 POP 缓存。
+ * 为什么必须查状态码再筛形状：5xx 的错误体也是合法 JSON，只看 `Array.isArray(jj.vt)`
+ * 会把「DO 报错」读成「事实为空」—— 这是旧实现的根部问题（7.130）。
+ * @param env 环境绑定
+ * @param ckey 缓存键
+ * @param cache 缓存句柄
+ * @returns 形状合格的事实体
+ */
+async function vtFromDo(env: Env, ckey: Request, cache: CacheLike | null): Promise<WireBody> {
+  const raw = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
+  const rr = await doFetch(env, raw, "https://meter/vt");
+  if (!rr.ok) throw new Error("do " + rr.status);
+  const bo = await rr.json();
+  // 形状再筛一道：DO 有可能 200 返回一个不含事实的对象（比如被中间件改写）
+  if (!vtShape(bo)) throw new Error("do shape");
+  cnt("factsDo");
+  // 回写缓存不阻塞连接：写失败（无 Cache API / 配额）也不影响本次结果
+  if (cache) {
+    void cache
+      .put(ckey, new Response(JSON.stringify(bo), { headers: { "cache-control": "max-age=90" } }))
+      .catch(() => {});
+  }
+  return bo;
+}
+
+/**
+ * 功能：把一份事实体装进本 isolate 的七张表，并置「已读过」。
+ * 为什么 `loaded` 放在最后一行：前面任何一步都可能因为行的形状不对而抛错，
+ * 那时若 `loaded` 已是 true，本 isolate 余生都不会再读，而外观只是「什么都不信」。
+ * @param jj 形状合格的事实体
+ * @returns {void}
+ */
+function vtApply(jj: WireBody): void {
+  // 过滤掉历史版本外发出去的通配封锁：它们已经在别的 isolate 里造成过大面积误封，重新导入只会复发
+  const rows = (jj.vt ?? []).filter((r) => !r.k.startsWith("*|"));
+  // import() 内部已把每行登记为 vtSent（已送达），vtDelta 不会回传续期（7.366）
+  VT.import(rows);
+  cnt("vtDO", rows.length);
+  HEALTH.merge(jj.hl ?? []);
+  const nf = FactsStore.load(jj);
+  cnt("egDO", nf.eg);
+  cnt("psDO", nf.ps);
+  cnt("deadDO", nf.dead);
+  cnt("blkDO", nf.blk2);
+  cnt("dnsDO", nf.dns);
+  // 只有真的拿到回答并全部装进表里，才算「读过」：否则失败的 isolate 会一直带着空事实选路
+  VT_SYNC.loaded = true;
+}
+
+/**
+ * 功能：真正的一次读取（single-flight 的内核）—— 先看 colo 缓存，未命中再问 DO。
  * @param env 环境绑定
  * @returns {Promise<void>} 无返回值
  */
 async function vtFetch(env: Env): Promise<void> {
   try {
-    const ckey = new Request("https://facts.internal/meter/vt?u=" + encodeURIComponent(String(env.uuid || env.uuids || "")));
-    // Workers 的 `caches.default` 不在默认 TS lib 里，用结构化类型声明，避免为它引 dom 类型
-    const cs = (globalThis as unknown as {
-      caches?: { default?: { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, x: Response) => Promise<void> } };
-    }).caches;
-    const cache = cs && cs.default ? cs.default : null;
-    let jj: WireBody | null = null;
-    if (cache) {
-      const hit = await cache.match(ckey);
-      if (hit) {
-        const bo = await hit.json();
-        // 坏缓存（修复前写进去的错误体）当未命中：否则同一 POP 的 isolate 会跟着错 90 秒
-        if (vtShape(bo)) {
-          jj = bo;
-          cnt("factsCacheHit");
-        } else {
-          cnt("vtCacheBad");
-        }
-      }
-    }
-    if (!jj) {
-      const raw = String(env.uuid || env.uuids).split(",")[0].trim().toLowerCase();
-      const rr = await doFetch(env, raw, "https://meter/vt");
-      // 不检查状态码是旧实现的根部问题：5xx 的错误体也是合法 JSON，会被当成「事实为空」
-      if (!rr.ok) throw new Error("do " + rr.status);
-      const bo = await rr.json();
-      // 形状再筛一道：DO 有可能 200 返回一个不含事实的对象（比如被中间件改写）
-      if (!vtShape(bo)) throw new Error("do shape");
-      jj = bo;
-      cnt("factsDo");
-      // 回写缓存不阻塞连接：写失败（无 Cache API / 配额）也不影响本次结果
-      if (cache) void cache.put(ckey, new Response(JSON.stringify(jj), { headers: { "cache-control": "max-age=90" } })).catch(() => {});
-    }
-    if (Array.isArray(jj.vt)) {
-      // 过滤掉历史版本外发出去的通配封锁：它们已经在别的 isolate 里造成过大面积误封，重新导入只会复发。
-      const rows = jj.vt.filter((r) => !r.k.startsWith("*|"));
-      // import() 内部已把每行登记为 vtSent（已送达），vtDelta 不会回传续期（7.366）
-      VT.import(rows);
-      cnt("vtDO", rows.length);
-    }
-    if (Array.isArray(jj.hl)) HEALTH.merge(jj.hl);
-    // 解析全部成功之后才算「读过」。以前这行写在 `VT.import` 之前：只要后面任何一步
-    // 抛错（行的形状不对、表里有一行的字段不是字符串），catch 里设的 60 秒冷却就永远
-    // 轮不到 —— `loaded` 已是 true，本 isolate 余生再也读不到任何事实，而外观只是
-    // 「这个 isolate 什么都不信」。提交点放在最后一个可能失败的动作之后（与 7.481 的
-    // 池子锚点、7.476 的分片提交记录同一条规则）。
-    const nf = FactsStore.load(jj);
-    cnt("egDO", nf.eg);
-    cnt("psDO", nf.ps);
-    cnt("deadDO", nf.dead);
-    cnt("blkDO", nf.blk2);
-    cnt("dnsDO", nf.dns);
-    // 只有真的拿到 DO 的回答并全部装进表里，才算「读过」：否则失败的 isolate 会一直带着空事实选路
-    VT_SYNC.loaded = true;
+    const ckey = new Request(
+      "https://facts.internal/meter/vt?u=" + encodeURIComponent(String(env.uuid || env.uuids || "")),
+    );
+    const cache = vtCache();
+    // 缓存命中省一次 DO 往返（DO 是每日 10 万次额度的紧口），未命中才付这一趟
+    const jj = (await vtFromCache(ckey, cache)) ?? (await vtFromDo(env, ckey, cache));
+    vtApply(jj);
   } catch {
     // 读不到就当作没有事实（不阻塞连接），但记下冷却时间，60 秒后允许重试
     VT_SYNC.coolUntil = Date.now() + 60000;
     // 7.506：失败必须留痕。成功路径有 `vtDO/egDO/psDO/…` 五个计数，失败却什么都没有 ⇒
-    // 「事实一直读不下来」与「这个 isolate 刚起来、还没有事实」在外观上完全一样（同 7.496–7.505 一族）。
+    // 「事实一直读不下来」与「这个 isolate 刚起来、还没有事实」在外观上完全一样。
     // 计数随 `?day=1` 的日计数可见；store 层不能 import nodes 的 logErr（分层反向），所以只计数。
     cnt("vtLoadFail");
   } finally {
-    // 单飞标记必须无条件清掉：否则一次失败会让同波次的后到者永远挂在同一个已 reject 的 Promise 上。
-    // （旧版本这里还顺手把「已知 v4 出口」塞进 S 供订阅渲染用，那条链路 7.483 删掉了，注释一并删掉。）
+    // 单飞标记必须无条件清掉：否则一次失败会让同波次的后到者永远挂在同一个已 reject 的 Promise 上
     VT_SYNC.flight = null;
   }
 }

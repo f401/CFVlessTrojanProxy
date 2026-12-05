@@ -1546,7 +1546,9 @@ export async function case149({ W, ok, eq, fs }) {
   ok("DO 读取检查了形状", vsrc.includes("if (!vtShape(bo)) throw new Error(\"do shape\");"));
   ok("vtShape 是类型守卫", vsrc.includes("function vtShape(b: unknown): b is WireBody"));
   ok("坏缓存计数已接线", vsrc.includes("cnt(\"vtCacheBad\")"));
-  ok("只有校验通过才回写缓存", vsrc.indexOf("cnt(\"factsDo\")") < vsrc.indexOf("cache.put("));
+  // 判据是「先校验（计数）再回写」，不钉 `cache.put(` 的字面位置：7.569 把回写包进
+  // `if (cache) { void cache.put(...) }` 后点号与 `put` 分了行，钉字面会变成假红。
+  ok("只有校验通过才回写缓存", vsrc.indexOf("cnt(\"factsDo\")") < vsrc.indexOf(".put("));
   delete globalThis.caches;
 }
 
