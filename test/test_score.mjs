@@ -4378,6 +4378,20 @@ eq("[460] 读用户的 DO 端点只出现一处", users460.split("https://meter/
 ok("[460] loadUsers 不直接发 DO 请求", !lu460.includes("doFetch("), "读细节留在 managedFromDo 里");
 ok("[460] 兜底表必须带 readOk 口径", lu460.includes("managed.readOk"), "ok=false 是面板拒绝写的依据");
 
+// [461] isPrivateHost 改成表驱动后，段边界必须逐条钉住：漏一段等于把内网地址发给上游
+eq("[461] 172.15 不在私有段", W.isPrivateHost("172.15.0.1"), false);
+eq("[461] 172.16 是私有段起点", W.isPrivateHost("172.16.0.1"), true);
+eq("[461] 172.31 是私有段终点", W.isPrivateHost("172.31.255.255"), true);
+eq("[461] 172.32 不是私有段", W.isPrivateHost("172.32.0.1"), false);
+eq("[461] 100.63 不在 CGNAT", W.isPrivateHost("100.63.0.1"), false);
+eq("[461] 100.64 是 CGNAT 起点", W.isPrivateHost("100.64.0.1"), true);
+eq("[461] 100.128 不是 CGNAT", W.isPrivateHost("100.128.0.1"), false);
+eq("[461] 223.255 不是组播", W.isPrivateHost("223.255.255.255"), false);
+eq("[461] 224.0 是组播", W.isPrivateHost("224.0.0.1"), true);
+eq("[461] 八进制写法要被拒", W.isPrivateHost("0177.0.0.1"), true);
+eq("[461] 整数写法要被拒", W.isPrivateHost("2130706433"), true);
+eq("[461] 公网正常域名不算内网", W.isPrivateHost("example.com"), false);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

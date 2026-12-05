@@ -38,6 +38,50 @@ function v6Words(raw: string): number[] | null {
   return out;
 }
 
+
+/** IPv4 保留段：表驱动，新增一段只是加一行；旧写法把 11 条 if 串在函数体里，改一条要顺着读到底 */
+const V4_BLOCKED: ReadonlyArray<(a: number, b: number, c: number) => boolean> = [
+  (a) => a === 0, // 0/8 本网络
+  (a) => a === 10, // 10/8 私有
+  (a) => a === 127, // 127/8 回环
+  (a, b) => a === 169 && b === 254, // 169.254/16 链路本地 + 云元数据端点
+  (a, b) => a === 172 && b >= 16 && b <= 31, // 172.16/12 私有
+  (a, b) => a === 192 && b === 168, // 192.168/16 私有
+  (a, b) => a === 100 && b >= 64 && b <= 127, // 100.64/10 CGNAT
+  (a, b, c) => a === 192 && b === 0 && (c === 0 || c === 2), // 192.0.0/24 + TEST-NET-1
+  (a, b) => a === 198 && (b === 18 || b === 19), // 198.18/15 基准测试
+  (a, b, c) => a === 198 && b === 51 && c === 100, // TEST-NET-2
+  (a, b, c) => a === 203 && b === 0 && c === 113, // TEST-NET-3
+  (a, b, c) => a === 192 && b === 88 && c === 99, // 192.88.99/24 6to4 中继
+  (a) => a >= 224, // 224/4 组播 + 240/4 保留
+];
+
+/**
+ * 功能：判断 IPv4 四段里的前三段是否落在保留段。
+ * @param a 第一段
+ * @param b 第二段
+ * @param c 第三段
+ * @returns 命中任一保留段即 true
+ */
+function v4Reserved(a: number, b: number, c: number): boolean {
+  return V4_BLOCKED.some((rule) => rule(a, b, c));
+}
+
+/**
+ * 功能：非规范 IPv4 写法一律拒绝 —— 127.1 / 2130706433 / 0x7f000001 / 0177.0.0.1。
+ * @param host 已归一化的主机名
+ * @returns 看起来像 IPv4、但写法不是四段十进制（或段内有前导零、超 255）时 true
+ */
+function isOddV4Text(host: string): boolean {
+  // 这些在 inet_aton 眼里都是合法 IPv4，只认「四段十进制」的正则会直接漏掉
+  if (/^0x[0-9a-f]+$/.test(host) || /^\d+$/.test(host)) return true;
+  if (!/^[\d.]+$/.test(host)) return false;
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((p) => !p || !/^\d+$/.test(p))) return true;
+  // 前导零会被部分解析器读成八进制（0177 = 127），超 255 的段则是解析器的错
+  return parts.some((p) => (p.length > 1 && p[0] === "0") || Number(p) > 255);
+}
+
 /**
  * 判断主机名/IP 是否属于内网、回环、链路本地、CGNAT、组播等禁止访问的地址。
  * @param {string} h 主机名或 IP 字面量
@@ -78,31 +122,14 @@ export function isPrivateHost(h: string) {
     return false;
   }
 
-  // 非规范 IPv4 写法：127.1 / 2130706433 / 0x7f000001 / 0177.0.0.1
-  // 这些在 inet_aton 眼里都是 IPv4，正则只认四段十进制会漏掉
-  if (/^0x[0-9a-f]+$/.test(host) || /^\d+$/.test(host)) return true;
-  if (/^[\d.]+$/.test(host)) {
-    const parts = host.split(".");
-    if (parts.length !== 4 || parts.some((p) => !p || !/^\d+$/.test(p))) return true;
-    if (parts.some((p) => (p.length > 1 && p[0] === "0") || Number(p) > 255)) return true;
-  }
+  // 非规范写法（八进制、整数、hex）一律拒绝：解析器认它们，我们的正则不认
+  if (isOddV4Text(host)) return true;
 
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!m) return false; // 域名，交给 DNS
 
   const [a, b, c] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true; // link-local + 云元数据
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0/24 / TEST-NET-1
-  if (a === 198 && (b === 18 || b === 19)) return true; // 基准测试
-  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-  if (a === 192 && b === 88 && c === 99) return true; // 6to4 中继
-  if (a >= 224) return true; // 组播/保留
-  return false;
+  return v4Reserved(a, b, c);
 }
 
 /**
