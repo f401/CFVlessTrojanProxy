@@ -172,118 +172,175 @@ export class RegionsView {
   /** 功能：POST 手动探测，指定网站走 runTfb、逐节点走质量重探；@returns 结果文本或等待提示 */
   private async probe(f: FormData): Promise<Response> {
     const op = String(f.get("op") || "");
-    // POST 可能落到没 GET 过的 isolate：先惰性载入 alive/seed（aliveList 带 30 分钟缓存）。
+    // 先把三张表补齐：POST 可能落在没 GET 过的 isolate，否则分派出去的方法会看到半张表
+    await this.loadPanels();
+    if (op === "socks") {
+      return this.probeSocks(f);
+    }
+    if (op === "sitecheck") {
+      return this.probeSite(f);
+    }
+    if (op === "probe") {
+      return this.probeBatch(f);
+    }
+    if (op === "requality") {
+      return this.probeQuality(f);
+    }
+    if (op === "fam") {
+      return this.probeEgress(f);
+    }
+    if (op.startsWith("nodecheck:")) return this.probeNode(f);
+    return new Response("未知操作", { status: 400 });
+  }
+
+  /**
+   * 功能：懒载入面板三张表 —— POST 可能落到没 GET 过的 isolate，不载就只有半张表。
+   * @returns 无
+   */
+  private async loadPanels(): Promise<void> {
+    // aliveList 带 30 分钟缓存；`byColo` 为空说明 seed 从未读过
     if (this.c.env && !NODE_MEMORY.alive.size && !(SEED_STORE.document.byColo && Object.keys(SEED_STORE.document.byColo).length)) {
       await aliveList(this.c.env);
     }
-    if (this.c.env && !POOL_MEMORY.rows.length) await ensurePool(this.c.env); // 冷 isolate 池空则载入，否则「列全池」只剩 alive
+    // 冷 isolate 池空则载入，否则「列全池」只剩 alive
+    if (this.c.env && !POOL_MEMORY.rows.length) await ensurePool(this.c.env);
     await ensureIsoCountries(this.c.budget);
-    if (op === "socks") { // 公共 SOCKS5 池：refill=1 先抓列表，再实测验证若干条（每条一次 connect）
-      if (String(f.get("refill") || "") === "1") await SOCKS.refill(this.c.env, this.c.budget);
-      if (!SOCKS.snap().n) return new Response("公共代理池为空：请先抓取列表");
-      const r = await SOCKS.verify(this.c.budget);
-      return new Response(`公共代理：共 ${SOCKS.snap().n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}`);
-    }
-    // 「测连通」：只回答「这个站点现在能不能打开、是不是被 ban」，不做批量探测（批量请走 op=probe）
-    if (op === "sitecheck") {
-      const site = String(f.get("site") || "").trim().slice(0, 256);
-      if (!site) return new Response("请先填写要检查的网站", { status: 400 });
-      const resp = await runTfb({ env: this.c.env }, site, 1, "", 3);
-      const out = (await resp.json().catch(() => ({}))) as {
-        verdict?: string;
-        probed?: number;
-        okN?: number;
-        rows?: Array<{ relay: string; ok?: boolean; status?: number; err?: string }>;
-      };
-      const rows = (out.rows || []).slice(0, 4).map((r) => `${r.relay === "direct" ? "直连" : r.relay}：${r.ok ? "HTTP " + r.status : r.err || "失败"}`);
-      return new Response(`检查 ${site}：${out.verdict || "?"} ${out.okN ?? 0}/${out.probed ?? 0}\n` + rows.join("\n"));
-    }
+  }
 
-    // 指定网站探测：复用 /debug?tfb 的同一实现，结果行会写进 CONN_OBS 供面板显示延迟
-    if (op === "probe") {
-      const site = String(f.get("site") || "").trim().slice(0, 256);
-      if (!site) return new Response("请先填写要探测的网站", { status: 400 });
-      // 勾选节点批量探测：nodes 是逗号分隔的 host:port；没勾就回退全池自动挑（原行为）。最多 12 条守 DO 预算
-      const picked = f.getAll("nodes").map(String).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean).slice(0, 12);
-      const list = picked.join(",");
-      const n = picked.length || 2;
-      const ck = "s:" + site + (list ? "|" + list : "");
-      if (!QUALITY.recheckReady(ck, 60_000)) return new Response("该站点 1 分钟内已探测过，请稍候再试");
-      QUALITY.recheckMark(ck);
-      const resp = await runTfb({ env: this.c.env }, site, n, list, Math.min(12, Math.max(3, n)));
-      const out = (await resp.json().catch(() => ({}))) as { verdict?: string; probed?: number; okN?: number; rows?: Array<{ relay: string; status?: number; ms?: number }> };
-      // 只去 IPv6 的方括号，不能把 host:port 的冒号也删掉（否则出现 45.136.117.194443 这种粘连）；
-      // 每行前置出口国家码（从存活表/seed 查，零子请求），让「探测完显示国家」在结果里可见
-      const rows = (out.rows || []).slice(0, 8).map((r) => {
-        const relay = String(r.relay);
-        const cc = ccTag(countryOf(relay));
-        return `${cc}${relay.replace(/[[\]]/g, "")}:${r.status ?? "?"}/${r.ms ?? "?"}ms`;
-      });
-      return new Response(`探测 ${site}：${out.verdict || "?"} ${out.okN ?? 0}/${out.probed ?? 0} 成功\n` + rows.join("\n"));
+  /**
+   * 功能：公共 SOCKS5 池 —— refill=1 先抓列表，再实测验证若干条（每条一次 connect）。
+   * @param f 表单体
+   * @returns 文本结果
+   */
+  private async probeSocks(f: FormData): Promise<Response> {
+    if (String(f.get("refill") || "") === "1") await SOCKS.refill(this.c.env, this.c.budget);
+    if (!SOCKS.snap().n) return new Response("公共代理池为空：请先抓取列表");
+    const r = await SOCKS.verify(this.c.budget);
+    return new Response(`公共代理：共 ${SOCKS.snap().n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}`);
+  }
+
+  /**
+   * 功能：「测连通」——只回答「这个站点现在能不能打开、是不是被 ban」，不做批量探测。
+   * @param f 表单体（site）
+   * @returns 文本结果
+   */
+  private async probeSite(f: FormData): Promise<Response> {
+    const site = String(f.get("site") || "").trim().slice(0, 256);
+    if (!site) return new Response("请先填写要检查的网站", { status: 400 });
+    const resp = await runTfb({ env: this.c.env }, site, 1, "", 3);
+    const out = (await resp.json().catch(() => ({}))) as {
+      verdict?: string;
+      probed?: number;
+      okN?: number;
+      rows?: Array<{ relay: string; ok?: boolean; status?: number; err?: string }>;
+    };
+    const rows = (out.rows || []).slice(0, 4).map((r) => `${r.relay === "direct" ? "直连" : r.relay}：${r.ok ? "HTTP " + r.status : r.err || "失败"}`);
+    return new Response(`检查 ${site}：${out.verdict || "?"} ${out.okN ?? 0}/${out.probed ?? 0}\n` + rows.join("\n"));
+  }
+
+  /**
+   * 功能：指定网站批量探测 —— 复用 `/debug?tfb` 的同一实现，结果行写进 CONN_OBS 供面板显示延迟。
+   * @param f 表单体（site、nodes）
+   * @returns 文本结果
+   */
+  private async probeBatch(f: FormData): Promise<Response> {
+    const site = String(f.get("site") || "").trim().slice(0, 256);
+    if (!site) return new Response("请先填写要探测的网站", { status: 400 });
+    // 勾选节点批量探测：nodes 是逗号分隔的 host:port；没勾就回退全池自动挑（原行为）。最多 12 条守 DO 预算
+    const picked = f.getAll("nodes").map(String).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean).slice(0, 12);
+    const list = picked.join(",");
+    const n = picked.length || 2;
+    const ck = "s:" + site + (list ? "|" + list : "");
+    if (!QUALITY.recheckReady(ck, 60_000)) return new Response("该站点 1 分钟内已探测过，请稍候再试");
+    QUALITY.recheckMark(ck);
+    const resp = await runTfb({ env: this.c.env }, site, n, list, Math.min(12, Math.max(3, n)));
+    const out = (await resp.json().catch(() => ({}))) as { verdict?: string; probed?: number; okN?: number; rows?: Array<{ relay: string; status?: number; ms?: number }> };
+    // 只去 IPv6 的方括号，不能把 host:port 的冒号也删掉（否则出现 45.136.117.194443 这种粘连）；
+    // 每行前置出口国家码（从存活表/seed 查，零子请求），让「探测完显示国家」在结果里可见
+    const rows = (out.rows || []).slice(0, 8).map((r) => {
+      const relay = String(r.relay);
+      const cc = ccTag(countryOf(relay));
+      return `${cc}${relay.replace(/[[\]]/g, "")}:${r.status ?? "?"}/${r.ms ?? "?"}ms`;
+    });
+    return new Response(`探测 ${site}：${out.verdict || "?"} ${out.okN ?? 0}/${out.probed ?? 0} 成功\n` + rows.join("\n"));
+  }
+
+  /**
+   * 功能：逐节点质量重探 —— 复用 QualityProbe.qualityOf（6 源合并），缓存 3 天，手动可强制刷新。
+   * @param f 表单体（key、json）
+   * @returns 结构化 JSON 或文本结果
+   */
+  private async probeQuality(f: FormData): Promise<Response> {
+    const key = String(f.get("key") || "").trim().slice(0, 256);
+    if (!key) return new Response("缺少节点", { status: 400 });
+    const qk = "q:" + key;
+    if (!QUALITY.recheckReady(qk, 60_000)) return new Response("该节点 1 分钟内已重探过，请稍候再试");
+    QUALITY.recheckMark(qk);
+    const [h] = splitRelay(key, 443);
+    const fam = h.includes(":") ? IpFamily.IPv6 : IpFamily.IPv4;
+    const q = await qualityOf(key, h, this.c.budget, fam);
+    // 质量只查 IP 情报不拨节点；补一次拨号（扣 connect 不占 sub），黑洞节点当场暴露
+    const [rh, rp] = splitRelay(key, 443);
+    const sn = await probeSni(rh, rp, "www.cloudflare.com", CONNECT_MS, this.c.budget);
+    const reachable = !!sn.hs && !sn.err;
+    CONN_OBS.note(ISOLATE.colo || "??", key, "@reach", reachable ? 200 : 0, sn.hs || 0, fam, Date.now());
+    const tags = [String(q.level), String(q.kind), q.proxy ? "代理" : "", q.vpn ? "VPN" : ""].filter(Boolean);
+    const cc = ccTag(countryOf(key));
+    // 出口族（中继自己从哪个地址族出网）：跨 isolate 的客观事实，面板「出口族」列直接用它
+    // 族未知就顺手探一次：面板点「探测」时用户期待当场看到出口族，而族事实只由 cron 慢速积累
+    const egressFam = EG.famOf(h);
+    // 族未知时不再让用户干等：现探丢进后台（waitUntil），响应立刻回 pending，
+    // 前端隔 2 秒问一次 op=fam —— 探测本身要经 DO 走一次 userland TLS，几秒起步
+    if (!egressFam) this.c.ctx.waitUntil(RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0));
+    // 「非 CF」列与族解耦：中继只转发 Cloudflare 托管站点（非 CF 站点一律不转发），
+    // 所以只要这次拨号证明中继可用，非 CF 一栏就已经有结论 —— 不必等族探出来再判
+    // 「不通」与「未测」必须分开：未测 = 还没探过（族与可达都未知），不通 = 探了、连不上
+    const other = reachable ? "不转发" : "不通";
+    const famProbe = egressFam ? "cache" : "pending";
+    // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
+    if (String(f.get("json") || "") === "1") {
+      return Response.json({ ok: true, key, cc, fam: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
     }
-    // 逐节点质量重探：复用 QualityProbe.qualityOf（6 源合并），缓存 3 天，手动可强制刷新
-    if (op === "requality") {
-      const key = String(f.get("key") || "").trim().slice(0, 256);
-      if (!key) return new Response("缺少节点", { status: 400 });
-      const qk = "q:" + key;
-      if (!QUALITY.recheckReady(qk, 60_000)) return new Response("该节点 1 分钟内已重探过，请稍候再试");
-      QUALITY.recheckMark(qk);
-      const [h] = splitRelay(key, 443);
-      const fam = h.includes(":") ? IpFamily.IPv6 : IpFamily.IPv4;
-      const q = await qualityOf(key, h, this.c.budget, fam);
-      // 质量只查 IP 情报不拨节点；补一次拨号（扣 connect 不占 sub），黑洞节点当场暴露
-      const [rh, rp] = splitRelay(key, 443);
-      const sn = await probeSni(rh, rp, "www.cloudflare.com", CONNECT_MS, this.c.budget);
-      const reachable = !!sn.hs && !sn.err;
-      CONN_OBS.note(ISOLATE.colo || "??", key, "@reach", reachable ? 200 : 0, sn.hs || 0, fam, Date.now());
-      const tags = [String(q.level), String(q.kind), q.proxy ? "代理" : "", q.vpn ? "VPN" : ""].filter(Boolean);
-      const cc = ccTag(countryOf(key));
-      // 出口族（中继自己从哪个地址族出网）：跨 isolate 的客观事实，面板「出口族」列直接用它
-      // 族未知就顺手探一次：面板点「探测」时用户期待当场看到出口族，而族事实只由 cron 慢速积累
-      const egressFam = EG.famOf(h);
-      // 族未知时不再让用户干等：现探丢进后台（waitUntil），响应立刻回 pending，
-      // 前端隔 2 秒问一次 op=fam —— 探测本身要经 DO 走一次 userland TLS，几秒起步
-      if (!egressFam) this.c.ctx.waitUntil(RELAY_FAMILY.probeOne(this.c.env, this.c.budget, key).catch(() => 0));
-      // 「非 CF」列与族解耦：中继只转发 Cloudflare 托管站点（非 CF 站点一律不转发），
-      // 所以只要这次拨号证明中继可用，非 CF 一栏就已经有结论 —— 不必等族探出来再判
-      // 「不通」与「未测」必须分开：未测 = 还没探过（族与可达都未知），不通 = 探了、连不上
-      const other = reachable ? "不转发" : "不通";
-      const famProbe = egressFam ? "cache" : "pending";
-      // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
-      if (String(f.get("json") || "") === "1") {
-        return Response.json({ ok: true, key, cc, fam: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
-      }
-      return new Response(`重探 ${cc}${key}：${tags.join(" / ")}`);
-    }
-    // 对指定节点测用户输入的网站：钉一条中继跑 runTfb 看连通与被 ban；只诊断展示，runTfb 内部仍按「两批共识 + 有 2xx」写判定
-    // 前端轮询出口族：后台现探写进 EG 之后，这里就能读到（不占 connect，只读事实表）
-    if (op === "fam") {
-      const key = String(f.get("key") || "").trim().slice(0, 256);
-      const [h] = splitRelay(key, 443);
-      return Response.json({ ok: true, key, fam: EG.famOf(h) });
-    }
-    if (op.startsWith("nodecheck:")) {
-      const key = op.slice("nodecheck:".length).trim().slice(0, 256);
-      const site = String(f.get("checkSite") || "").trim().slice(0, 256);
-      if (!key || !site) return new Response("缺少节点或网站", { status: 400 });
-      const ck = "nc:" + key + ":" + site;
-      if (!QUALITY.recheckReady(ck, 60_000)) return new Response("该节点对该站 1 分钟内已测过，请稍候再试");
-      QUALITY.recheckMark(ck);
-      const resp = await runTfb({ env: this.c.env }, site, 1, key);
-      const out = (await resp.json().catch(() => ({}))) as {
-        verdict?: string;
-        rows?: Array<{ relay: string; ok: boolean; status?: number; bytes?: number; ms?: number }>;
-      };
-      const ip = relayIpOf(key);
-      const row = (out.rows || []).find((r) => relayIpOf(String(r.relay)) === ip);
-      const status = row?.status || 0;
-      const bytes = row?.bytes || 0;
-      // 737B「IPv6」这类族拒绝是小响应 403；业务 403 通常是整页，靠 body 大小只做诊断标签
-      const conclusion = nodeCheckConclusion(status, bytes);
-      const cc = ccTag(countryOf(key));
-      return new Response("节点 " + cc + key + " → " + site + "\n结论：" + conclusion + "\n状态码：" + (status || "无") + " 字节：" + (bytes || "无") + " 耗时：" + (row?.ms ?? "无") + "ms\n判定：" + (out.verdict || "?"));
-    }
-    return new Response("未知操作", { status: 400 });
+    return new Response(`重探 ${cc}${key}：${tags.join(" / ")}`);
+  }
+
+  /**
+   * 功能：前端轮询出口族 —— 后台现探写进 EG 之后就能读到（不占 connect，只读事实表）。
+   * @param f 表单体（key）
+   * @returns `{ ok, key, fam }`
+   */
+  private async probeEgress(f: FormData): Promise<Response> {
+    const key = String(f.get("key") || "").trim().slice(0, 256);
+    const [h] = splitRelay(key, 443);
+    return Response.json({ ok: true, key, fam: EG.famOf(h) });
+  }
+
+  /**
+   * 功能：对指定节点测用户输入的网站 —— 钉一条中继跑 runTfb 看连通与被 ban（只诊断展示）。
+   * @param f 表单体（op 里带节点、checkSite）
+   * @returns 文本结果
+   */
+  private async probeNode(f: FormData): Promise<Response> {
+    const key = String(f.get("op") || "").slice("nodecheck:".length).trim().slice(0, 256);
+    const site = String(f.get("checkSite") || "").trim().slice(0, 256);
+    if (!key || !site) return new Response("缺少节点或网站", { status: 400 });
+    const ck = "nc:" + key + ":" + site;
+    if (!QUALITY.recheckReady(ck, 60_000)) return new Response("该节点对该站 1 分钟内已测过，请稍候再试");
+    QUALITY.recheckMark(ck);
+    // runTfb 内部仍按「两批共识 + 有 2xx」写判定
+    const resp = await runTfb({ env: this.c.env }, site, 1, key);
+    const out = (await resp.json().catch(() => ({}))) as {
+      verdict?: string;
+      rows?: Array<{ relay: string; ok: boolean; status?: number; bytes?: number; ms?: number }>;
+    };
+    const ip = relayIpOf(key);
+    const row = (out.rows || []).find((r) => relayIpOf(String(r.relay)) === ip);
+    const status = row?.status || 0;
+    const bytes = row?.bytes || 0;
+    // 737B「IPv6」这类族拒绝是小响应 403；业务 403 通常是整页，靠 body 大小只做诊断标签
+    const conclusion = nodeCheckConclusion(status, bytes);
+    const cc = ccTag(countryOf(key));
+    return new Response("节点 " + cc + key + " → " + site + "\n结论：" + conclusion + "\n状态码：" + (status || "无") + " 字节：" + (bytes || "无") + " 耗时：" + (row?.ms ?? "无") + "ms\n判定：" + (out.verdict || "?"));
   }
 
   /**
