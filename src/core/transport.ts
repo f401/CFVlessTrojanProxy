@@ -173,6 +173,9 @@ export class GatewayFetchTransport implements ProbeTransport {
 }
 
 // ---- 并入自 http80.ts ----
+/** 探测连接：`BudgetedIO.openSocket()` 的返回类型，给方法签名省掉一长串 `Awaited<ReturnType<...>>` */
+type ProbeSocket = Awaited<ReturnType<BudgetedIO["openSocket"]>>;
+
 /**
  * 功能：明文 HTTP/80 探测 —— `connect` 到 `<relay|host>:80`，写一条 GET，只读状态行。
  *
@@ -203,26 +206,59 @@ export class Http80Transport implements ProbeTransport {
     const budget = Math.max(1, Math.min(CONNECT_MS, timeoutMs));
     // 拆 `host:port` 同样必须走 splitRelay：探测打错主机比超时更难发现
     const [dialHost, dialPort] = relay ? splitRelay(relay, 80) : [host, 80];
-    let sock: Awaited<ReturnType<BudgetedIO["openSocket"]>>;
+    let sock: ProbeSocket;
     try {
       sock = await gate.openSocket(dialHost, Number(dialPort) || 80);
     } catch (e) {
       return { ok: false, err: "connect: " + String((e as Error).message).slice(0, 80), ms: Date.now() - startedAt };
     }
-    const req =
-      "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: Mozilla/5.0 (probe)\r\nAccept: */*\r\nConnection: close\r\n\r\n";
+    let buf: Uint8Array;
+    try {
+      buf = await this.exchange(sock, this.request(host, path), budget);
+    } catch (e) {
+      // 写/读哪一步失败都要关掉连接：免费计划并发 connect 只有 6 个，漏一个就少一份额度
+      this.closeQuietly(sock);
+      return { ok: false, err: "io: " + String((e as Error).message).slice(0, 80), ms: Date.now() - startedAt };
+    }
+    this.closeQuietly(sock);
+    const parsed = Http80Transport.parseStatus(buf);
+    // 没有状态行 = 目标没按 HTTP 回话（端口关了 / 中间设备吐了别的东西），这是失败而不是 0 码成功
+    if (!parsed) return { ok: false, err: "no-status", ms: Date.now() - startedAt };
+    return { ok: true, ...parsed, bytes: buf.length, ms: Date.now() - startedAt };
+  }
+
+  /**
+   * 功能：拼出这条探测要发的 HTTP/1.1 头 —— 只有状态行有意义，所以 `Connection: close` 让对端尽早收尾。
+   * @param host 目标主机名（写进 Host，边缘靠它路由）
+   * @param path 请求路径
+   * @returns 待写入的字节
+   */
+  private request(host: string, path: string): Uint8Array {
+    return new TextEncoder().encode(
+      "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: Mozilla/5.0 (probe)\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+    );
+  }
+
+  /**
+   * 功能：写请求并收够状态行（≤2 KB）或超时，读端与写端并发。
+   * @param sock 已建好的连接
+   * @param req 要写的字节
+   * @param budget 整段预算（写与读各取它）
+   * @returns 收到的原始字节
+   */
+  private async exchange(sock: ProbeSocket, req: Uint8Array, budget: number): Promise<Uint8Array> {
+    // 读端只认状态行：凑够 2KB 或对端关闭就停，绝不把整页读进来（那是计量 DO 的活）
     let buf = new Uint8Array(0);
     const reader = sock.readable.getReader();
-    // 读端只认状态行：凑够 2KB 或对端关闭就停，绝不把整页读进来（那是计量 DO 的活）
     const pump = (async () => {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         if (value) {
-          const n = new Uint8Array(buf.length + value.length);
-          n.set(buf);
-          n.set(value, buf.length);
-          buf = n;
+          const next = new Uint8Array(buf.length + value.length);
+          next.set(buf);
+          next.set(value, buf.length);
+          buf = next;
           if (buf.length > 2048) break;
         }
       }
@@ -230,42 +266,45 @@ export class Http80Transport implements ProbeTransport {
     try {
       const w = sock.writable.getWriter();
       // connect() 惰性：第一次 write 才真正建连，没有上限就会一直挂在这里
-      await withTimeout(w.write(new TextEncoder().encode(req)), budget, "timeout");
+      await withTimeout(w.write(req), budget, "timeout");
       w.releaseLock();
       await Promise.race([pump, new Promise((r) => setTimeout(r, budget))]);
-    } catch (e) {
+    } finally {
       try {
-        sock.close();
-      } catch (closeErr) {
-        /* 这条连接本来就没建起来 */
+        reader.releaseLock();
+      } catch (lockErr) {
+        /* 读端可能已被 pump 关闭 */
       }
-      return { ok: false, err: "io: " + String((e as Error).message).slice(0, 80), ms: Date.now() - startedAt };
     }
-    try {
-      reader.releaseLock();
-    } catch (lockErr) {
-      /* 读端可能已被 pump 关闭 */
-    }
+    return buf;
+  }
+
+  /**
+   * 功能：关掉连接，把「对端已经关了」这类异常吞掉（此时关闭没有意义也不该冒泡）。
+   * @param sock 要关闭的连接
+   * @returns 无
+   */
+  private closeQuietly(sock: ProbeSocket): void {
     try {
       sock.close();
     } catch (closeErr) {
-      /* 对端先关 */
+      /* 对端先关 / 本来就没建起来 */
     }
+  }
+
+  /**
+   * 功能：从响应字节里解析状态码与 Server 头（没有状态行就返回 null，由调用方判失败）。
+   * @param buf 收到的原始字节（已 ≤2 KB）
+   * @returns 状态码/服务器名/状态行；不是 HTTP 响应则为 null
+   */
+  private static parseStatus(buf: Uint8Array): { status: number; server: string; head: string } | null {
     const text = new TextDecoder().decode(buf.slice(0, 2048));
     const line = (text.split("\r\n")[0] || "").slice(0, 64);
     const hit = line.match(/^HTTP\/1\.[01] (\d{3})/);
     const code = hit ? Number(hit[1]) : 0;
+    if (!code) return null;
     const srv = (text.match(/\r\nserver:\s*([^\r\n]+)/i) || [])[1] || "";
-    // 没有状态行 = 目标没按 HTTP 回话（端口关了 / 中间设备吐了别的东西），这是失败而不是 0 码成功
-    if (!code) return { ok: false, err: "no-status", ms: Date.now() - startedAt };
-    return {
-      ok: true,
-      status: code,
-      server: srv.trim().slice(0, 40),
-      bytes: buf.length,
-      head: line,
-      ms: Date.now() - startedAt,
-    };
+    return { status: code, server: srv.trim().slice(0, 40), head: line };
   }
 }
 

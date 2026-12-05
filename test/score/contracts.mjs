@@ -1374,7 +1374,7 @@ export async function case145({ W, ok, fs }) {
       probeSrc.includes('withTimeout(w.write(bytes), budgetMs, "timeout")'),
   );
   ok("probeSni 的 write 跟随 ms", probeSrc.includes("probe.send(tlsHello(sni), ms)"));
-  ok("HTTP/80 的 write 有超时（预算取 timeoutMs 与 CONNECT_MS 的小者）", httpSrc.includes('withTimeout(w.write(new TextEncoder().encode(req)), budget, "timeout")'));
+  ok("HTTP/80 的 write 有超时（预算取 timeoutMs 与 CONNECT_MS 的小者）", httpSrc.includes('withTimeout(w.write(req), budget, "timeout")'));
   // 只要求「从 util 引入了这两个名字」，不再钉死整条 import：7.568 起同一层还要用 errMsg / safeSend
 ok("传输层引入了 CONNECT_MS 与 withTimeout", /import \{[^}]*CONNECT_MS[^}]*withTimeout[^}]*\} from "\.\/util"/.test(httpSrc));
   ok(
