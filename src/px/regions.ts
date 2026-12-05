@@ -44,6 +44,8 @@ interface ConnObsRow {
   at: number;
 }
 
+/** 质量源的基础地址：单独放成普通字符串字面量，混淆前会被 pre.js 编码掉 */
+const GEO_JSON_ROOT = "http://ip-api.com/json/";
 /**
  * 功能：把六个第三方源各自不同的返回格式，归一化成同一个 QualitySignal。
  */
@@ -56,7 +58,9 @@ export const QUALITY_SOURCES: ReadonlyArray<{
     // ip-api.com 免费版只支持 http；字段 via ?fields= 指定
     name: "ipapi-com",
     // countryCode 已在同一次请求的 fields 里：重探质量时顺手回填 IsoCc，零新增子请求
-    url: (ip) => `http://ip-api.com/json/${ip}?fields=status,countryCode,isp,org,as,mobile,proxy,hosting`,
+    // 用字符串拼接而不是模板字符串：模板里的静态前缀不会被 obf/pre.js 的字面量编码覆盖，
+    // 于是混淆产物里会留下明文 `ip-api`，只能靠 obf_mid 的「撞词重试」碰运气消掉（实测偶发失败）。
+    url: (ip) => GEO_JSON_ROOT + ip + "?fields=status,countryCode,isp,org,as,mobile,proxy,hosting",
     parse: (row) => {
       if (row.status !== "success") return null;
       const hosting = row.hosting === true;

@@ -4392,6 +4392,12 @@ eq("[461] 八进制写法要被拒", W.isPrivateHost("0177.0.0.1"), true);
 eq("[461] 整数写法要被拒", W.isPrivateHost("2130706433"), true);
 eq("[461] 公网正常域名不算内网", W.isPrivateHost("example.com"), false);
 
+// [462] 混淆必须是确定性的：阈值 0.7 会让 30% 字面量随机留在明文里，闸门时好时坏（7.569 观测到两次）
+const obfSrc462 = fs.readFileSync("obf/obf_mid.js", "utf8");
+ok("[462] 字符串数组阈值是 100%", obfSrc462.includes("stringArrayThreshold: 1"), "0.7 会让敏感字面量随机漏明文");
+const regions462 = fs.readFileSync("src/px/regions.ts", "utf8");
+ok("[462] 质量源不把敏感前缀写进模板字符串", !regions462.includes("`http://ip-api"), "模板里的静态前缀不会被 pre.js 编码");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

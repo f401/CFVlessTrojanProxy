@@ -18,7 +18,7 @@ const options = {
   reservedNames: ["^Meter$"],          // 只有 DO 类名必须保留（绑定要用）
   renameProperties: false,             // 保留：会破坏 env 绑定与 WebSocket API
   stringArray: true,
-  stringArrayThreshold: 0.7,             // 100% 字符串进数组
+  stringArrayThreshold: 1,               // 100% 字符串进数组：0.7 会让 30% 的字面量随机留在明文里
   stringArrayEncoding: ["base64"],
   stringArrayRotate: true,
   stringArrayShuffle: true,
