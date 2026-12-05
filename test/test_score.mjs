@@ -4216,10 +4216,10 @@ ok("额度耗尽时函数回的是旧表大小", kept510 === socks510.rows.size,
 const poolSrc450 = fs.readFileSync("src/px/poolgen.ts", "utf8");
 ok("空池子不允许提交", poolSrc450.includes('if (!newN) return { ok: false, reason: "empty" };'), "空表提交会把好池子清掉");
 ok("缩水 60% 需要显式允许",
-  poolSrc450.includes("if (!allowShrink && oldN && newN < oldN * 0.6)") && poolSrc450.includes("reason: `rejected ${newN} < 60% of ${oldN}`"),
+  poolSrc450.includes("!allowShrink && base && newN < base * 0.6") && poolSrc450.includes("rejected ${newN} < 60% of ${base}") && poolSrc450.includes("Math.max(POOL_MEMORY.rows.length, anchorN"),
   "只比本地内存会放过 300 → 80 这种真缩水");
 ok("锚点读失败就不提交", poolSrc450.includes('return { ok: false, reason: "anchor read" };'), "盲写代际号会覆盖别人的新池子");
-ok("锚点以 KV 真相为准", poolSrc450.includes("anchorGen = Number(v && v.poolGen) || 0;") && poolSrc450.includes("Math.max(POOL_MEMORY.generation || 0"),
+ok("锚点以 KV 真相为准", poolSrc450.includes("gen: Number(v && v.poolGen) || 0") && poolSrc450.includes("Math.max(POOL_MEMORY.generation || 0"),
   "本地 generation 只代表这台见过的最大的号");
 const empty450 = await W.commitPool({}, []);
 eq("空数组提交被拒绝", empty450.ok, false);
