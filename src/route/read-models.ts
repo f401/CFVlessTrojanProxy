@@ -80,75 +80,135 @@ function seedNodes(): Map<string, string> {
   return out;
 }
 
+/** 节点的唯一键：活表、种子表、池子行三处必须用同一个拼法，拼错一处就对不上号 */
+function nodeKey(row: { h: string; p: number }): string {
+  return `${row.h}:${row.p}`;
+}
+
+/** 活表一行的类型（`AliveBoard.list()` 的元素），避免在这里重复声明一份结构 */
+type AliveRow = ReturnType<AliveBoard["list"]>[number];
+
+/** 判死表一行的类型（`DEAD.snap()` 的元素） */
+type DeadRow = ReturnType<typeof DEAD.snap>[number];
+
+/** 建表所需的五张索引：一次建好，逐行查表才不会退化成 1600 次线性查找 */
+interface PanelInputs {
+  /** 全部候选键（alive ∪ seed ∪ 池子行，已去重，顺序稳定） */
+  keys: string[];
+  /** 键 → 种子表给的国家码 */
+  seeds: Map<string, string>;
+  /** 键 → 活表行（alive 上限 800，逐 key find() 是 64 万次拼接） */
+  liveByKey: Map<string, AliveRow>;
+  /** 键 → 池子行自带的国家码（来源里 `ip:port#CC` 解析出来的） */
+  poolCc: Map<string, string>;
+  /** ip → 判死行（连续失败次数与判定时间） */
+  deadByIp: Map<string, DeadRow>;
+}
+
+/**
+ * 功能：把三份来源拍平成建表输入。
+ * @param now 当前时间（判死表的证据按它判新鲜）
+ * @returns 五张索引
+ */
+function panelInputs(now: number): PanelInputs {
+  const alive = new AliveBoard().list();
+  const seeds = seedNodes();
+  const pool = POOL_MEMORY.rows;
+  const keys = [...new Set([...alive.map(nodeKey), ...seeds.keys(), ...pool.map(nodeKey)])];
+  return {
+    keys,
+    seeds,
+    liveByKey: new Map(alive.map((n) => [nodeKey(n), n])),
+    // 池子行自带 cc：1600 行里绝大多数只有这一份 cc，漏掉它就会把整表塞进「未知地区」
+    // 一个分组（7.528 之前的线上就是这样）
+    poolCc: new Map(pool.map((x) => [nodeKey(x), String(x.cc || "")])),
+    deadByIp: new Map(DEAD.snap(now).map((d) => [d.i, d])),
+  };
+}
+
+/**
+ * 功能：拼出一行的展示字段；空着的列留给 `decoratePanelRows` 补。
+ * @param key 节点键 `host:port`
+ * @param input 建表索引
+ * @param now 当前时间
+ * @returns 一行展示数据
+ */
+function panelRow(key: string, input: PanelInputs, now: number): RegionNodeRow {
+  const [h, p] = splitRelay(key, 443);
+  const ip = h;
+  const seedCc = input.seeds.get(key) || "";
+  const live = input.liveByKey.get(key);
+  const q = QUALITY.getFor(h, p, now);
+  const cov = COVERAGE.rows.get(key);
+  const isoCc = QUALITY.getIso(h);
+  // 质量列为空的回退：探测中继出口族时顺带拿到的国家/网络类型（7.447）。
+  // 为什么必须回退：`QUALITY`/`COVERAGE` 都是 isolate 内存，进程一换就全空，于是「已经探测过的节点」
+  // 过一会又显示「未探测」——而同一份信息的事实表版本存在 DO 里，跨 isolate 都在。
+  const det = EG.qualityOf(ip, now);
+  const detKind = det && det.q !== undefined ? EG_KINDS[det.q] : undefined;
+  // 质量等级口径与 `IpKind` 一致（住宅/移动/商业 = good，机房 = normal），不能把 `IpKind` 直接塞进 `level`
+  const detLevel = detKind === IpKind.Hosting ? "normal" : detKind ? "good" : undefined;
+  const deadRow = input.deadByIp.get(ip);
+  return {
+    key,
+    country: String(isoCc || det?.cc || live?.cc || seedCc || input.poolCc.get(key) || "").toUpperCase(),
+    family: familyOf(h),
+    alive: !!live,
+    source: live && seedCc ? "alive+seed" : live ? "alive" : "seed",
+    kind: q?.kind ?? detKind ?? IpKind.Unknown,
+    level: q?.level ?? detLevel ?? "normal",
+    proxy: q?.proxy ?? (det?.xp === 1),
+    vpn: q?.vpn ?? det?.xp === 1,
+    org: q?.org || "",
+    reach: 0,
+    // 探测过 = 有本地质量样本，或事实表里已有一条「探过」的出口行（`famOf` 非 0 也算探过）
+    probed: !!cov || !!q || !!det || EG.famOf(ip, now) !== 0,
+    rtt: null,
+    egFamily: EG.famOf(ip, now),
+    psOk: -1,
+    dead: DEAD.isDead(ip, now),
+    deadCount: deadRow ? deadRow.n : 0,
+    deadAt: deadRow ? deadRow.at : 0,
+    // 「未测」必须是独立状态：level 默认 normal 只是给模板兜底，不是结论
+    levelKnown: !!(q?.level || detLevel),
+    blkPenalty: 1,
+    dnsV6: -1,
+  } as RegionNodeRow;
+}
+
+/** 排序口径：已探测在前，再按质量等级 → 国家 → key；全部是稳定优先级，不许改成「比较分数」 */
+const PANEL_RANK: Record<string, number> = { good: 0, normal: 1, risky: 2 };
+
+/**
+ * 功能：两行的展示顺序。
+ * @param a 左行
+ * @param b 右行
+ * @returns 负数表示 a 在前
+ */
+function comparePanelRows(a: RegionNodeRow, b: RegionNodeRow): number {
+  return (
+    Number(b.probed) - Number(a.probed) ||
+    Number(b.alive) - Number(a.alive) ||
+    (PANEL_RANK[a.level] ?? 3) - (PANEL_RANK[b.level] ?? 3) ||
+    (a.country < b.country ? -1 : a.country > b.country ? 1 : 0) ||
+    (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+  );
+}
+
 /**
  * 功能：拼出全部节点行（alive ∪ seed），按「质量等级 → 国家码 → key」稳定排序。
- * @param target 目标站点（空 = 不算 RTT）
  * @returns 展示行数组
  */
 export function buildPanelRows(): RegionNodeRow[] {
-  // 重建 1600 行 + ICU 排序逼近 10ms CPU（TTL 到期即 1102）；缓存 30 秒、命中只看寿命，后台 probe 改 alive 不重建动失效）。
+  // 重建 1600 行 + ICU 排序逼近 10ms CPU（TTL 到期即 1102）；缓存 30 秒、命中只看寿命，
+  // 后台 probe 改 alive 不重建动失效。
   const now = Date.now();
-  let rows = REGION_CACHE.freshRows(now);
-  if (!rows) {
-    const alive = new AliveBoard().list();
-    const seeds = seedNodes();
-    // 判死表的证据（连续失败次数、判定时间）：一次性取成 Map，逐行查表是 1600 次 O(n)
-    const deadByIp = new Map(DEAD.snap(now).map((d) => [d.i, d]));
-    const keys = [...new Set([...alive.map((n) => `${n.h}:${n.p}`), ...seeds.keys(), ...POOL_MEMORY.rows.map((x) => `${x.h}:${x.p}`)])];
-    // alive 上限 800，逐 key find() 是 64 万次拼接；Map 压成 O(n)。
-    const liveByKey = new Map<string, (typeof alive)[number]>(alive.map((n) => [`${n.h}:${n.p}`, n]));
-    // 池子行自带国家码（来源里 ip:port#CC 解析出来的）：1600 行里绝大多数只有这一份 cc，
-    // 漏掉它就会把整表塞进「未知地区」一个分组（7.528 之前的线上就是这样）。
-    const poolCc = new Map<string, string>(POOL_MEMORY.rows.map((x) => [`${x.h}:${x.p}`, String(x.cc || '')]));
-    rows = keys.map((key) => {
-      const [h, p] = splitRelay(key, 443), ip = h, seedCc = seeds.get(key) || "", live = liveByKey.get(key);
-      const q = QUALITY.getFor(h, p, now), cov = COVERAGE.rows.get(key), isoCc = QUALITY.getIso(h);
-      // 质量列为空的回退：探测中继出口族时顺带拿到的国家/网络类型（7.447）。
-      // 为什么必须回退：`QUALITY`/`COVERAGE` 都是 isolate 内存，进程一换就全空，于是「已经探测过的节点」
-      // 过一会又显示「未探测」——而同一份信息的事实表版本存在 DO 里，跨 isolate 都在。
-      const det = EG.qualityOf(ip, now);
-      const detKind = det && det.q !== undefined ? EG_KINDS[det.q] : undefined;
-      // 质量等级口径与 `IpKind` 一致（住宅/移动/商业 = good，机房 = normal），不能把 `IpKind` 直接塞进 `level`
-      const detLevel = detKind === IpKind.Hosting ? "normal" : detKind ? "good" : undefined;
-      const deadRow = deadByIp.get(ip);
-      return {
-        key,
-        country: String(isoCc || det?.cc || live?.cc || seedCc || poolCc.get(key) || "").toUpperCase(),
-        family: familyOf(h),
-        alive: !!live,
-        source: live && seedCc ? "alive+seed" : live ? "alive" : "seed",
-        kind: q?.kind ?? detKind ?? IpKind.Unknown,
-        level: q?.level ?? detLevel ?? "normal",
-        proxy: q?.proxy ?? (det?.xp === 1),
-        vpn: q?.vpn ?? det?.xp === 1,
-        org: q?.org || "",
-        reach: 0,
-        // 探测过 = 有本地质量样本，或事实表里已有一条「探过」的出口行（`famOf` 非 0 也算探过）
-        probed: !!cov || !!q || !!det || EG.famOf(ip, now) !== 0,
-        rtt: null,
-        egFamily: EG.famOf(ip, now),
-        psOk: -1,
-        dead: DEAD.isDead(ip, now),
-        deadCount: deadRow ? deadRow.n : 0,
-        deadAt: deadRow ? deadRow.at : 0,
-        // 「未测」必须是独立状态：level 默认 normal 只是给模板兜底，不是结论
-        levelKnown: !!(q?.level || detLevel),
-        blkPenalty: 1,
-        dnsV6: -1,
-      } as RegionNodeRow;
-    });
-    // 已探测在前，再按质量等级 → 国家 → key 排序。
-    const rank: Record<string, number> = { good: 0, normal: 1, risky: 2 };
-    rows.sort(
-      (a, b) =>
-        Number(b.probed) - Number(a.probed) ||
-        Number(b.alive) - Number(a.alive) ||
-        (rank[a.level] ?? 3) - (rank[b.level] ?? 3) ||
-        (a.country < b.country ? -1 : a.country > b.country ? 1 : 0) ||
-        (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-    );
-    REGION_CACHE.rows = { t: now, rows };
-  }
+  const cached = REGION_CACHE.freshRows(now);
+  if (cached) return cached;
+  const input = panelInputs(now);
+  const rows = input.keys.map((key) => panelRow(key, input, now));
+  rows.sort(comparePanelRows);
+  REGION_CACHE.rows = { t: now, rows };
   return rows;
 }
 

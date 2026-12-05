@@ -824,7 +824,7 @@ export async function case281({ readView, ok, fs, regionsSource, W, eq }) {
   ok("[377] regions 默认渲染 HTML + format=json 兼容", tools377.includes('get("format") === "json"') && tools377.includes("renderTemplate(regionsTpl"));
   ok("[377] POST 走 saveUsers 写回", tools377.includes("await saveUsers(this.c.env, chosen.list)"));
   // CPU 门禁：地区面板 800 节点时逐 key alive.find 是 O(N²)（基准 23ms/op，实测吃满免费计划 CPU），必须走 Map 查表
-  ok("[377] 地区面板不再 O(N²) find", tools377.includes("liveByKey = new Map<") && tools377.includes("liveByKey.get(key)") && !tools377.includes("alive.find("));
+  ok("[377] 地区面板不再 O(N²) find", tools377.includes("liveByKey: new Map(alive.map(") && tools377.includes("input.liveByKey.get(key)") && !tools377.includes("alive.find("));
   // CPU 门禁：/proxyip 黑名单查表与地区订阅 rank 都不能在 map/comparator 里做线性或重复计算
   const proxyip377 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   const subcommon377 = fs.readFileSync("src/views/sub-common.ts", "utf8");
@@ -1386,7 +1386,7 @@ export async function case301({ regionsSource, fs, ok, W, eq }) {
 export async function case302({ regionsSource, readView, ok, W, eq }) {
   const rs = regionsSource();
   const rh = readView("src/views/html/regions.html");
-  ok("[400] rows 含全池 POOL_MEMORY.rows", rs.includes("...POOL_MEMORY.rows.map((x) => `${x.h}:${x.p}`)"));
+  ok("[400] rows 含全池 POOL_MEMORY.rows", rs.includes("const pool = POOL_MEMORY.rows;") && rs.includes("...pool.map(nodeKey)"));
   ok("[400] probed 认质量徽章", rs.includes("probed: !!cov || !!q"));
   ok("[400] 表格行带 data-probed", rs.includes("data-probed=\"${r.probed ? 1 : 0}\""));
   ok("[400] 服务端分页 size=40", rs.includes("const size = 40"));
