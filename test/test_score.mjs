@@ -4333,6 +4333,24 @@ ok("计数键已登记", W.COUNTER.keys.includes("dlStall"), "check-wire 要求�
 // [431] 7.555：?wsu 取证端点只做「上游 → WS」，不解析 VLESS、不记账
 const tfSrc555 = fs.readFileSync("src/core/transport.ts", "utf8");
 const idxSrc555 = fs.readFileSync("src/index.ts", "utf8");
+// [457] 7.567+：cron 轮的子请求额度必须真正交给账本（根因：额度在 route 层算、在 core 层花，
+// 中间的 BudgetLedger 不带 caps ⇒ plan.sub 算完就丢，dnsRound/tfbRound 花的是另一笔默认账）
+const SUB_CAP457 = 48; // = SC.SCAN_SUB，免费计划每个 invocation 的子请求硬上限
+const plan457 = W.planRound(0, 0);
+eq("[457] 固定支出 + 可分配额度 = 子请求预算", W.SUB_FIXED_N + plan457.sub, SUB_CAP457);
+ok("[457] 账本按传入上限扣账", (() => {
+  const ledger = new W.BudgetLedger("cron", { sub: 3 });
+  let taken = 0;
+  for (let i = 0; i < 6; i += 1) if (ledger.tryTake("sub")) taken += 1;
+  return taken;
+})() === 3, "传了 sub=3 就只该发出 3 次");
+ok("[457] 超上限后账本拒绝继续花", new W.BudgetLedger("cron", { sub: 1 }).tryTake("sub", 2) === false,
+  "要 2 次而上限只有 1，必须拒绝而不是静默放行");
+const cronSrc457 = fs.readFileSync("src/routes/cron.ts", "utf8");
+ok("[457] cron 账本显式带 sub 上限", cronSrc457.includes('new BudgetLedger("cron", { sub: plan.sub })'),
+  "不带 caps 时 plan.sub 只是注释");
+ok("[457] DoH 失败会计数而不是静默", cronSrc457.includes('cnt("dnsFail")'), "静默吞掉无法从仪表回答");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
