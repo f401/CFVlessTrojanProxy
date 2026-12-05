@@ -4926,7 +4926,7 @@ export async function case239({ fs, ok, W, eq }) {
   ok("[328] loadUsers 不再内联 add", !luBody.includes("const add ="));
   ok("[328] loadUsers 用装配器", luBody.includes("new UserIndex()"));
   // 顺序是口径：env 先、托管后
-  ok("[328] 先并 env 再并托管", luBody.indexOf("fromEnv(env)") < luBody.indexOf("fromManaged(managed)"));
+  ok("[328] 先并 env 再并托管", luBody.indexOf("fromEnv(env)") < luBody.indexOf("fromManaged(managed"));
   ok("[328] 非法 id 在 add 里被挡掉", /RE_UUID\.test\(id\)/.test(protoSrc));
 
   // 行为面：直接构一个装配器，喂三种来源
@@ -6720,8 +6720,8 @@ export async function case272({ fs, ok, W, eq }) {
 
   // 结构：读 KV 之前不能再拿 sig 命中的旧表直接 return（跨 isolate 的根因）
   ok("[367] loadUsers 不再用 sig 命中正向缓存", !/if \(USERS\.v && USERS\.sig === sig/.test(lu367));
-  ok("[367] 只问 DO，不再回落 KV", lu367.includes("https://meter/users") && !lu367.includes("kvGetStrict<UserRec[]>"));
-  ok("[367] DO 读失败时用旧表兜底", lu367.includes("!readOk && USERS.v && prevSig === sig"));
+  ok("[367] 只问 DO，不再回落 KV", protoSrc367.includes("https://meter/users") && !lu367.includes("kvGetStrict<UserRec[]>"));
+  ok("[367] DO 读失败时用旧表兜底", lu367.includes("!managed.readOk && USERS.v && prevSig === sig"));
 
   // 行为：DO 里新增托管用户后，下一次 loadUsers 必须立刻看到（每次问 DO，不存在陈旧窗口）
   const OLD367 = "aaaaaaaa-0000-4000-8000-000000000001";

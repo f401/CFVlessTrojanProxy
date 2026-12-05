@@ -3616,7 +3616,7 @@ ok("缓存计数已登记", W.COUNTER.keys.includes("kvEdgeHit") && W.COUNTER.ke
 const usersSrc474 = fs.readFileSync("src/proxy/users.ts", "utf8");
 const load474 = usersSrc474.slice(usersSrc474.indexOf("export async function loadUsers"));
 ok("用户表读路径没有机房缓存", !usersSrc474.includes("usersEdgeGet") && !usersSrc474.includes("usersEdgePut"));
-ok("每次 loadUsers 都问 DO", load474.includes("https://meter/users") && !load474.includes("USERS_TABLE"));
+ok("每次 loadUsers 都问 DO", usersSrc474.includes("https://meter/users") && !load474.includes("USERS_TABLE"));
 ok("保存后只作废旧表兜底", usersSrc474.includes("USERS.invalidate();"));
 ok("用户表缓存计数已删除", !W.COUNTER.keys.includes("usersEdgeHit"));
 // 7.475：用户表落盘「先写存储、后改内存」+ 单值上限前置拒绝（写失败不能改变行为）
@@ -4369,6 +4369,15 @@ eq("[459] 记录类型是 handshake", hello459[0], 0x16);
 eq("[459] 记录长度字段与真实长度一致", (hello459[3] << 8) | hello459[4], hello459.length - 5);
 eq("[459] 握手体长度字段与真实长度一致", ((hello459[6] << 16) | (hello459[7] << 8) | hello459[8]) + 9, hello459.length);
 ok("[459] SNI 里带着目标域名", Buffer.from(hello459).includes(Buffer.from("example.com")), "SNI 写错等于探测打错站");
+// [460] 用户表读路径只有一个权威入口：URL 只出现一次，编排层不许自己发 DO 请求
+const users460 = fs.readFileSync("src/proxy/users.ts", "utf8").replace(/\r\n/g, "\n");
+const i460 = users460.indexOf("export async function loadUsers(");
+const j460 = users460.indexOf("\n}\n", i460);
+const lu460 = i460 < 0 || j460 < 0 ? "" : users460.slice(i460, j460);
+eq("[460] 读用户的 DO 端点只出现一处", users460.split("https://meter/users").length - 1, 1);
+ok("[460] loadUsers 不直接发 DO 请求", !lu460.includes("doFetch("), "读细节留在 managedFromDo 里");
+ok("[460] 兜底表必须带 readOk 口径", lu460.includes("managed.readOk"), "ok=false 是面板拒绝写的依据");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

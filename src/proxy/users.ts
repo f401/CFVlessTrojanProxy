@@ -357,60 +357,92 @@ export class UserCache {
 export const USERS = new UserCache();
 
 /**
+ * 功能：读托管用户表 —— 先试本机房缓存，未命中再问计量 DO（唯一权威）。
+ * @param env Worker 环境（需要 METER 绑定）
+ * @returns `users` 是托管记录，`readOk` 表示这次是否真读到了权威表
+ */
+async function readManaged(env: Env): Promise<{ users: Partial<UserRec>[]; readOk: boolean }> {
+  // 没有 DO 绑定（本地测试桩 / 老部署）：托管表视为不可读，env 用户仍然可用
+  if (!env.METER) return { users: [], readOk: false };
+  const cache = usersCache();
+  const ttl = usersCacheTtl(env);
+  const usable = cache && ttl > 0 ? cache : null;
+  // `usersTtl=0` 是刻意关掉缓存：那就没有「命中」这回事，直接问 DO
+  if (usable) {
+    const hit = await managedFromCache(env, usable, ttl);
+    if (hit) return { users: hit, readOk: true };
+  }
+  return managedFromDo(env, usable, ttl);
+}
+
+/**
+ * 功能：从 Cache API 取本机房的用户表副本。
+ * @param env Worker 环境
+ * @param cache 已有的 Cache API 句柄（非 null）
+ * @param ttl 允许的最大年龄
+ * @returns 命中返回用户数组，未命中返回 null（未命中/异常都会计入计数）
+ */
+async function managedFromCache(env: Env, cache: UsersCacheLike, ttl: number): Promise<UserRec[] | null> {
+  try {
+    const cached = await usersCached(env, cache, ttl);
+    if (cached) {
+      // 命中：本机房刚才已经问过 DO，省掉这次往返（TTL 决定最多差几秒）
+      cnt("usersCacheHit");
+      return cached.users;
+    }
+  } catch {
+    // 缓存读异常不影响权威路径：记一笔，当作没命中继续问 DO
+    cnt("usersCacheFail");
+  }
+  cnt("usersCacheMiss");
+  return null;
+}
+
+/**
+ * 功能：问计量 DO 要权威用户表，成功后回填本机房缓存。
+ * @param env Worker 环境
+ * @param cache 可用于回填的缓存句柄（null 表示本轮不缓存）
+ * @param ttl 缓存体的年龄上限
+ * @returns 托管记录与「这次读成功了吗」
+ */
+async function managedFromDo(
+  env: Env,
+  cache: UsersCacheLike | null,
+  ttl: number,
+): Promise<{ users: Partial<UserRec>[]; readOk: boolean }> {
+  try {
+    // 只有一处权威：计量 DO。没有 KV 镜像、没有本地定时副本 —— 少一份副本就少一处不一致。
+    const resp = await doFetch(env, "users", "https://meter/users");
+    const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
+    // 形状与 `ok` 都要查：5xx 也可能回一段形状合法的 JSON
+    if (!resp.ok || !body || !body.ok || !Array.isArray(body.users)) return { users: [], readOk: false };
+    if (cache && ttl > 0) {
+      try {
+        await usersCachedStore(env, cache, { ver: Number(body.ver) || 1, users: body.users });
+      } catch {
+        // 回填失败只影响命中率，不影响这次读的结果
+        cnt("usersCacheFail");
+      }
+    }
+    return { users: body.users, readOk: true };
+  } catch {
+    // DO 抖动不等于「没有用户」：标 readOk=false，调用方用上一份表兜底，面板据此拒绝写
+    return { users: [], readOk: false };
+  }
+}
+
+/**
  * 功能：加载用户表：把 env 里的 uuid/trojan（secret）与 KV 托管用户合并，结果缓存 5 分钟。
  * @param env Worker 环境（读 uuid / uuids / trojan / STATS）
  * @returns 用户表与两套鉴权索引
  */
 export async function loadUsers(env: Env): Promise<Auth> {
+  // 只有 env 换了才作废旧兜底：否则同一个 DO 抖动会一直拿错表
   const sig = `${env.uuids || env.uuid || ""}|${secretPwd(env)}`;
   const prevSig = USERS.swapSig(sig);
 
-  let managed: Partial<UserRec>[] = [];
-  let readOk = true;
-  // 只有一处权威：计量 DO。没有 KV 镜像、没有本地定时副本 —— 少一份副本就少一处不一致。
-  if (!env.METER) {
-    // 没有 DO 绑定（本地测试桩 / 老部署）：托管表视为不可读，env 用户仍然可用
-    readOk = false;
-  } else {
-    const cache = usersCache();
-    const ttl = usersCacheTtl(env);
-    let cached: { ver: number; users: UserRec[] } | null = null;
-    if (cache && ttl > 0) {
-      try {
-        cached = await usersCached(env, cache, ttl);
-      } catch {
-        // 缓存读异常不影响权威路径：记一笔，当作没命中
-        cnt("usersCacheFail");
-        cached = null;
-      }
-    }
-    if (cached) {
-      // 命中：本机房刚才已经问过 DO，省掉这次往返（TTL 决定最多差几秒）
-      cnt("usersCacheHit");
-      managed = cached.users;
-    } else {
-      if (cache && ttl > 0) cnt("usersCacheMiss");
-      try {
-        const resp = await doFetch(env, "users", "https://meter/users");
-        const body = (await resp.json()) as { ok?: boolean; ver?: number; users?: UserRec[] };
-        if (resp.ok && body && body.ok && Array.isArray(body.users)) {
-          managed = body.users;
-          // 写回缓存顺手失败只影响命中率，不影响这次读的结果
-          if (cache && ttl > 0) {
-            try {
-              await usersCachedStore(env, cache, { ver: Number(body.ver) || 1, users: body.users });
-            } catch {
-              cnt("usersCacheFail");
-            }
-          }
-        } else readOk = false;
-      } catch (e) {
-        // DO 抖动不等于「没有用户」：标 readOk=false，下面用上一份表兜底，面板据此拒绝写
-        readOk = false;
-      }
-    }
-  }
-  if (!readOk && USERS.v && prevSig === sig) {
+  const managed = await readManaged(env);
+  if (!managed.readOk && USERS.v && prevSig === sig) {
     // 读失败且上一份缓存还是同一套 env：继续用旧表，并保持「已过期」时间戳，
     // 让下一个请求立刻再试（不因 TTL 未到而长期停在旧表）。
     // 关键：兜表必须标 ok=false —— 面板 usersOp 靠它拒绝增删改。
@@ -421,10 +453,10 @@ export async function loadUsers(env: Env): Promise<Auth> {
   // 装配顺序是口径：env 先、托管后（托管记录必须能覆盖 env 的启用状态）
   const index = new UserIndex();
   index.fromEnv(env);
-  index.fromManaged(managed);
-  const out = index.result(readOk);
+  index.fromManaged(managed.users);
+  const out = index.result(managed.readOk);
   // 只保留最近一次成功读到的表，供 DO 抖动时兜底（正常路径不会命中它）
-  USERS.remember(out, readOk);
+  USERS.remember(out, managed.readOk);
   return out;
 }
 
