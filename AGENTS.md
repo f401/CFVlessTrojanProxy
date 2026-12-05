@@ -60,6 +60,7 @@ node tools/body-audit.mjs           # step comments inside long functions
 node tools/check-names.mjs          # member-name rules (ratchet in tools/naming-baseline.json)
 node tools/check-dead.mjs           # exported symbols must have real references
 node tools/check-wire.mjs           # DO endpoints must have producers and callers (and no HOOK slot may survive)
+node tools/check-budget.mjs         # budget ledgers may only be built in src/core or with explicit caps
 node tools/check-indent.mjs         # indentation vs brace depth
 node tools/check-insertorder.mjs    # no slice-by-insertion-order bugs
 

@@ -45,6 +45,28 @@ export class BudgetedIO {
   }
 
   /**
+   * 功能：给扫描类组件（ScanProbe / ScanAlive / ScanHouse）创建账本。
+   * 为什么这里声明而不在调用处 new：这些组件既被 cron 轮驱动、也被面板 `?rebuild=1` 驱动，
+   * 上限按`一轮刷完一批候选`定（cron 形态）。归到具名入口后，`这个文件是额度上限的唯一
+   * 声明处`这条不变量才成立 —— 就地 new 一本账本会让上限默默退回 profile 默认值，7.567
+   * 的 `Plan.sub` 与 `plan.pend` 就是这么分成两套的。
+   * @returns cron 形态的有限额度出口
+   */
+  static forScan(): BudgetedIO {
+    return new BudgetedIO(new BudgetLedger("cron"));
+  }
+
+  /**
+   * 功能：给调试诊断端点（bench / iter / burn / crypto）创建账本。
+   * 为什么用 request 形态：一次调试调用就是一次请求，它只花一条子请求，
+   * 用 cron 形态的 40 次建连额度会让单次请求在平台并发上限（6）外空转。
+   * @returns request 形态的有限额度出口
+   */
+  static forDebug(): BudgetedIO {
+    return new BudgetedIO(new BudgetLedger("request"));
+  }
+
+  /**
    * 功能：取一次建连额度后建连。
    *
    * 注意：这里扣的是**发起次数**。平台限制的是「同时打开」的数量（免费计划 6 个），

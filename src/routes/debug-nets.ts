@@ -12,7 +12,7 @@ import { VT, VT_TTL_MS } from "../facts/verdict";
 import { doFetch, meterRing } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
 import { HTTP80_TRANSPORT, probeTf } from "../core/transport";
-import { BudgetLedger, isBudgetExhausted } from "../core/budget-ledger";
+import { isBudgetExhausted } from "../core/budget-ledger";
 import { cnt } from "../core/counter";
 import { BudgetedIO } from "../core/budgeted-io";
 import { adminOnly } from "../edge/auth";
@@ -49,7 +49,7 @@ export class DebugBench {
     // 自己带一本 request 形态的账本：一次 bench 就是一次请求（一条子请求），
     // 走 `gate.fetch` 只是为了不让它成为「裸 fetch 的白名单成员」—— 白名单一旦非空，
     // 后来的改动就会往里加；零豁免的门禁才有意义（7.494）。
-    const gate = new BudgetedIO(new BudgetLedger("request"));
+    const gate = BudgetedIO.forDebug();
     // 源站很慢时不能把这次调用拖死：20 秒后中止，已读到的字节照样报出来
     const timer = setTimeout(() => {
       aborted = true;

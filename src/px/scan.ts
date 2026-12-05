@@ -14,7 +14,6 @@ import { keyOf } from "./const";
 import { relayProbeNote } from "../facts/relay-health";
 import { SEED_STORE } from "./seed";
 import { splitRelay } from "../core/relay-addr";
-import { BudgetLedger } from "../core/budget-ledger";
 import { BudgetedIO } from "../core/budgeted-io";
 import { isBudgetExhausted } from "../core/budget-ledger";
 
@@ -70,7 +69,7 @@ export class ScanProbe {
   /** 这一轮用的环境（`scanSub` 这类可调项从这里读） */
   private readonly env: Env;
   /** 这一轮探活能建几次连接：每次探活都从这里取号（cron 形态上限更大） */
-  private readonly gate = new BudgetedIO(new BudgetLedger("cron"));
+  private readonly gate = BudgetedIO.forScan();
 
   /**
    * 功能：记下这一轮要扫的池子与配额。
@@ -189,7 +188,7 @@ export class ScanProbe {
  */
 export class ScanAlive {
   /** 复测也要建连：每次探活从这里取号（cron 形态上限更大） */
-  private readonly gate = new BudgetedIO(new BudgetLedger("cron"));
+  private readonly gate = BudgetedIO.forScan();
 
   /**
    * 功能：复测上一轮「比同 /24 邻居慢一大截」的节点。
@@ -289,7 +288,7 @@ export class ScanHouse {
   // 存活表的读写器：无字段，状态全在 `NODE_MEMORY.alive`；7.350 前它是模块级 `ALIVE`。
   private readonly board = new AliveBoard();
   /** 中转实测与 SNI 复测都要建连：从这个闸门取号（cron 形态上限更大） */
-  private readonly gate = new BudgetedIO(new BudgetLedger("cron"));
+  private readonly gate = BudgetedIO.forScan();
   /**
    * 功能：裁存活表 —— 先移出被重罚的（冷却 ≥30 分钟），再按上限裁到 `ALIVE_MAX`。
    * @param pool 这一轮的池子快照（裁剪时优先保留仍在池里的）
@@ -468,7 +467,7 @@ export async function probeBatch(keys: string[], gate: BudgetedIO = BudgetedIO.u
 
 export class PoolScan {
   /** 这一轮的子请求账本：抓源走额度对象取号（7.491 起，之前是裸 fetch，账本里看不见） */
-  private readonly gate = new BudgetedIO(new BudgetLedger("cron"));
+  private readonly gate = BudgetedIO.forScan();
   /** 这一轮用的环境（`scanSub` 这类可调项从这里读） */
   private readonly env: Env;
   /** 本轮准入名额（0 表示按池子大小自适应） */

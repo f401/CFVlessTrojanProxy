@@ -4351,6 +4351,18 @@ ok("[457] cron 账本显式带 sub 上限", cronSrc457.includes('new BudgetLedge
   "不带 caps 时 plan.sub 只是注释");
 ok("[457] DoH 失败会计数而不是静默", cronSrc457.includes('cnt("dnsFail")'), "静默吞掉无法从仪表回答");
 
+// [458] 额度上限只在具名工厂里声明：7.567 的 Plan.sub 就是「就地 new 默认账本」脱钩的
+const scanSrc458 = fs.readFileSync("src/px/scan.ts", "utf8");
+const netsSrc458 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+const preSrc458 = fs.readFileSync("tools/preflight.mjs", "utf8");
+eq("[458] 扫描三组件的账本都走具名工厂", scanSrc458.split("BudgetedIO.forScan()").length - 1, 4);
+ok("[458] debug 诊断账本走具名工厂", netsSrc458.includes("BudgetedIO.forDebug()"), "就地 new 会悄悄退回 profile 默认值");
+eq("[458] cron 形态的建连上限是 40", new W.BudgetLedger("cron").cap("connect"), 40);
+eq("[458] request 形态的建连上限是 4", new W.BudgetLedger("request").cap("connect"), 4);
+eq("[458] 显式 caps 会覆盖 profile 默认值", new W.BudgetLedger("cron", { sub: 7 }).cap("sub"), 7);
+ok("[458] 额度门禁已接进 preflight", preSrc458.includes("tools/check-budget.mjs"), "没接线等于没有门禁");
+eq("[458] 非 core 目录不再出现无 caps 的构造点",
+  [scanSrc458, netsSrc458].reduce((n, src) => n + src.split("new BudgetLedger(").length - 1, 0), 0);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
