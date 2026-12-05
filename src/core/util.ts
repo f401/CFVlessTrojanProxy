@@ -507,3 +507,46 @@ export async function streamZerosByWs(
     }
   }
 }
+
+/**
+ * 功能：诊断用——用 `fetch()` 腿把一个大文件的字节流灌进 WS，量这条腿能活多久。
+ *
+ * 为什么值得测：数据面走 `connect()` 的裸 TCP，平台在 11–120 MB / 40–127 s 就切；
+ * `fetch()` 是运行时自己的 HTTP 客户端，是另一条腿。跑得一样远说明瓶颈在**这条 WS 本身**
+ * （换腿没意义），fetch 明显更远才说明换腿有价值。与订阅、选路、记账都无关。
+ * @param ws 已 accept 的服务端 socket
+ * @param url 大文件绝对地址（须支持长连接流式响应）
+ * @returns {Promise<void>} 流结束 / 出错 / 客户端断开时返回
+ */
+export async function streamFetchByWs(
+  ws: { send(data: Uint8Array): void; close(code?: number, reason?: string): void; bufferedAmount?: number },
+  url: string,
+): Promise<void> {
+  let sent = 0;
+  try {
+    // identity 是硬要求：否则拿到的是压缩流，字节数不再等于文件的字节数
+    const up = await fetch(url, { headers: { "Accept-Encoding": "identity" } });
+    // 非 2xx 必须当成失败：错误页只有几百字节，会被误读成「腿活着且传完了」
+    if (!up.ok || !up.body) throw new Error(`http ${up.status}`);
+    const reader = up.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      // 背压与真实隧道同一水位（1 MB）：否则内存先被撑爆，量的就不是腿的寿命了
+      while ((ws.bufferedAmount || 0) > 1048576) await new Promise<void>((r) => setTimeout(r, 4));
+      sent += value.byteLength;
+      if (!safeSend(ws as unknown as Parameters<typeof safeSend>[0], value)) break;
+    }
+    // 诊断结论只走 console：observability 已开，可在 Workers Logs 里按时间对齐
+    console.log(`fw done ${Math.round(sent / 1048576)}MB`);
+    ws.close(1000, "fw done");
+  } catch (e) {
+    console.log(`fw err ${errMsg(e)} sent=${Math.round(sent / 1048576)}MB`);
+    try {
+      ws.close(1011, "fw err");
+    } catch {
+      /* 已经关了 */
+    }
+  }
+}

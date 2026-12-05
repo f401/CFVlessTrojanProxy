@@ -1,4 +1,4 @@
-import { closeQuietly, enc, errMsg, safeSend, streamZerosByWs, toU8 } from "../core/util";
+import { closeQuietly, enc, errMsg, safeSend, streamFetchByWs, streamZerosByWs, toU8 } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
 import type { Socket } from "cloudflare:sockets";
 import { Connection } from "./connection";
@@ -178,15 +178,15 @@ export class ProxySession {
     if (st.up + st.down - (st.reportedUp || 0) - (st.reportedDown || 0) >= 1048576) {
       st.flush();
     }
-    // 已经拨通：后续帧只有转发，没有解析。上游写是数据面上唯一没有上限的操作（黑洞中继接了连接
-    // 却不读时 write() 永不返回），上限与归因都收在 upWrite 里。
+    // 已经拨通：后续帧只转发不解析；上游写没有上限（黑洞中继 write() 永不返回），归因收在 upWrite 里。
     if (st.sock) return st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk));
     const vz = Math.max(Number(this.queryParams().get("vzeros") || 0), Number(this.queryParams().get("wsz") || 0)); // 零流：零流对照：在解析协议头之前就分流，完全不碰 VLESS
     if (vz > 0) return streamZerosByWs(this.serverWS, vz);
+    // 诊断分支 ?fw=<url>：fetch 腿灌字节，只为量这条腿的寿命（测完即撤，不进生产配置）
+    if (this.queryParams().get("fw")) return streamFetchByWs(this.serverWS, String(this.queryParams().get("fw")));
 
     const u8 = toU8(chunk);
-    // 同一个 UDP 连接里的后续 DNS 报文：首包已经解析过，不能再当协议头。
-    // 上行字节在入口已经计过，这里只转发，不要重复 onUp。
+    // 同一 UDP 连接的后续 DNS 报文：首包已解析过，不能再当协议头；上行字节入口已计过，别重复 onUp。
     if (st.udp) {
       await this.dns.feed(u8);
       return;
