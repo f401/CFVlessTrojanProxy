@@ -146,6 +146,22 @@ export class Dialer {
     return this.dohCf(host, budget);
   }
   /**
+   * 功能：冷启动事实预热 —— 有界地等 KV 快照与 vt 事实，拿不到就先按未知走。
+   * 为什么要有界：这两步都在首字节路径上，等满就是首包慢 350 ms；而事实只是「让排序不盲挑」，
+   * 不是正确性前提，所以宁可早放行。
+   * @param env Worker 环境
+   * @param factLoad vt 事实的加载 promise（`null` = 这次没启动）
+   */
+  private async warmFacts(env: Env, factLoad: Promise<void> | null): Promise<void> {
+    const load = qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
+    if (EG.snap().length) void load;
+    else await Promise.race([load, new Promise<void>((r) => setTimeout(r, 150))]);
+    // 7.512：站点画像（ps 表，含「这站最近经哪条中继成功」）放在计量 DO 里。
+    // 冷 isolate 的首跳以前只等 KV 快照、不等它，于是「首跳挑谁」只能靠族事实猜；
+    // 两条都最多等到 200 ms，拿不到就按原逻辑走。
+    if (factLoad) await Promise.race([factLoad, new Promise<void>((r) => setTimeout(r, 200))]);
+  }
+  /**
    * 功能：判定这次拨号的前提（目标是否 CF 托管、要不要绕中继），并写好连接上的事实。
    * 这一段会做 I/O（DoH 判 CF 托管、冷 isolate 读一次事实），所以只在 `open` 开头调用一次。
    * @param o 目标与模式
@@ -169,7 +185,8 @@ export class Dialer {
     const relWin = vtWin(host).r;
     const wantRelay = pxForce > 0 || (pxForce === 0 && !!env.proxyip && (learned || onList || relWin));
     const needFacts = needDoh || cfHost || wantRelay;
-    // needDoh：提前启动，与 DoH 并行；cfHost 已缓存但事实未加载：也启动（保持原等待语义）。
+    // needDoh：先发出去，后面的事实预热与它并行；cfHost 已缓存但事实未加载：也启动（保持原等待语义）。
+    const doh = needDoh ? this.dohCf(host, o.budget) : null;
     const factLoad = needFacts ? vtLoad(env).catch(() => {}) : null;
     // 冷 isolate 第一次遇到 CF 托管目标时，事实表还是空的（拉 vt 也要等往返）。
     // 这里并行读一份 KV 快照（每小时最多读一次）：它有族/国家/网络类型，没有率统计，
@@ -177,16 +194,8 @@ export class Dialer {
     // 7.511：以前是 `void qualSnapGet(env)` —— 发了不等，于是注释里那句「即使 vt 还没回来，
     // 选路也不至于从全部未知开始盲挑」与实际相反：冷启动的第一次选路**就是**在全部未知时做的。
     // 现在只有在一条事实都没有时才等它，且最多 150 ms（快照走机房缓存，同机房第二次起 <1 ms）。
-    if (needFacts) {
-      const load = qualSnapGet(env).catch(() => cnt("qualSnapThrow"));
-      if (EG.snap().length) void load;
-      else await Promise.race([load, new Promise<void>((r) => setTimeout(r, 150))]);
-      // 7.512：站点画像（ps 表，含「这站最近经哪条中继成功」）放在计量 DO 里。
-      // 冷 isolate 的首跳以前只等 KV 快照、不等它，于是「首跳挑谁」只能靠族事实猜；
-      // 两条都最多等到 200 ms，拿不到就按原逻辑走。
-      if (factLoad) await Promise.race([factLoad, new Promise<void>((r) => setTimeout(r, 200))]);
-    }
-    if (needDoh) cfHost = await this.dohCf(host, o.budget);
+    if (needFacts) await this.warmFacts(env, factLoad);
+    if (doh) cfHost = await doh;
     if (cfHost && factLoad) {
       // DoH 判定期间事实已在后台加载，这里通常立即返回；200ms 只是兜底上限。
       await Promise.race([factLoad, new Promise<void>((r) => setTimeout(r, 200))]);

@@ -3309,8 +3309,8 @@ const dialSrc393 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
 const dial393 = dialSrc393.replace(/\r\n/g, "\n");
 
 // 结构锁
-ok("[393] factLoad 在 DoH 判定之前启动",
-  dial393.indexOf("const factLoad = HOOK.vtLoad") < dial393.indexOf("if (needDoh) cfHost = await this.dohCf("));
+ok("[393] DoH 在事实预热之前发出（两者并行，不是串行）",
+  dial393.indexOf("const doh = needDoh ?") > 0 && dial393.indexOf("const doh = needDoh ?") < dial393.indexOf("await this.warmFacts("));
 ok("[393] factLoad 吞掉加载异常", dial393.includes("vtLoad(env).catch(() => {})"));
 ok("[393] DoH 后 await 已启动的 promise", dial393.includes("Promise.race([factLoad, new Promise"));
 ok("[393] 不再串行重启 vtLoad", !dial393.includes("await Promise.race([HOOK.vtLoad(env)"));
