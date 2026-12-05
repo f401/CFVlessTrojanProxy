@@ -4398,6 +4398,11 @@ ok("[462] 字符串数组阈值是 100%", obfSrc462.includes("stringArrayThresho
 const regions462 = fs.readFileSync("src/px/regions.ts", "utf8");
 ok("[462] 质量源不把敏感前缀写进模板字符串", !regions462.includes("`http://ip-api"), "模板里的静态前缀不会被 pre.js 编码");
 
+// [463] 出口测速必须走额度取样的统一入口：自己解响应流就会出现第二套「裸 fetch」
+const nets463 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+ok("[463] 出口测速调用 fetchSample", nets463.includes("fetchSample(BudgetedIO.forDebug()"), "测速要经额度对象记账");
+ok("[463] 出口测速不再自己解响应流", !nets463.includes("getReader()"), "解流逻辑应收在 src/core/transport.ts");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

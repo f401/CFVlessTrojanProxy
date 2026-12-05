@@ -426,6 +426,66 @@ export const TRANSPORTS = new TransportRegistry(TUNNEL_TRANSPORT, [
   [HTTP80_TRANSPORT, new Http80Transport()],
 ]);
 
+/** 一次带额度记账的取样：读到的字节、首字节时刻、状态码 */
+export interface FetchSample {
+  /** 已读字节数 */
+  got: number;
+  /** 首字节到达时刻（0 表示一个字节都没到） */
+  first: number;
+  /** 上游状态码（0 表示没拿到响应） */
+  status: number;
+  /** 失败原因（已截断） */
+  err: string;
+  /** 是否被时长上限中止 */
+  aborted: boolean;
+}
+
+/**
+ * 从同一个额度对象里取一条取样：最多读 `cap` 字节，超过 `timeoutMs` 就中止，已读部分照样返回。
+ * 测速与 `?fw=` 诊断共用这里，避免「裸 fetch」再长出一份。
+ * @param gate 已带账本的 IO
+ * @param target 目标地址
+ * @param cap 字节上限
+ * @param timeoutMs 中止时限
+ * @returns 本次取样
+ */
+export async function fetchSample(
+  gate: BudgetedIO,
+  target: string,
+  cap: number,
+  timeoutMs = 20000,
+): Promise<FetchSample> {
+  const ac = new AbortController();
+  const sample: FetchSample = { got: 0, first: 0, status: 0, err: "", aborted: false };
+  // 源站很慢时不能把这次请求拖死：到点中止，已经读到的字节仍然报出来
+  const timer = setTimeout(() => {
+    sample.aborted = true;
+    ac.abort();
+  }, timeoutMs);
+  try {
+    const resp = await gate.fetch(target, { signal: ac.signal });
+    sample.status = resp.status;
+    const reader = resp.body?.getReader();
+    while (reader) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value && value.length) {
+        sample.got += value.length;
+        if (!sample.first) sample.first = Date.now();
+        if (sample.got >= cap) break;
+      }
+    }
+    try {
+      await reader?.cancel();
+    } catch (e) {
+      // 取消失败无所谓：这条连接本来就要丢
+    }
+  } catch (e) {
+    sample.err = errMsg(e).slice(0, 80);
+  }
+  clearTimeout(timer);
+  return sample;
+}
 /**
  * 功能：只要「能带额度发起一次 fetch」这件事的最小结构类型。
  * 为什么不用 `BudgetedIO`：`budgeted-io.ts` 已经 import 了本文件，直接 import 回来会成环；

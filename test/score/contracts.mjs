@@ -3508,6 +3508,7 @@ export async function case200({ fs, netsAll, ok, eq, W }) {
   // 7.439 起只读表搬进 route 层的读模型：整份 read-models.ts 就是「读」这一层
   const tabs = fs.readFileSync("src/route/read-models.ts", "utf8");
   const nets = netsAll();
+const transportSrc = fs.readFileSync("src/core/transport.ts", "utf8");
   const acts = cut283("export class DebugActions", "// ---- 并入自 debug-meter.ts ----");
   // 编排层只按固定顺序调用三个组件，自己不再读任何参数：这条锁防的是「拆完之后又往编排里塞逻辑」
   ok(`[${g}] 编排层不再自己判断参数`, !orch.includes("searchParams.get(\"dd\")") && !orch.includes("searchParams.get(\"bench\")"));
@@ -3518,7 +3519,7 @@ export async function case200({ fs, netsAll, ok, eq, W }) {
   eq(`[${g}] 只读表层持有十一个分支`, ["\"dd\"", "\"pss\"", "\"eg\"", "\"rt\"", "\"blk\"", "\"facts\"", "\"plan\"", "\"vt\"", "\"hl\"", "\"prefs\"", "\"cl\""].every((x) => tabs.includes("q.get(" + x + ")")), true);
   ok(`[${g}] 只读表层不建连、不写状态`, !tabs.includes("SOCKET_DIALER.open(") && !tabs.includes("pxSet(") && !tabs.includes("flushPx(") && !tabs.includes("refillPool("));
   // 测网层：三种「花钱」的能力都留了上限
-  ok(`[${g}] 测网层的测速有 20 秒封顶`, nets.includes("const ac = new AbortController();") && nets.includes(", 20000)"));
+  ok(`[${g}] 测网层的测速有 20 秒封顶`, nets.includes("fetchSample(BudgetedIO.forDebug()") && transportSrc.includes("timeoutMs = 20000"));
   ok(`[${g}] 测网层的明文 HTTP 走传输层、并带 6 秒预算`, nets.includes("probeTf(hh, rr, pp, HTTP80_TRANSPORT, 6000)"));
   ok(`[${g}] 测网层建连走拨号器`, nets.includes("SOCKET_DIALER.open(") && !nets.includes("connect({"));
   ok(`[${g}] 测网层的判定批走 doFetch`, nets.includes("doFetch(c.env, \"tf-probe\""));

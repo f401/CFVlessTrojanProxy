@@ -11,7 +11,7 @@ import { BLK_TTL } from "../facts/commitfact";
 import { VT, VT_TTL_MS } from "../facts/verdict";
 import { doFetch, meterRing } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
-import { HTTP80_TRANSPORT, probeTf } from "../core/transport";
+import { fetchSample, HTTP80_TRANSPORT, probeTf } from "../core/transport";
 import { isBudgetExhausted } from "../core/budget-ledger";
 import { cnt } from "../core/counter";
 import { BudgetedIO } from "../core/budgeted-io";
@@ -21,6 +21,7 @@ import { DIRECT, chanKey } from "../facts/channel";
 import type { Chan } from "../facts/channel";
 import { runTfb } from "../route/tfb";
 
+// ---- 并入自 debug-net-bench.ts ----
 // ---- 并入自 debug-net-bench.ts ----
 /**
  * 出口测速：Worker 自己到源站有多快（只花一次子请求，不占 `connect()` 名额）。
@@ -32,65 +33,26 @@ export class DebugBench {
    * @returns 命中时返回测速结果，否则 `null`
    */
   async bench(url: URL): Promise<Response | null> {
-    const benchUrl = String(url.searchParams.get("bench") || "").slice(0, 300);
-    if (!benchUrl) return null;
+    const target = String(url.searchParams.get("bench") || "").slice(0, 300);
+    if (!target) return null;
     // 夹在 64KB 与 32MB 之间：太小测不出吞吐，太大会把这次调用拖到超时
-    const cap = Math.max(
-      64 * 1024,
-      Math.min(32 * 1024 * 1024, Number(url.searchParams.get("bytes") || 4_000_000) || 4_000_000),
-    );
-    const t0 = Date.now();
-    let got = 0;
-    let first = 0;
-    let status = 0;
-    let err = "";
-    let aborted = false;
-    const ac = new AbortController();
-    // 自己带一本 request 形态的账本：一次 bench 就是一次请求（一条子请求），
-    // 走 `gate.fetch` 只是为了不让它成为「裸 fetch 的白名单成员」—— 白名单一旦非空，
-    // 后来的改动就会往里加；零豁免的门禁才有意义（7.494）。
-    const gate = BudgetedIO.forDebug();
-    // 源站很慢时不能把这次调用拖死：20 秒后中止，已读到的字节照样报出来
-    const timer = setTimeout(() => {
-      aborted = true;
-      ac.abort();
-    }, 20000);
-    try {
-      const r = await gate.fetch(benchUrl, { signal: ac.signal });
-      status = r.status;
-      if (r.body) {
-        const rd = r.body.getReader();
-        for (;;) {
-          const { value, done } = await rd.read();
-          if (done) break;
-          if (value && value.length) {
-            got += value.length;
-            if (!first) first = Date.now();
-            if (got >= cap) break;
-          }
-        }
-        try {
-          rd.cancel();
-        } catch (e) {
-          // 取消失败无所谓：连接本来就要丢
-        }
-      }
-    } catch (e) {
-      err = errMsg(e).slice(0, 80);
-    }
-    clearTimeout(timer);
+    const asked = Number(url.searchParams.get("bytes") || 4_000_000) || 4_000_000;
+    const cap = Math.max(64 * 1024, Math.min(32 * 1024 * 1024, asked));
+    const startedAt = Date.now();
+    // 走额度对象而不是裸 fetch：一次 bench 就是一条子请求，要照样记账（7.494 起零豁免）
+    const sample = await fetchSample(BudgetedIO.forDebug(), target, cap);
     // 用「从发起到读完」的总时长算速率：cf 里同网源站会把整段 body 一次性缓冲好，
     // 只按「首字节到末字节」算会得到 3.9 GB/s 这种假数字。ttfb 单独报。
-    const total = Math.max(1, Date.now() - t0);
+    const total = Math.max(1, Date.now() - startedAt);
     return json({
-      bench: benchUrl,
-      status,
-      kb: Math.round(got / 1024),
+      bench: target,
+      status: sample.status,
+      kb: Math.round(sample.got / 1024),
       ms: total,
-      kbs: Math.round(got / 1024 / (total / 1000)),
-      ttfb: first ? first - t0 : 0,
-      aborted,
-      err,
+      kbs: Math.round(sample.got / 1024 / (total / 1000)),
+      ttfb: sample.first ? sample.first - startedAt : 0,
+      aborted: sample.aborted,
+      err: sample.err,
     });
   }
 }
