@@ -103,49 +103,60 @@ export function healthRows(i: HealthRowsIn): Record<string, unknown> {
 }
 
 /**
- * 功能：`/<uuid>/logs` 的合并结果 —— KV 快照 + DO 环 + 本 isolate 三处错误按时间去重。
- * @param {Env} env 运行环境（DO 绑定与 KV 都从这里取）
- * @param {string} id 用户 id（DO 环只挂在主 uuid 上）
- * @returns {Promise<Record<string, unknown>>} `{count, persisted, fromDo, doSrc, items}`
+ * 功能：读 KV 快照里的错误列表。
+ * 为什么失败不抛：KV 只是三份来源之一，读不到时另外两份仍然有效；但必须留痕，
+ * 否则「错误列表突然只剩几十条」查不出原因（ErrRing 自己 5 秒去重，不会刷屏）。
+ * @param env 运行环境
+ * @returns 快照里的错误行；失败返回空数组
  */
-export async function logsRows(env: Env, id: string): Promise<Record<string, unknown>> {
-    let stored: ErrItem[] = [];
+async function snapErrs(env: Env): Promise<ErrItem[]> {
     try {
         const snap = await getSnap(env);
-        stored = snap.errs || [];
+        return snap.errs || [];
     } catch (e) {
-        // 快照读失败只是少一份来源（DO 与本 isolate 仍会并进来），但必须留痕：
-        // 否则「错误列表突然只剩几十条」查不出原因（ErrRing 自己 5 秒去重，不会刷屏）
         logErr("logs snap read failed", "kv");
+        return [];
     }
-    let fromDo: ErrItem[] = [];
-    // 跨 isolate 那份到底读没读到，必须让外部看得出：`fromDo: 0` 同时能是
-    // 「DO 里没有错误」和「这次压根没读到」，两者对排障的含义完全相反
-    // （7.188 的 `ringBlk` 就是这么把「空表」当成了「没被封锁」）。
-    let doSrc: "ok" | "fail" | "none" = env.METER ? "ok" : "none";
-    if (env.METER) {
-        try {
-            // 错误环形只挂在主 uuid 的 DO 上：用别人的 id 读永远为空
-            const stub = env.METER.get(env.METER.idFromName(PEND.id(env) || id));
-            const r = await stub.fetch("https://meter/cnt");
-            const j = await r.json();
-            fromDo = (j && j.e) || [];
-        } catch (e) {
-            // 与上面那条快照失败同一个口径：少一份来源必须留痕，否则错误列表
-            // 突然变短时查不出原因（ErrRing 自己 5 秒去重，不会刷屏）。
-            doSrc = "fail";
-            cnt("logsDoFail");
-            logErr("logs do read failed", "kv");
-        }
+}
+
+/**
+ * 功能：读 DO 错误环，并如实报告「读到了没有」。
+ * 为什么返回 `src`：`rows.length === 0` 同时能是「DO 里没有错误」和「这次压根没读到」，
+ * 两者对排障的含义完全相反（7.188 的 `ringBlk` 就是这么把「空表」当成了「没被封锁」）。
+ * @param env 运行环境
+ * @param id 用户 id（DO 环只挂在主 uuid 上，用别人的 id 读永远为空）
+ * @returns 错误行与来源状态
+ */
+async function doErrs(env: Env, id: string): Promise<{ rows: ErrItem[]; src: "ok" | "fail" | "none" }> {
+    if (!env.METER) return { rows: [], src: "none" };
+    try {
+        const stub = env.METER.get(env.METER.idFromName(PEND.id(env) || id));
+        const r = await stub.fetch("https://meter/cnt");
+        const j = await r.json();
+        return { rows: (j && j.e) || [], src: "ok" };
+    } catch (e) {
+        cnt("logsDoFail");
+        logErr("logs do read failed", "kv");
+        return { rows: [], src: "fail" };
     }
-    // 去重按「时间 + 内容 + 标签」：只按时间去重会把 DO/KV/本地三份里的同一条保留成三条；
-    // 超过 48 小时的残留（旧版本留下的噪声）不再回放。
+}
+
+/**
+ * 功能：把多份来源合成一条按时间升序的列表。
+ * 去重键是「时间 + 内容 + 标签」：只按时间去重会把 DO/KV/本地三份里的同一条保留成三条；
+ * 超过 48 小时的残留（旧版本留下的噪声）不再回放。
+ * @param sources 各份来源（顺序不影响结果）
+ * @returns 去重、过滤、按时间升序的行
+ */
+function mergeErrs(sources: ErrItem[][]): ErrItem[] {
     const MAX_AGE = 48 * 3600_000;
     const now0 = Date.now();
     const seen = new Set<string>();
     const all: ErrItem[] = [];
-    for (const x of [...fromDo, ...stored, ...ERROR_MEMORY.rows]) {
+    for (const x of sources.flat()) {
+        // 空行与没有时间戳的行进不了时间轴，排序时也只会被当成「最旧」
         if (!x || !x.t) continue;
+        // 48 小时之前的多半是旧版本留下的噪声：留着会把当前故障挤出 50 条环
         if (now0 - x.t > MAX_AGE) continue;
         const k = x.t + "|" + x.m + "|" + (x.tag || "");
         if (seen.has(k)) continue;
@@ -153,22 +164,49 @@ export async function logsRows(env: Env, id: string): Promise<Record<string, unk
         all.push(x);
     }
     all.sort((a2, b2) => a2.t - b2.t);
-    // 同类噪声限量：同一前缀（前两个词，如 "forced _Rd" / "tfb x.com"）最多保留 8 条，
-    // 否则一批出口 IP 的日志会把真正的错误挤出 50 条环。
-    const PREFIX_CAP = 8;
+    return all;
+}
+
+/**
+ * 功能：同类噪声限量 —— 同一前缀最多保留 `cap` 条，且保留最新的那几条。
+ * 为什么需要：一批出口 IP 的日志会把真正的错误挤出 50 条环，而它们的开头两个词完全一样。
+ * @param rows 按时间升序的行
+ * @param cap 每个前缀的上限
+ * @returns 升序的行（被裁掉的都是更旧的那一端）
+ */
+function capByPrefix(rows: ErrItem[], cap: number): ErrItem[] {
     const byPrefix = new Map<string, number>();
     const kept: ErrItem[] = [];
-    for (let i = all.length - 1; i >= 0; i--) {
-        const x = all[i];
+    // 从最新一条往前数：同一前缀的前 `cap` 条才是要留的，更旧的整条丢弃
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const x = rows[i];
+        // 前缀取消息的前两个词（如 "forced _Rd" / "tfb example.com"），足以把同批噪声归到一起
         const pre = String(x.m).split(/\s+/).slice(0, 2).join(" ");
         const n = byPrefix.get(pre) || 0;
-        if (n >= PREFIX_CAP) continue;
+        if (n >= cap) continue;
         byPrefix.set(pre, n + 1);
         kept.push(x);
     }
+    // 倒着收集的结果要翻回来，调用方按「时间升序」消费（面板从上往下由旧到新）
     kept.reverse();
-    const out = kept.slice(-50);
-    return { count: out.length, persisted: stored.length, fromDo: fromDo.length, doSrc, items: out };
+    return kept;
+}
+
+/**
+ * 功能：`/<uuid>/logs` 的合并结果 —— KV 快照 + DO 环 + 本 isolate 三处错误按时间去重。
+ * @param {Env} env 运行环境（DO 绑定与 KV 都从这里取）
+ * @param {string} id 用户 id（DO 环只挂在主 uuid 上）
+ * @returns {Promise<Record<string, unknown>>} `{count, persisted, fromDo, doSrc, items}`
+ */
+export async function logsRows(env: Env, id: string): Promise<Record<string, unknown>> {
+    // 三份来源各自独立失败，任何一份读不到都不该让整页 500
+    const stored = await snapErrs(env);
+    const doPart = await doErrs(env, id);
+    // 顺序：DO（跨 isolate）在前，KV 快照次之，本地内存最后 —— 去重后先到者胜
+    const all = mergeErrs([doPart.rows, stored, ERROR_MEMORY.rows]);
+    // 面板只回最近 50 条：更早的留在来源里，供 `?day=1` 之类的日视图使用
+    const out = capByPrefix(all, 8).slice(-50);
+    return { count: out.length, persisted: stored.length, fromDo: doPart.rows.length, doSrc: doPart.src, items: out };
 }
 
 

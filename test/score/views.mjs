@@ -121,7 +121,7 @@ export async function case163({ W, eq, fs, ok }) {
   const srcLogs234 = ["src/routes/health.ts", "src/route/ops-rows.ts"].map((f) => fs.readFileSync(f, "utf8")).join("\n");
   ok("DO 读失败要计数", srcLogs234.includes("cnt(\"logsDoFail\");"), "");
   ok("DO 读失败要留痕（与快照失败同一口径）", srcLogs234.includes("logErr(\"logs do read failed\", \"kv\");"), "");
-  ok("响应里带上 doSrc", srcLogs234.includes("doSrc, items: out }"), "");
+  ok("响应里带上 doSrc", srcLogs234.includes("doSrc: doPart.src, items: out }"), "");
   const st234 = fs.readFileSync("src/core/counter.ts", "utf8");
   ok("logsDoFail 已登记进 cntKeys", st234.includes("\"logsDoFail\","), "");
 }
