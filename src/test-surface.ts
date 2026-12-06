@@ -126,7 +126,7 @@ export { ERRS } from "./nodes/errlog";
 export { BUDGET_CAPS, BUDGET_KINDS, BudgetExhausted, BudgetLedger, isBudgetExhausted } from "./core/budget-ledger";
 export { BudgetedIO } from "./core/budgeted-io";
 export { REFILL_MAX, tlsHello, probeProxy, probeSni, refillPool, chunks, poolSources, POOL_SOURCES, POOL_ENOUGH, SOURCES, pxPolicy, RawProbe, takePoolLine } from "./px/probe";
-export { WarmPacer, WARM } from "./px/warm";
+export { WarmPacer, WARM, seedAlive } from "./px/warm";
 export { SOCKS, SocksPool, SOCKS_SOURCES, SOCKS_MAX, SOCKS_VERIFY_MAX } from "./px/selector";
 export { socksConnectReq, socks5Open } from "./core/budgeted-io";
 export { regionListAsync, QUALITY_SOURCES, qualityFromIpApi, mergeQuality, IpQualityTable, QUALITY, qualityOf, ProbeCoverage, COVERAGE, ConnObservation, CONN_OBS } from "./px/regions";

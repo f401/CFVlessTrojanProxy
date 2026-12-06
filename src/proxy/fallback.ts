@@ -355,7 +355,7 @@ export class SessionRouter {
     if (pin) {
       picked = await o.regionPicker.openPinned(o.env, pin, o.conn, o.budget, onFail);
     } else {
-      const alt = parseProxyIp(await SEL.current(o.env, o.mode, o.conn, host, cfTarget));
+      const alt = parseProxyIp(await SEL.current(o.env, o.mode, o.conn, host, cfTarget, null, o.budget));
       if (alt) {
         cnt("pinRotate");
         const got = await openAlt(o.conn, alt.host + ":" + alt.port, "", o.budget, host);
@@ -393,7 +393,7 @@ export class SessionRouter {
       o.onHangUp(1011, "连接目标失败");
       throw err;
     }
-    const px0 = parseProxyIp(await SEL.current(o.env, o.mode, st, host, st.cf));
+    const px0 = parseProxyIp(await SEL.current(o.env, o.mode, st, host, st.cf, null, o.budget));
     if (!px0) {
       // 直连失败且没有可用中转 ⇒ 目标不可达（与「地区失败」严格区分）
       cnt("dead");

@@ -3841,8 +3841,10 @@ const pickSrc487 = fs.readFileSync("src/px/pickpath.ts", "utf8");
 ok("起搏节流按结果推进", warmSrc487.includes("WARM.lastProbeAt = got ? now : now - 240000;"), "探不通时只压到 1 分钟，不能按 5 分钟算");
 ok("起搏不再提前占坑", !warmSrc487.includes("WARM.lastProbeAt = now;"), "占坑必须挪到知道结果之后");
 ok("一条都没探通要计数", warmSrc487.includes('cnt("seedAliveZero")'), "否则「冷启动没中继」永远查不到");
-ok("起搏整轮抛错要计数", pickSrc487.includes('cnt("warmFail")'), "后台 void 的失败也要可见");
-ok("起搏计数键已登记", W.COUNTER.keys.includes("seedAliveZero") && W.COUNTER.keys.includes("warmFail"), "check-wire 要求登记后才能写入");
+// 起搏的失败现在分两种：额度耗尽（warmBudget）与真失败（warmFail），两者都要可见 ——
+// 只记 warmFail 会把「没名额了」和「探不通」混成同一个数。
+ok("起搏整轮抛错要计数", pickSrc487.includes('cnt("warmBudget")') && pickSrc487.includes('cnt("warmFail")'), "后台 void 的失败也要可见");
+ok("起搏计数键已登记", W.COUNTER.keys.includes("seedAliveZero") && W.COUNTER.keys.includes("warmFail") && W.COUNTER.keys.includes("warmBudget"), "check-wire 要求登记后才能写入");
 
 // [427] 7.488：cron 的名单落盘点不能吞掉失败（`write` 只回 {ok:false}，自己不计数）
 const scanSrc488 = fs.readFileSync("src/px/scan.ts", "utf8");
@@ -4600,6 +4602,33 @@ ok("[472] 回滚判据仍绑在游标上任时间上", fb472.includes("now - (SE
 W.SELECTION_MEMORY.current.tput = "";
 W.SELECTION_MEMORY.previous.tput = "";
 W.SELECTION_MEMORY.failCount = 0;
+
+// ---- [473] 冷启动起搏的探活要从请求账本取号，而不是 BudgetedIO.unlimited() ----
+// 旧实现：seedAlive 内部 probeProxy(h, p) 少了闸门参数 ⇒ 默认 unlimited，
+// 4 条起搏 connect 既不进账本、又和同一请求的数据面抢平台那 6 个名额。
+const warmSrc473 = fs.readFileSync("src/px/warm.ts", "utf8");
+const pickSrc473 = fs.readFileSync("src/px/pickpath.ts", "utf8");
+ok("[473] 起搏把闸门传给 probeProxy", warmSrc473.includes("probeProxy(c.h, c.p, gate)"));
+ok("[473] 起搏函数要求调用方给闸门", warmSrc473.includes("export async function seedAlive(env: Env, gate: BudgetedIO"));
+ok("[473] 编排把闸门带进 ensureReady", pickSrc473.includes("await ensureReady(env, gate);") && pickSrc473.includes("seedAlive(env, gate)"));
+// 行为断言：闸门被真的用上（stub 的 openSocket 抛错也算「用上了」——unlimited 永远不会调它）
+const rows473 = W.POOL_MEMORY.rows;
+const prevRows473 = rows473.slice();
+const prevAlive473 = new Map(W.NODE_MEMORY.alive);
+const prevWarm473 = W.WARM.lastProbeAt;
+rows473.length = 0;
+rows473.push({ h: "1.1.1.1", p: 443, cc: "", src: "t" });
+W.WARM.lastProbeAt = 0;
+// 起搏只在「存活表为空」时才干活：前面的组可能留下条目，这里临时清空再恢复
+W.NODE_MEMORY.alive.clear();
+const gate473 = { calls: 0, openSocket: async () => { gate473.calls += 1; throw new Error("denied"); } };
+const got473 = await W.seedAlive({}, gate473);
+ok("[473] 起搏确实用了调用方的闸门", gate473.calls >= 1);
+eq("[473] 一条都没探通时返回 0", got473, 0);
+rows473.length = 0;
+prevRows473.forEach((x) => rows473.push(x));
+W.WARM.lastProbeAt = prevWarm473;
+prevAlive473.forEach((v, k2) => W.NODE_MEMORY.alive.set(k2, v));
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

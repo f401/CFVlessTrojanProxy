@@ -256,7 +256,8 @@ export class Attacher {
     // 存活表是「本 isolate 扫过一轮」才有的，冷 isolate / 刚部署完时是空的 ——
     // 那时 `SEL.current` 回空串，以前直接判「没有候选」把连接关掉。共享名单里还有名字
     // （只有名字与端口，不传统计），补一条比直接放弃强：直连已经空关闭了，这是唯一的出路。
-    let key = await SEL.current(env, o.mode, conn, host, conn.cf);
+    // 传请求级额度：冷启动起搏要探活（真实 connect），必须和本次请求共用一套名额
+    let key = await SEL.current(env, o.mode, conn, host, conn.cf, null, o.budget);
     if (!key) key = rosterRelay("", null, !!conn.cf);
     const px = parseProxyIp(key);
     // 这里只判「没有候选」：conn.retried 为真时 onClose 已经走了 viaRelayFailed，
@@ -299,5 +300,4 @@ export class Attacher {
   }
 
 }
-
 

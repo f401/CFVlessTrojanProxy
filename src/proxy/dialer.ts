@@ -270,7 +270,10 @@ export class Dialer {
    */
   private async nextCand(o: DialOpts, cfHost: boolean, tried: Set<string>, prefer = ""): Promise<RelayCand> {
     // 判定层给了 IP 就先用它：它带着族事实与站点证据（`?rx=` 仍是最高优先的诊断钉住）
-    const raw = o.conn.forceRelayIp || prefer || (await SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried));
+    const raw =
+      o.conn.forceRelayIp ||
+      prefer ||
+      (await SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried, o.budget));
     const p = parseProxyIp(raw);
     // 选择器给不出候选（池子空、或者所有候选都被排除）：本轮到此为止
     if (!p) return { ok: false, why: "none", host: "", port: 0, key: "" };

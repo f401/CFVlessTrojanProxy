@@ -145,6 +145,8 @@ export class Counter {
   // 冷启动起搏：一条都没探通（`seedAlive` 返回 0）与整轮抛错，两者此前都无痕迹
   "seedAliveZero",
   "warmFail",
+  // 起搏探活因额度耗尽被拦下（与「探不通」分开记：混记会把没名额说成中继坏）
+  "warmBudget",
   "pendFlushFail",
   "seedMarkFail",
   "seedColdFill",

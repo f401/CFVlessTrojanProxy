@@ -18,6 +18,8 @@ import { isCfIp } from "../core/net";
 import { keyOf } from "./const";
 import { QUALITY } from "./regions";
 import { IpLevel } from "../core/enums";
+import type { BudgetedIO } from "../core/budgeted-io";
+import { isBudgetExhausted } from "../core/budget-ledger";
 
 // ---- 来自 pick-types.ts ----
 /** 一次请求的上下文：站点、已选节点、是否已重试过、目标流量 */
@@ -44,7 +46,7 @@ export interface PickState {
  * @param {object} env Worker 环境
  * @returns {Promise<void>} 池子可用（或已尽力）时 resolve
  */
-export async function ensureReady(env: Env): Promise<void> {
+export async function ensureReady(env: Env, gate: BudgetedIO): Promise<void> {
   // 只看「池子确实没有」且距上次尝试超过 60 秒：池子有就绝不读 KV，冷启动也不会每个请求都读一次
   if (!POOL_MEMORY.rows.length && Date.now() - (POOL_MEMORY.lastAttemptAt || 0) > 60000) {
     POOL_MEMORY.lastAttemptAt = Date.now();
@@ -62,7 +64,14 @@ export async function ensureReady(env: Env): Promise<void> {
   // 会把 p50 拖到 6 秒（实测 7.63）。7.67 曾试过「最多等 1500ms」，tput 仍是 10/20 而
   // p50 从 1.9s 涨到 3.1s —— 说明探活成功只证明「TCP 通」，不证明「出口是 v4」，
   // 等它没用。要按出口地址族排中继，得在探测时顺便问中继「你出去是什么地址」。
-  if (!NODE_MEMORY.alive.size) void seedAlive(env).catch(() => { cnt("warmFail"); });
+  // 起搏走请求账本：探活是真实 connect()，借 unlimited 就是跟同一请求的数据面抢那 6 个名额。
+  if (!NODE_MEMORY.alive.size) {
+    void seedAlive(env, gate).catch((e) => {
+      // 两种失败分开记：额度耗尽不是「中继坏」，混成一个数会让面板把没名额读成探不通
+      if (isBudgetExhausted(e)) { cnt("warmBudget"); return; }
+      cnt("warmFail");
+    });
+  }
   // 补游标（`SELECTION_MEMORY.current`）与两代候选的关系：pxGet 是唯一入口，挑路之前必须调过一次
   await pxGet(env);
 }
@@ -127,8 +136,7 @@ export class SitePick {
    */
   private syncCursor(mode: Mode): string {
     let cur = SELECTION_MEMORY.current[mode];
-    // 游标可能是上一代候选池里的节点（池子刷新后 alive 里已没有它）：以前会一直把连接拨到
-    // 这个死地址，直到 cron 的 maybeSwitch 才发现。它只做面板展示，真正走谁由③决定。
+    // 游标可能是上一代的死地址：它只做面板展示，真正走谁由③抽样决定，换掉才不会拨到名单外。
     if (!cur || !NODE_MEMORY.alive.has(cur) || isBlack(cur) || isFrozen(cur)) {
       cur = CANDS.best(mode);
       SELECTION_MEMORY.current[mode] = cur;
@@ -148,8 +156,7 @@ export class SitePick {
   private byProfile(host: string, fam: string, mode: Mode, now: number, st: PickState | null): string {
     const hm = HOSTS.nodes.get(fam);
     const tried = hm ? hm.size : 0;
-    // 少于 3 个节点有样本时排序没有比较意义（下面也要求 sampled>=3），
-    // 直接跳过：省掉一次遍历全部节点的 hostRank 构建。
+    // 少于 3 个节点有样本时排序没有比较意义（下面也要求 sampled>=3），直接跳过省一次全表遍历。
     if (tried < 3) return "";
     const rank = HOSTS.rank(host, mode);
     if (!rank.length) return "";
@@ -490,6 +497,7 @@ export class PickPath {
    * @param {boolean} cfOnly 目标是否 CF 托管（是则跳过 CF 边缘中继）
    * @param {Set<string>|null} exclude 已经试过的 `host:port`（拨号重试要找「下一条」，
    *   不能把刚失败的同一条再挑回来 —— 这条链路的返回值在确定性路径下是每次都一样的）
+   * @param gate 本次请求的额度闸门（冷启动起搏的探活要从这里取号）
    * @returns {Promise<string>} `host:port`，没有可选候选时返回空串
    */
   async current(
@@ -499,6 +507,7 @@ export class PickPath {
     host = "",
     cfOnly = false,
     exclude: Set<string> | null = null,
+    gate: BudgetedIO,
   ): Promise<string> {
     const raw = String(env.proxyip || "").trim();
     if (!raw) return "";
@@ -507,7 +516,7 @@ export class PickPath {
       if (st) st.node = raw;
       return raw;
     }
-    await ensureReady(env);
+    await ensureReady(env, gate);
     // 站点偏好：判定层说「这条中继能过这个站」时才用它，优先于画像与抽样
     if (host) {
       const hit = this.paths.byPrefer(host, m, cfOnly, exclude);
@@ -547,5 +556,3 @@ export class PickPath {
     return first;
   }
 }
-
-

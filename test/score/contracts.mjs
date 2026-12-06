@@ -183,7 +183,8 @@ export async function case099({ mkDO, eq, ok, storeSrc }) {
 export async function case103({ fs, ok }) {
   const dsrc = fs.readFileSync("src/proxy/dialer.ts", "utf8");
   // 7.343：取候选与「拨一次」拆成两个方法，判据指向各自所在的位置
-  ok("拨号器把已试过的键传给选择器", dsrc.includes("SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried)"));
+  // 7.5xx 起选择器还要收请求级额度闸门：冷启动起搏的探活要跟数据面共用同一套 connect 名额
+  ok("拨号器把已试过的键与额度闸门传给选择器", dsrc.includes("SEL.current(o.env, o.mode, o.conn, o.host, cfHost, tried, o.budget)"));
   ok("钉住的 ?rx= 只试一次（诊断语义：我就要这一条）", dsrc.includes("const maxTries = o.conn.forceRelayIp ? 1 : 2;"));
   ok("同一条不会试第二次", dsrc.includes("if (tried.has(key)) return") && dsrc.includes('cand.why === "dup"'));
 }
@@ -3956,7 +3957,7 @@ ok("pickpath 不再导出模块级实例，组件由 PickPath 持有", !pickSrc.
 
   // 编排仍然只做编排：抽样与画像调用只在画像那一段里
   ok("pick 四行内委托给持有的画像组件", /pick\([^)]*\)[^{]*\{[^}]*return this\.site\.pick\(/.test(pickSrc));
-  ok("编排走 ensureReady 而不是自己拉池子", pickSrc.includes("await ensureReady(env);"));
+  ok("编排走 ensureReady 而不是自己拉池子", pickSrc.includes("await ensureReady(env, gate);"));
   ok("池子等待有上限", pickSrc.includes("700"));
   ok("起搏不 await", !pickSrc.includes("await seedAlive("));
 

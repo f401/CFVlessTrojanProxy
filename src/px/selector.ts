@@ -104,6 +104,7 @@ export class Selector {
    * @param {boolean} cfOnly 目标是否 CF 托管（是则跳过 CF 边缘中继）
    * @param {Set<string>|null} exclude 已经试过的 `host:port`（拨号重试要找「下一条」，
    *   不能把刚失败的同一条再挑回来 —— 这条链路的返回值在确定性路径下是每次都一样的）
+   * @param gate 本次请求的额度闸门（冷启动起搏的探活从这里取号，别借后台的无限制额度）
    * @returns {string} `host:port`，没有可选候选时返回空串
    */
   async current(
@@ -113,9 +114,10 @@ export class Selector {
     host = "",
     cfOnly = false,
     exclude: Set<string> | null = null,
+    gate: BudgetedIO,
   ) {
     // 实现见 PickPath.current：这个类只做委托。
-    return this.picker.current(env, mode, st, host, cfOnly, exclude);
+    return this.picker.current(env, mode, st, host, cfOnly, exclude, gate);
   }
 
   /** cron 扫描收尾：重算两个模式的游标，再做定时轮换 */

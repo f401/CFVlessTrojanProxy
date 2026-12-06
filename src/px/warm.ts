@@ -7,6 +7,8 @@ import { isCfIp } from "../core/net";
 import { NodeStatsTable } from "../nodes/score";
 import { chunks, probeProxy } from "./probe";
 import { bumpProbeBad, COOLDOWN, ensurePool, noteProbe } from "./pool";
+import type { BudgetedIO } from "../core/budgeted-io";
+import { isBudgetExhausted } from "../core/budget-ledger";
 
 /** 冷启动起搏的节流时钟：7.369 起从 AppState 下放，只有本模块读写 */
 export class WarmPacer {
@@ -22,10 +24,12 @@ export const WARM = new WarmPacer();
  *       没有它，新机房（或被回收过的 isolate）要等 30 分钟一轮的 cron 才有中继可用，
  *       而这段时间里对 CF 托管站点的每个请求都只能直连（实测必 403）。
  * @param env 环境绑定
+ * @param gate 本次请求的额度闸门：起搏探活是真实 `connect()`，必须走账本，
+ *   否则冷启动那 4 条会把免费计划的 6 个名额悄悄借给后台、和同一请求的数据面抢
  * @param n 本轮最多探几个（默认 `SC.PROBE_CONC`=4，给数据面留 2 条 connect 余量；6 是平台硬上限）
  * @returns 本次探活成功并写进 `NODE_MEMORY.alive` 的条数
  */
-export async function seedAlive(env: Env, n = SC.PROBE_CONC): Promise<number> {
+export async function seedAlive(env: Env, gate: BudgetedIO, n = SC.PROBE_CONC): Promise<number> {
   const pool = await ensurePool(env);
   if (!pool.length || NODE_MEMORY.alive.size) return 0;
   const now = Date.now();
@@ -37,7 +41,14 @@ export async function seedAlive(env: Env, n = SC.PROBE_CONC): Promise<number> {
   const pick = (nonCf.length ? nonCf : cand).slice(0, Math.max(1, n));
   let got = 0;
   for (const seg of chunks(pick, SC.PROBE_CONC)) {
-    const part = await Promise.all(seg.map((c) => probeProxy(c.h, c.p).catch(() => null)));
+    // 额度耗尽时这里不 return null 而是让它上抛：调用方（ensureReady）据此记 warmBudget，
+    // 而不是把「没名额」当成「这几条中继探不通」（那会给健康中继记探活失败）。
+    const part = await Promise.all(
+      seg.map((c) => probeProxy(c.h, c.p, gate).catch((e) => {
+        if (isBudgetExhausted(e)) throw e;
+        return null;
+      })),
+    );
     for (let j = 0; j < seg.length; j++) {
       const x = part[j];
       noteProbe(x);
