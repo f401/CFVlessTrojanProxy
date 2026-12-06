@@ -17,6 +17,7 @@ import { ScanHouse } from "../px/scan";
 import { SOCKS } from "../px/selector";
 import { geoLabel, probeSni } from "../px/probe";
 import { html } from "../edge/respond";
+import { adminOnly } from "../edge/auth";
 import { splitRelay, relayIpOf } from "../core/relay-addr";
 import { CONNECT_MS } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
@@ -388,6 +389,10 @@ export class RegionsView {
     const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
     // 面板走这条：分段取回紧凑数组，客户端自己分组/筛选/渲染（一次给 1600 行实测被 1102 杀掉，见下）
     if (this.c.url.searchParams.get("geocc") === "1") {
+      // 16 次子请求 + 一次全池 KV 提交：不是普通用户点一下面板该付的代价
+      // （注释与文档都写「管理员触发」，早期却只校验了 UUID —— 任何用户都能刷这个端点）
+      const deny = await adminOnly(this.c);
+      if (deny) return deny;
       // 一次性补国家码：管理员触发，16 次子请求；补完面板立刻能按国家分组
       const house = new ScanHouse();
       let filled = 0;

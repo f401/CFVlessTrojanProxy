@@ -4409,6 +4409,12 @@ ok("[464] 零字节流由 DebugStream 持有", dbg464.includes("export class Deb
 const nets464 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
 ok("[464] 网络探测层不再出现 zeros", !nets464.includes("zeros"), "两个端点混在一起时，?zeros 会抢在 ?burn 前面命中");
 
+// [465] ?geocc=1 是 16 次子请求 + 全池 KV 提交：必须过 adminOnly，不能只靠 UUID 校验
+const rp465 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const geocc465 = rp465.slice(rp465.indexOf('searchParams.get("geocc")'));
+ok("[465] geocc 分支带管理员门禁", geocc465.slice(0, 400).includes("adminOnly(this.c)"), "任何合法 UUID 用户都能刷 16 次子请求端点");
+ok("[465] 批注与实现一致", !rp465.includes("管理员触发，16 次子请求；补完面板立刻能按国家分组\n") || geocc465.slice(0, 400).includes("deny"), "");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
