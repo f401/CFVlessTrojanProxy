@@ -269,16 +269,19 @@ export function parseProxyIp(raw: string) {
  * 三级拨号：原样连接 → sslip.io 编码 → NAT64，任一成功即返回。
  * @param {string} host 目标主机
  * @param {number} port 目标端口
+ * @param {BudgetedIO} quota 额度闸门（`connect()` 与 DoH 都从这里取号）
+ * @param {boolean} v4Done 调用方**已经**对同一批 A 记录拨过一次（CF 托管目标的 IPv4 优先路径）：
+ *   此时跳过本函数开头的 `dial4`，否则同一批地址会被连两遍，白吃 2~3 个并发 `connect()` 名额
  * @returns {Promise<Socket>} 已建立的连接
  */
-export async function dial(host: string, port: number, quota: BudgetedIO) {
+export async function dial(host: string, port: number, quota: BudgetedIO, v4Done = false) {
   let lastErr = null;
 
   // IPv4 优先（仅 443）：connect({ hostname }) 走 A 还是 AAAA 由运行时决定，而 CF 边缘对「来自 CF
   // 网络的 IPv6 连接」会直接回纯文本 403 `IPv6`（x.com 这类 CF 托管站必撞）。先取 A 记录连字面量，
   // 等于把出口钉在 IPv4；DoH 拿不到结果时照旧走下面的三级，不会卡住主路径。
   // 只对 443 生效：明文 80 没有这个问题，而 DoH 会多一次子请求。
-  if (port === 443 && !isV6Literal(host)) {
+  if (!v4Done && port === 443 && !isV6Literal(host)) {
     const s4 = await dial4(host, port, quota, 1500);
     if (s4) return s4;
   }

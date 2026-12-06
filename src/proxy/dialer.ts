@@ -338,7 +338,9 @@ export class Dialer {
         logErr(`ipv4 first ${host}`, host);
       }
     }
-    if (!sock) sock = await this.guarded(dial(host, port, o.budget), host);
+    // `cfHost` 时上面刚拨过 `dial4`：把「A 记录已试过」告诉 `dial`，否则它开头还会对同一批
+    // 地址再拨一次（最坏多 3 个 `connect()`，而免费计划全局只有 6 个并发名额）。
+    if (!sock) sock = await this.guarded(dial(host, port, o.budget, cfHost), host);
     return sock;
   }
 

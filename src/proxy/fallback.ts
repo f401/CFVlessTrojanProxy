@@ -153,7 +153,7 @@ async function openAlt(
   const [host, port] = splitRelay(alt, 443);
   try {
     const sock = await SOCKET_DIALER.open(host, port, budget);
-    st.node = alt;
+    stamp(st, { node: alt });
     stamp(st, { via: "node" });
     st.pxTries = (st.pxTries || 1) + 1;
     // 把「原来那一条」一起写进日志：7.454 线上出现过「补救链又拨回刚失败的那条」的现象，
@@ -255,7 +255,7 @@ export class SessionRouter {
     try {
       const sock = await socks5Open(o.budget, { host: ph, port: pp }, { host, port });
       cnt("s5Dial");
-      o.conn.node = key;
+      stamp(o.conn, { node: key });
       stamp(o.conn, { via: "node" });
       o.conn.retried = true;
       logErr(`socks5 -> ${key}`, host);
@@ -408,7 +408,7 @@ export class SessionRouter {
     st.pxTries = 1;
     try {
       // 纵深防御：种子池来自外部名单，进 connect 之前再验一次地址
-      st.node = px0.host + ":" + px0.port;
+      stamp(st, { node: px0.host + ":" + px0.port });
       if (checkTarget(px0.host, px0.port)) throw new Error("proxyip 被策略禁止");
       // connect() 自己没有超时，挂死会让客户端一直等；超时之后迟到成功的 socket 也必须关掉，
       // 否则白占免费计划的并发 connect 名额（与 Dialer / Attacher / Region 同一口径）

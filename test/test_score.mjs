@@ -5040,5 +5040,22 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   const cron486 = fs.readFileSync("src/routes/cron.ts", "utf8");
   ok("[486] 快照读取交给下游分辨缺失与失败", cron486.includes("this.plan.snap, snap ?? undefined)"), "null 同时表示「还没有」与「读失败」时，首份快照永远建不出来");
 }
+/* [487] 第 42 轮：CF 目标不再对同一批 A 记录拨两遍；conn.node 与 via/cf 一样只经 stamp() 写 */
+{
+  const dialSrc487 = fs.readFileSync("src/proxy/dial.ts", "utf8");
+  const dialerSrc487 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
+  ok("[487] dial 有 v4Done 形参", dialSrc487.includes("export async function dial(host: string, port: number, quota: BudgetedIO, v4Done = false)"), "没有这个开关，CF 目标的 IPv4 会被拨两遍");
+  ok("[487] v4Done 跳过重复的 dial4", dialSrc487.includes("if (!v4Done && port === 443"), "同一批 A 记录连两次白吃 2~3 个并发 connect 名额");
+  ok("[487] 直连兜底把 cfHost 传下去", dialerSrc487.includes("dial(host, port, o.budget, cfHost)"), "dialer 已拨过 dial4 却没告诉 dial，开关等于没有");
+
+  // D358：proxy 层不许直接写 conn.node（与 via/cf 同一个盖章点）
+  const region487 = fs.readFileSync("src/proxy/region.ts", "utf8");
+  const fallback487 = fs.readFileSync("src/proxy/fallback.ts", "utf8");
+  const arch487 = fs.readFileSync("tools/check-arch.js", "utf8");
+  eq("[487] region 不再直写 node", region487.split(/\.node\s*=(?!=)/g).length - 1, 0);
+  eq("[487] fallback 不再直写 node", fallback487.split(/\.node\s*=(?!=)/g).length - 1, 0);
+  ok("[487] stamp 承担 node 写入", region487.includes("stamp(conn, { node:") && fallback487.includes("stamp(st, { node:"), "散落的写入点正是上次漏写 cf 的根因");
+  ok("[487] 门禁覆盖 node 字段", arch487.includes("const nodeWrite = src.match(/\\.node\\s*=(?!=)/m)"), "没有门禁时新的直写点会悄悄回来");
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

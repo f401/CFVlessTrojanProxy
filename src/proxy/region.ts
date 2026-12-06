@@ -40,7 +40,7 @@ export class RegionPicker {
       onFail(`地区 ${region} 暂无可用节点`);
       return null;
     }
-    conn.node = p.h + ":" + p.p;
+    stamp(conn, { node: p.h + ":" + p.p });
     if (checkTarget(p.h, p.p)) {
       onFail(`地区 ${region} 节点地址被策略禁止`);
       return null;
@@ -64,7 +64,7 @@ export class RegionPicker {
       failed = conn.node;
       const alt = await SEL.region(env, region, mode, conn.node);
       if (alt && !checkTarget(alt.h, alt.p)) {
-        conn.node = alt.h + ":" + alt.p;
+        stamp(conn, { node: alt.h + ":" + alt.p });
         try {
           const sock2 = await SOCKET_DIALER.open(alt.h, alt.p, o.budget);
           stamp(conn, { via: "node" });
@@ -112,7 +112,7 @@ export class RegionPicker {
       onFail(`节点 ${node} 被封禁或地址不允许`);
       return null;
     }
-    conn.node = k;
+    stamp(conn, { node: k });
     try {
       const sock = await SOCKET_DIALER.open(host, port, budget);
       stamp(conn, { via: "node" });

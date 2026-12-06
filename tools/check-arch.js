@@ -57,6 +57,12 @@ for (const f of files) {
     if (stamped) problems.push(`${rel}: 通道字段 ${stamped[0].trim()} 只能经 channel.ts 的 stamp() 写`);
   }
 
+  // 连接字段 `conn.node` 也只能经 stamp() 写：px 层的 `PickState.node` 是选路游标（src/px/），不在此列。
+  if (rel.startsWith(path.join("src", "proxy")) && rel !== path.join("src", "proxy", "channel.ts")) {
+    const nodeWrite = src.match(/\.node\s*=(?!=)/m);
+    if (nodeWrite) problems.push(`${rel}: 连接字段 ${nodeWrite[0].trim()} 只能经 channel.ts 的 stamp() 写`);
+  }
+
   // 通道盖章单点：`conn.via` / `conn.cf` 只能由 src/proxy/channel.ts 的 stamp() 写。
   // 为什么做成门禁：钉节点分支漏写一次 cf，出口族学习就静默失效一整个版本，且没有测试会变红。
   const stampRel = path.join("src", "proxy", "channel.ts");

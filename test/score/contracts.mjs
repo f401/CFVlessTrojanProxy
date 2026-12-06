@@ -1325,7 +1325,7 @@ export async function case144({ W, ok, fs }) {
   ok(
     "直连两个分支都走 guarded 上限",
     dialerSrc.includes("await this.guarded(dial4(host, port, o.budget), host)") &&
-      dialerSrc.includes("await this.guarded(dial(host, port, o.budget), host)"),
+      dialerSrc.includes("await this.guarded(dial(host, port, o.budget, cfHost), host)"),
   );
   ok(
     "不再有裸的直连拨号",
@@ -4655,7 +4655,7 @@ export async function case233({ fs, ok, eq, W }) {
   );
   ok(
     "[322] 直连段先按 A 记录再退普通拨号，且不碰候选池",
-    dir322.includes("dial4(host, port, o.budget)") && dir322.includes("dial(host, port, o.budget)") && !dir322.includes("SEL.current("),
+    dir322.includes("dial4(host, port, o.budget)") && dir322.includes("dial(host, port, o.budget, cfHost)") && !dir322.includes("SEL.current("),
     "direct",
   );
   ok(
