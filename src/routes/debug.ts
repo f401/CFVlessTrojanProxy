@@ -264,31 +264,6 @@ export class DebugMeterProbes {
    * @returns {Promise<Response | null>} 命中参数时返回响应；六个参数都没有时返回 `null`，交给调用方的其余分支
    */
   async run(c: RouteCtx & { id: string }, url: URL, id: string): Promise<Response | null> {
-    // 取证端点（?zeros=<MB>）：不经 WS 隧道、不做任何记账，直接把 N MB 零字节流回去。
-    // 用途：区分「任何 Worker 的流式响应都会在 30–50 s 被平台切断」与「只有我们的 WS 数据面会被切」。
-    const zerosMb = Number(url.searchParams.get("zeros") || 0);
-    if (zerosMb > 0) {
-      const deny = await adminOnly(c);
-      if (deny) return deny;
-      const total = Math.min(zerosMb, 600) * 1048576;
-      const chunk = new Uint8Array(65536);
-      let sent = 0;
-      const body = new ReadableStream({
-        // 每块 64 KB，纯零填充：没有 DO 调用、没有记账，每消息开销接近 0
-        pull(ctl) {
-          if (sent >= total) {
-            ctl.close();
-            return;
-          }
-          const left = total - sent;
-          ctl.enqueue(left >= chunk.length ? chunk : chunk.subarray(0, left));
-          sent += left >= chunk.length ? chunk.length : left;
-        },
-      });
-      return new Response(body, {
-        headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
-      });
-    }
     const spec = this.specs.find((s) => url.searchParams.get(s.param) !== null);
     // 不是这六个参数中的任何一个：让 `debug()` 继续往下走它自己的分支
     if (!spec) return null;
@@ -323,6 +298,47 @@ export class DebugMeterProbes {
 // ---- 组合根：四个组件由同一处持有 ----
 
 /**
+ * 零字节取证流：判断「平台的切断」是不是只针对 WS 数据面。
+ *
+ * 为什么单独一个类：它不碰 METER、不拨号、不记账，只是把 N MB 零字节顺着一条普通 HTTP
+ * 响应写出去。放在计量探测类里会让「六个 DO 端点」的规格表多出一个不属于它的分支。
+ */
+export class DebugStream {
+  /**
+   * 直接回 N MB 零字节（上限 600 MB）。
+   * @param c 路由上下文（必须带管理密钥）
+   * @param url 请求 URL（`?zeros=<MB>`）
+   * @returns 命中时返回流式响应；没有 `?zeros=` 时返回 `null`，交给下一个分支
+   */
+  async zeros(c: DebugCtx, url: URL): Promise<Response | null> {
+    const zerosMb = Number(url.searchParams.get("zeros") || 0);
+    // 没带参数或带了个非数字：这不是它的分支，交回编排层
+    if (!(zerosMb > 0)) return null;
+    const deny = await adminOnly(c);
+    if (deny) return deny;
+    // 600 MB 封顶：再大也只是重复验证同一件事，却会占满一条边缘连接
+    const total = Math.min(zerosMb, 600) * 1048576;
+    const chunk = new Uint8Array(65536);
+    let sent = 0;
+    const body = new ReadableStream({
+      // 每块 64 KB，纯零填充：没有 DO 调用、没有记账，每消息开销接近 0
+      pull(ctl) {
+        if (sent >= total) {
+          ctl.close();
+          return;
+        }
+        const left = total - sent;
+        ctl.enqueue(left >= chunk.length ? chunk : chunk.subarray(0, left));
+        sent += left >= chunk.length ? chunk.length : left;
+      },
+    });
+    return new Response(body, {
+      headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
+    });
+  }
+}
+
+/**
  * 功能：调试路由四个组件的持有者 —— 读表、测网、写操作、计量探测。
  *
  * 为什么收成一个：四个组件各自 `export const` 时，调用方要记四个名字、四份 import，
@@ -330,6 +346,9 @@ export class DebugMeterProbes {
  * 在一个地方就能读完（也正是判断「这个参数会不会真的拨号」的入口）。
  */
 export class DebugSuite {
+
+  /** 零字节取证流（不占 `connect()` 名额、不记账、不碰 METER） */
+  readonly stream = new DebugStream();
   /** 只读表：判定、事实层、健康度、连接记录（读模型在 `route/debug-rows.ts`） */
   readonly tables = new DebugTables();
   /** 会对外拨号的测量：出口测速、站点诊断、原始探活、明文 HTTP、判定批 */
@@ -396,6 +415,7 @@ function debugSteps(): DebugStep[] {
     // 2) 会对外拨号的测量（bench 与 diag 都要花真流量）
     (x) => DEBUG.nets.bench(x.url),
     (x) => DEBUG.nets.diag(x, x.url),
+    (x) => DEBUG.stream.zeros(x, x.url),
     (x) => DEBUG.nets.rawProbe(x.url),
     // 3) 会改状态的写操作（都先过 `adminOnly`）
     (x) => DEBUG.actions.refill(x, x.url),

@@ -4403,6 +4403,12 @@ const nets463 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
 ok("[463] 出口测速调用 fetchSample", nets463.includes("fetchSample(BudgetedIO.forDebug()"), "测速要经额度对象记账");
 ok("[463] 出口测速不再自己解响应流", !nets463.includes("getReader()"), "解流逻辑应收在 src/core/transport.ts");
 
+// [464] 零字节取证流属于「路由证据层」：它碰不到 METER、也不该被塞回计量探测的规格表
+const dbg464 = fs.readFileSync("src/routes/debug.ts", "utf8");
+ok("[464] 零字节流由 DebugStream 持有", dbg464.includes("export class DebugStream") && dbg464.includes("DEBUG.stream.zeros(x, x.url)"), "");
+const nets464 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+ok("[464] 网络探测层不再出现 zeros", !nets464.includes("zeros"), "两个端点混在一起时，?zeros 会抢在 ?burn 前面命中");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
