@@ -226,7 +226,7 @@ export async function case223({ fs, ok, eq, W }) {
   ok(`[${g}] 源健康度自己回答「补货是不是一直失败」`,
     probeSrc312.includes("  stat(now = Date.now()): { bad: number; retryAt: number } {"));
   ok(`[${g}] stat 不数已到期的条目（到期即视为健康源重试）`,
-    probeSrc312.includes("if (!v.until || v.until <= now) continue;"));
+    probeSrc312.includes("if (!v.until || v.until <= now || v.n < 2) continue;"));
   ok(`[${g}] /health 走单例方法而不是模块函数`,
     healthSrc312.includes("src: SOURCES.stat(),") && !healthSrc312.includes("srcStat("));
 

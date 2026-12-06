@@ -209,8 +209,15 @@ export class SeedStore {
     // 全局候选名单：任何一次落盘都用当前名单刷新。只带 k/h/p/cc，
     // 让还没跑过 cron 的机房也能拿到节点，而不是干等 30 分钟。
     if (nodes.length) {
+      // cron 里没有 cf、ISOLATE.colo 为空 ⇒ coloKey() 退化成 BUCKET_DEF，
+      // 这一行覆盖的就是上面刚写过 lastSwitch 的那个键。不继承等于把切换时间抹掉，
+      // Rotation.sched() 读到的 lastSwitch 永远不存在 ⇒ 定时轮换一次也不会发生。
+      const prev = byColo[BUCKET_DEF];
       byColo[BUCKET_DEF] = {
         ts: Date.now(),
+        lastSwitch:
+          (prev && prev.lastSwitch) ||
+          Math.max(SELECTION_MEMORY.switchedAt.lat || 0, SELECTION_MEMORY.switchedAt.tput || 0),
         nodes: nodes.map((n) => ({ k: n.k, h: n.h, p: n.p, cc: n.cc || "" })),
       };
     }

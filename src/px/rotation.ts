@@ -80,8 +80,10 @@ export class Rotation {
    * @returns {void}
    */
   sched(env: Env) {
-    const h = env.pxSchedH === undefined ? 6 : Number(env.pxSchedH) || 0;
-    if (!(h > 0)) return;
+    // 非法值回落到默认 6 小时，而不是静默停用：`dwellOf` 对同类坏输入也是回落默认值，
+    // 两处口径必须一致，否则配错一个字母就再也看不到定时轮换。
+    const raw = Number(env.pxSchedH);
+    const h = Number.isFinite(raw) && raw > 0 ? raw : 6;
     const seedBucket = (SEED_STORE.document.byColo || {})[ISOLATE.colo || "*"] || {};
     const last = Math.max(SELECTION_MEMORY.switchedAt.lat || 0, SELECTION_MEMORY.switchedAt.tput || 0, seedBucket.lastSwitch || 0);
     // 冷启动（还没有任何切换记录）不要轮换：否则第一条 cron 会把刚选出的第 1 名

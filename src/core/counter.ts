@@ -45,6 +45,7 @@ export class Counter {
   "admStatsSkip",
     "snapSkip",
     "srcSkip",
+    "refillBudget",
     "pendSkip",
     "egSent",
     "pinDirect",

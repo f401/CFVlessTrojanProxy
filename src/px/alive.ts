@@ -183,7 +183,7 @@ export class AliveBoard {
   }
 
   /**
-   * 功能：把「被重罚」的节点移出存活表 —— 只裁连续失败到冷却 1 小时以上的。
+   * 功能：把「被重罚」的节点移出存活表 —— 只裁冷却剩余超过 30 分钟的。
    *
    * 以前只要 `isBlack` 就删，一次 1 分钟的小冷却也会把好节点踢出池子，
    * 要等下一轮扫描（最长 8 小时）才回来。两个游标永远保留。
@@ -341,7 +341,12 @@ export async function hotNote(env: Env, ip: string): Promise<boolean> {
   if (!host) return false;
   // 读失败就当空清单：这一条证据还是要写下去，否则下次冷启动依旧没有候选
   const old = await hotLoad(env).catch(() => [] as string[]);
-  if (old.includes(host)) return true;
+  if (old.includes(host)) {
+    // 命中也要刷新 `at`：这条中继刚又被 ≥64 KB 真实流量证明了一次。
+    // 不续期的话 HOT_TTL_MS 到期会把仍在服役的中继从冷启动候选里剔掉。
+    await kvSet(env, HOT_KEY, { at: Date.now(), ips: old });
+    return true;
+  }
   // 新证据放最前面：`hotLoad` 只取前 `HOT_MAX` 条，最近的才最可能还活着
   const ips = [host, ...old].slice(0, HOT_MAX);
   await kvSet(env, HOT_KEY, { at: Date.now(), ips });

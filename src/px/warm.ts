@@ -22,14 +22,14 @@ export const WARM = new WarmPacer();
  *       没有它，新机房（或被回收过的 isolate）要等 30 分钟一轮的 cron 才有中继可用，
  *       而这段时间里对 CF 托管站点的每个请求都只能直连（实测必 403）。
  * @param env 环境绑定
- * @param n 本轮最多探几个（默认 6，等于免费计划的并发上限）
+ * @param n 本轮最多探几个（默认 `SC.PROBE_CONC`=4，给数据面留 2 条 connect 余量；6 是平台硬上限）
  * @returns 本次探活成功并写进 `NODE_MEMORY.alive` 的条数
  */
 export async function seedAlive(env: Env, n = SC.PROBE_CONC): Promise<number> {
   const pool = await ensurePool(env);
   if (!pool.length || NODE_MEMORY.alive.size) return 0;
   const now = Date.now();
-  // 节流 5 分钟：冷启动只该付一次代价，不能让每个冷请求都烧 6 条连接。
+  // 节流 5 分钟：冷启动只该付一次代价，不能让每个冷请求都烧掉一轮起搏的 connect 名额。
   if (now - (WARM.lastProbeAt || 0) < 300000) return 0;
   const cand = pool.filter((c) => !COOLDOWN.skip(c.h + ":" + c.p));
   // 非 CF 网段优先：CF 边缘地址做中继时对 CF 托管站点是 CF→CF，改判不了地址族。

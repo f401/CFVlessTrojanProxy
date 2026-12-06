@@ -4518,5 +4518,27 @@ eq("[469] 地区分支三处建连失败都识别额度耗尽", (rg469.match(/is
 ok("[469] 额度耗尽不计节点冷却", rg469.includes('cnt("regionBudget")') && rg469.includes('onFail("建连额度不足")'), "把好节点罚进冷却后，下一次请求也救不回来");
 const cs469 = fs.readFileSync("src/proxy/conn-settle.ts", "utf8");
 ok("[469] 结算侧热清单有 hotNoted 守卫", cs469.includes("if (!v.hotNoted && v.node") && cs469.includes("hotNoted: boolean"), "同一条连接写两次 KV，cnt(hotNote) 会翻倍");
+// [470] 第 24 轮：定时轮换的切换时间不再被全局名单覆盖 / 复测不拉黑 / 额度耗尽不算源坏 /
+// 源健康判据与 cooling 同口径 / 热清单命中也续期
+const seed470 = fs.readFileSync("src/px/seed.ts", "utf8");
+ok("[470] 全局名单继承 lastSwitch", seed470.includes("const prev = byColo[BUCKET_DEF];") && seed470.includes("(prev && prev.lastSwitch) ||"), "cron 里 coloKey() 就是 \"*\"，覆盖后定时轮换永远读不到切换时间");
+const rot470 = fs.readFileSync("src/px/rotation.ts", "utf8");
+ok("[470] pxSchedH 非法值回落 6 小时", rot470.includes("Number.isFinite(raw) && raw > 0 ? raw : 6"), "配一个字母就静默停用，与 dwellOf 的容错口径不一致");
+const scan470 = fs.readFileSync("src/px/scan.ts", "utf8");
+ok("[470] 非头部的复测不参与拉黑", scan470.includes("await this.probeInto(rest, false);") && scan470.includes("await this.probeInto(this.keys(), true);"), "抖动两次就把稀缺的中继黑 10 分钟");
+const probe470 = fs.readFileSync("src/px/probe.ts", "utf8");
+ok("[470] 抓源的额度耗尽不算源失败", probe470.includes('cnt("refillBudget")') && probe470.includes("break;"), "一轮额度用尽会把 6 个源全部记成坏源");
+const alive470 = fs.readFileSync("src/px/alive.ts", "utf8");
+ok("[470] 热清单命中时也续期", alive470.includes("await kvSet(env, HOT_KEY, { at: Date.now(), ips: old });"), "6 小时到期会把仍在服役的中继从冷启动候选里剔掉");
+const srcStat470 = "https://u470.example/pool";
+const badBefore470 = W.SOURCES.stat().bad;
+W.SOURCES.note(srcStat470, false);
+eq("[470] 失败一次的源不算冷却中", W.SOURCES.cooling(srcStat470), false);
+eq("[470] 失败一次不计入坏源数", W.SOURCES.stat().bad, badBefore470);
+W.SOURCES.note(srcStat470, false);
+eq("[470] 连续两次失败才进冷却", W.SOURCES.cooling(srcStat470), true);
+eq("[470] 连续两次失败才计入坏源数", W.SOURCES.stat().bad, badBefore470 + 1);
+W.SOURCES.note(srcStat470, true);
+eq("[470] 成功一次立刻清空计数", W.SOURCES.cooling(srcStat470), false);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

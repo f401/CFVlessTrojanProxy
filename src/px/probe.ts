@@ -145,7 +145,8 @@ export class SourceHealth {
     let retryAt = 0;
     for (const v of this.bad.values()) {
       // 已到期的条目不参与统计：它下一轮就会被 rank() 当作健康源重新尝试
-      if (!v.until || v.until <= now) continue;
+      // 判据与 cooling() 同口径（n>=2）：只判 until 会把「失败一次」也算成坏源，/health 虚高
+      if (!v.until || v.until <= now || v.n < 2) continue;
       bad += 1;
       if (!retryAt || v.until < retryAt) retryAt = v.until;
     }
@@ -199,9 +200,8 @@ export async function refillPool(
 ): Promise<PoolRefill> {
   const seen = new Map<string, PoolEntry>();
   const sources: Record<string, { lines: number; ok: number; skip?: boolean }> = Object.create(null);
-  // 冷却中的源在「已经抓到足够条目」时直接跳过：rank 只决定先抓谁，
-  // 全部照抓的话冷却等于没做（每轮仍然白烧 5 个子请求）。keep 是当前池子大小，
-  // 跳过之后新池子不能比它小太多，否则 commitPool 的缩水守卫会拒掉整轮刷新。
+  // 冷却中的源在「已经抓到足够条目」时直接跳过：否则一轮仍然白烧 5 个子请求、冷却等于没做。
+  // keep 是当前池子大小：跳过之后新池子不能比它小太多，否则 commitPool 的缩水守卫会拒掉整轮。
   const enough = Math.max(POOL_ENOUGH, Math.ceil(keep * 0.75));
   for (const src of SOURCES.rank(env)) {
     if (seen.size >= enough && SOURCES.cooling(src)) {
@@ -233,6 +233,8 @@ export async function refillPool(
         }
       }
     } catch (e) {
+      // 额度用尽不算源坏：记成失败会让 6 个源两轮内全进冷却，此后 refill 跳过它们、池子静默停更
+      if (isBudgetExhausted(e)) { cnt("refillBudget"); break; }
       lines = -1;
     }
     sources[src] = { lines, ok: seen.size - before };

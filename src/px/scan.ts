@@ -249,7 +249,9 @@ export class ScanAlive {
     const start = allRest.length ? POOL_MEMORY.cursor % allRest.length : 0;
     // 从游标处环形切 12 条：这个数字要和一轮的 connect 预算（PROBE_CONC × 段数）配得上
     const rest = [...allRest.slice(start), ...allRest.slice(0, start)].slice(0, 12);
-    await this.probeInto(rest, true);
+    // 这里必须传 false：本方法只刷新延迟，不参与拉黑（抖两次就把存活项黑 10 分钟，
+    // 而中继本来就稀缺、alive 常年个位数）。头部 4 名的复测仍然记账，见 recheckHead。
+    await this.probeInto(rest, false);
   }
 
   /**
