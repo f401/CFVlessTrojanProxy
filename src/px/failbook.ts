@@ -6,7 +6,7 @@ import { SELECTION_MEMORY } from "./selection-memory";
 import { SC } from "../core/const";
 import { logErr } from "../nodes/metrics";
 import { pxPolicy } from "./probe";
-import { freezeNode, isBlack, isFrozen, NodeStatsTable, CANDS } from "../nodes/score";
+import { freezeNode, isBlack, isFrozen, NodeStatsTable } from "../nodes/score";
 import type { Rotation } from "./rotation";
 
 /**
@@ -47,6 +47,14 @@ export class FailBook {
     const m = mode === "lat" ? "lat" : "tput";
     const prev = SELECTION_MEMORY.previous[m];
     const now = Date.now();
+    // 回滚只对「刚被提拔上来的那个节点」成立：`current[m]` 是轮换/重排写下的游标，
+    // `switchedAt[m]` 是它上任的时刻。上任不到 ROLL_WIN 就失败 ⇒ 退回上一个仍然健康的节点。
+    //
+    // 这里刻意不再做「谁失败就把游标重排到 best」：真实路由是单层抽样（`pickpath` 的
+    // ①②③）决定的，游标只在 ④⑤ 兜底时才被拨到。以前那条分支会把 `previous[m]` 写成
+    // **刚失败的这个节点**，于是下一个节点再失败时「回滚」恰好退回到一个已经失败的地址，
+    // 还把新节点冻结 —— 判据挂在游标上、后果落在抽样上，两边问的不是同一个问题。
+    // 游标本身坏死由 `Rotation.maybeSwitch` 在失败计数到阈值时统一处理。
     if (
       k === SELECTION_MEMORY.current[m] &&
       prev &&
@@ -60,18 +68,6 @@ export class FailBook {
       SELECTION_MEMORY.switchedAt[m] = now;
       freezeNode(k);
       logErr(`rollback(${m}) ${k} -> ${prev}`, "60s");
-      return;
-    }
-    // 回滚不成（prev 已坏 / 超出 ROLL_WIN）就重排第一：bestFor 会跳过黑名单与冻结，
-    // 失败的节点交给 nsFail 的退避阶梯，不是在这里硬判死
-    if (k === SELECTION_MEMORY.current[m]) {
-      const b = CANDS.best(m);
-      if (b && b !== k) {
-        SELECTION_MEMORY.previous[m] = k;
-        SELECTION_MEMORY.current[m] = b;
-        SELECTION_MEMORY.switchedAt[m] = now;
-        logErr(`fail-switch(${m}) ${k} -> ${b}`, "");
-      }
     }
   }
 

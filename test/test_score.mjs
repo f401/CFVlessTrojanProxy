@@ -4559,5 +4559,47 @@ eq("[471] 消失的条目不再占位", socks471.snap().n, 1);
 ok("[471] 公共代理池不再暴露 pick（无生产调用者）", typeof W.SOCKS.pick === "undefined");
 ok("[471] 验证从游标处环形切", selSrc471.includes("this.verifyAt % all.length"));
 
+// ---- [472] 失败记账的判据必须落在「真实拨的节点」上，不能顺手改游标 ----
+// 旧实现：谁失败就把游标重排到 best，并把 previous 写成刚失败的那个节点 ——
+// 下一个节点再失败时「回滚」恰好退回一个已经失败的地址，还把新节点冻结。
+const mk472 = (k) => {
+  const i = k.lastIndexOf(":");
+  W.NODE_MEMORY.alive.set(k, { h: k.slice(0, i), p: Number(k.slice(i + 1)) || 443, cc: "", ms: 100 });
+};
+const alive472 = new Map(W.NODE_MEMORY.alive);
+mk472("a472.test:443");
+mk472("b472.test:443");
+mk472("c472.test:443");
+W.SELECTION_MEMORY.current.tput = "a472.test:443";
+W.SELECTION_MEMORY.previous.tput = "";
+W.SELECTION_MEMORY.failCount = 0;
+// ① 失败的不是游标节点（抽样拨的）⇒ 游标与 previous 都不许动
+await W.SEL.bumpFail({}, "tput", "b472.test:443", false);
+eq("[472] 抽样节点失败不改游标", W.SELECTION_MEMORY.current.tput, "a472.test:443");
+eq("[472] 抽样节点失败不写 previous", W.SELECTION_MEMORY.previous.tput, "");
+// ② 失败的就是游标节点、但没有可回滚的上一个 ⇒ 只记失败，不重排到 best
+//    （旧实现会在此把 previous 写成这个刚失败的节点，为下一次「回滚到坏节点」埋雷）
+W.SELECTION_MEMORY.failCount = 0;
+await W.SEL.bumpFail({}, "tput", "a472.test:443", false);
+eq("[472] 无可回滚时游标保持不变", W.SELECTION_MEMORY.current.tput, "a472.test:443");
+eq("[472] 无可回滚时不把失败节点记成 previous", W.SELECTION_MEMORY.previous.tput, "");
+// ③ 刚提拔上来就失败 ⇒ 回滚到上一个健康节点，并冻结失败的那个
+W.SELECTION_MEMORY.current.tput = "a472.test:443";
+W.SELECTION_MEMORY.previous.tput = "c472.test:443";
+W.SELECTION_MEMORY.switchedAt.tput = Date.now();
+W.SELECTION_MEMORY.failCount = 0;
+await W.SEL.bumpFail({}, "tput", "a472.test:443", false);
+eq("[472] 上任即失败回滚到上一个", W.SELECTION_MEMORY.current.tput, "c472.test:443");
+eq("[472] 回滚后 previous 清空", W.SELECTION_MEMORY.previous.tput, "");
+// ④ 源码锁：那条「重排到 best」的分支不许回来
+const fb472 = fs.readFileSync("src/px/failbook.ts", "utf8");
+ok("[472] 不再有 fail-switch 分支", !fb472.includes("fail-switch"));
+ok("[472] 回滚判据仍绑在游标上任时间上", fb472.includes("now - (SELECTION_MEMORY.switchedAt[m] || 0) < SC.ROLL_WIN"));
+// 收尾：把 alive 表恢复成进来时的样子，别影响后续组
+[...W.NODE_MEMORY.alive.keys()].filter((k) => !alive472.has(k)).forEach((k) => W.NODE_MEMORY.alive.delete(k));
+W.SELECTION_MEMORY.current.tput = "";
+W.SELECTION_MEMORY.previous.tput = "";
+W.SELECTION_MEMORY.failCount = 0;
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
