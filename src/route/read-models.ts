@@ -401,7 +401,9 @@ export class DebugTables {
     let ring: ClRec[] = [];
     let ringSrc: "ok" | "fail" | "none" = "none";
     if (q.get("do") === "1") {
-      const got = await meterRing<ClRec>(env, id, "https://meter/cl", "cl");
+      // 连接环只挂在主 uuid 的 DO 上（`PEND.flush` 的 carry 只搭主 uuid 的车）：
+      // 用路径里的 uuid 去读，多 uuid 部署下永远是空表，还会被标成 `src:"ok"`（问错了实例却像「真的没有」）。
+      const got = await meterRing<ClRec>(env, PEND.id(env) || id, "https://meter/cl", "cl");
       ring = got.rows;
       ringSrc = got.src;
     }

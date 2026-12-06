@@ -3948,7 +3948,7 @@ eq("没绑定计量 DO 时是 none", ringNone.src, "none");
 
 // [434] 7.497：`?diag=&do=1` 的封锁环也走 meterRing（读失败不再伪装成「没有跨 isolate 证据」）
 const dnSrc497 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
-ok("封锁环走统一读取出口", dnSrc497.includes('meterRing<{ k: string; n: number; at: number }>(env, id, "https://meter/vt", "blk2")'), "读失败必须能和空环区分");
+ok("封锁环走统一读取出口", dnSrc497.includes('meterRing<{ k: string; n: number; at: number }>(env, PEND.id(env) || id, "https://meter/vt", "blk2")'), "读失败必须能和空环区分，且必须读主 uuid 的 DO");
 ok("封锁环返回来源标记", dnSrc497.includes("return { rows: out, src: got.src };"), "调用方要拿到 ok/fail/none");
 ok("诊断响应带 ringSrc", dnSrc497.includes("ringSrc: ringBlk.src,"), "面板要能看出这次是没查、查失败还是真的空");
 ok("不再直接解 blk2", !dnSrc497.includes("jj.blk2"), "旧实现不判状态码");
@@ -4884,6 +4884,47 @@ ok("[482] 一次 3 倍延迟就让抖动起来（且只吃 0.4 权重）", jitA4
 W.NodeStatsTable.nsLatency("jf2:443", 200);
 const jitB482 = W.scoreParts("jf2:443", "lat").jitMs;
 ok("[482] 抖动随新样本回落（EWMA 会收敛，不是单调累积）", jitB482 > 0 && jitB482 < jitA482, `${jitA482.toFixed(1)} -> ${jitB482.toFixed(1)}`);
+
+// ---- [483] 过期行不许复活 / 仪表不许把过期当新鲜 / DO 环读对实例 ----
+W.FAM.clear();
+const ft483 = 1_000_000;
+W.FAM.note("fam.t", 6, false, ft483);
+W.FAM.note("fam.t", 6, false, ft483 + 1);
+eq("[483] TTL 内继续累加", W.FAM.rate("fam.t", 6, ft483 + 2).n, 2);
+W.FAM.note("fam.t", 6, true, ft483 + W.EG_TTL + 10);
+eq("[483] 过期后的第一条样本从头计数", W.FAM.rate("fam.t", 6, ft483 + W.EG_TTL + 11).n, 1);
+eq("[483] 过期后的第一条样本计入成功率", W.FAM.rate("fam.t", 6, ft483 + W.EG_TTL + 11).r, 1);
+
+W.PS.clear();
+W.PS.note("snap.t", "203.0.113.9", true, Date.now() - W.PS_TTL - 60000);
+eq("[483] 过期行不进 snap", W.PS.snap("snap.t").length, 0);
+
+W.CAP.clear();
+const ct483 = 2_000_000;
+for (let i = 1; i <= 20; i += 1) W.CAP.note("198.18.9." + i, 100, ct483);
+W.CAP.note("203.0.113.77", 5000, ct483);
+W.CAP.note("203.0.113.77", 5000, ct483);
+eq("[483] 两次一致取样确认上限", W.CAP.capOf("203.0.113.77", ct483), 2);
+W.CAP.note("203.0.113.77", 900000, ct483 + W.CAP_TTL - 1000);
+eq("[483] 确认过的上限按确认时刻过期", W.CAP.capOf("203.0.113.77", ct483 + W.CAP_TTL + 1), 1);
+
+const rm483 = fs.readFileSync("src/route/read-models.ts", "utf8");
+ok("[483] 连接环读主 uuid 的 DO", rm483.includes("meterRing<ClRec>(env, PEND.id(env) || id"), "仍用路径里的 uuid 读环，多 uuid 部署下永远是空表");
+const dn483 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+ok("[483] 批数表读主 uuid 的 DO", dn483.includes("(env, PEND.id(env) || id, \"https://meter/vt\""), "同上");
+const pi483 = fs.readFileSync("src/routes/proxyip.ts", "utf8");
+const rb483 = pi483.slice(pi483.indexOf("private async rebuildPool"), pi483.indexOf("private async refreshPool"));
+ok("[483] ?rebuild=1 先鉴权再清零", rb483.includes("adminOnly") && rb483.indexOf("adminOnly") < rb483.indexOf("POOL_MEMORY.builtAt = 0;"), "未授权请求能触发一轮重建");
+ok("[483] 手动刷新节流是跨请求状态", pi483.includes("POOL_MEMORY.manualAt") && !pi483.includes("this.lastManualAt"), "节流挂在每请求新建的实例上，判据恒成立");
+const rp483 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const sc483 = rp483.slice(rp483.indexOf("private async probeSite"), rp483.indexOf("private async probeBatch"));
+ok("[483] sitecheck 也走 60 秒节流", sc483.includes("QUALITY.recheckReady(ck, 60_000)"), "sitecheck 漏了节流，可无限触发 DO 往返与中继拨号");
+const ops483 = fs.readFileSync("src/route/ops-rows.ts", "utf8");
+eq("[483] 两个 DO 读点都判状态码", (ops483.match(/if \(!r\.ok\) throw new Error\("meter cnt "/g) || []).length, 2);
+const ftab483 = fs.readFileSync("src/facts/fact-table.ts", "utf8");
+ok("[483] 基类注释指向 load 合并判据", ftab483.includes("各自覆盖 `load()` 的合并判据"), "注释仍说 accept()");
+const pss483 = fs.readFileSync("src/facts/psfacts.ts", "utf8");
+ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes("一次 POST 的车身上限"), "量纲错");
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

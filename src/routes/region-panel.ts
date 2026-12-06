@@ -243,6 +243,11 @@ export class RegionsView {
   private async probeSite(f: FormData): Promise<Response> {
     const site = String(f.get("site") || "").trim().slice(0, 256);
     if (!site) return new Response("请先填写要检查的网站", { status: 400 });
+    // 与 `probeBatch` 共用同一把键与同一窗口：两条入口探的是同一件事，节流漏一条就等于没有
+    // （不节流时任何合法 uuid 都能反复让 DO 打两次往返并拨三条中继）。
+    const ck = "s:" + site;
+    if (!QUALITY.recheckReady(ck, 60_000)) return new Response("该站点 1 分钟内已探测过，请稍候再试");
+    QUALITY.recheckMark(ck);
     const resp = await runTfb({ env: this.c.env }, site, 1, "", 3);
     const out = (await resp.json().catch(() => ({}))) as {
       verdict?: string;

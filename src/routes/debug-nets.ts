@@ -9,7 +9,7 @@ import { probeSni, probeProxy } from "../px/probe";
 import { aliveList } from "../px/pool";
 import { BLK_TTL } from "../facts/commitfact";
 import { VT, VT_TTL_MS } from "../facts/verdict";
-import { doFetch, meterRing } from "../store/index";
+import { doFetch, meterRing, PEND } from "../store/index";
 import { splitRelay } from "../core/relay-addr";
 import { fetchSample, HTTP80_TRANSPORT, probeTf } from "../core/transport";
 import { isBudgetExhausted } from "../core/budget-ledger";
@@ -277,7 +277,8 @@ export class DebugDiag {
     // 7.497：原来这里是「doFetch + json() + 不判状态码」，5xx 的错误体也是合法 JSON ⇒
     // 批数表变空，与「这一轮确实没有跨 isolate 证据」同形（与 7.496 的 /hl、/cl 同一族，
     // 也印证 src/store/verdictsync.ts 里那句「不检查状态码是旧实现的根部问题」）。
-    const got = await meterRing<{ k: string; n: number; at: number }>(env, id, "https://meter/vt", "blk2");
+    // 与连接环同理：批数表也只挂在主 uuid 的 DO 上，用路径 uuid 读会得到「src:ok 的空表」
+    const got = await meterRing<{ k: string; n: number; at: number }>(env, PEND.id(env) || id, "https://meter/vt", "blk2");
     const now2 = Date.now();
     const out: Array<{ node: string; n: number; left: number }> = [];
     for (const r of got.rows) {

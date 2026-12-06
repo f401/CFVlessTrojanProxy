@@ -25,8 +25,8 @@ type UserCtx = RouteCtx & { id: string };
  *   「哪一行会拨号 / 会清表」只能靠通读全文才知道。
  */
 export class ProxyipView {
-  /** 上次手动刷新池子的时刻（避免连点） */
-  private lastManualAt = 0;
+  // 手动刷新的 5 秒节流状态放在 `POOL_MEMORY.manualAt`：本类每个请求都新建一个实例，
+  // 字段放这里恒为 0 —— 判据 `now - 0 > 5000` 恒成立，节流从来没生效过。
   /** 路由上下文（`env`/`url`/`id` 都从它取） */
   private readonly c: UserCtx;
   /** 绑定与配置 */
@@ -108,7 +108,7 @@ export class ProxyipView {
     SELECTION_MEMORY.previous = { lat: "", tput: "" };
     SELECTION_MEMORY.switchedAt = { lat: 0, tput: 0 };
     SELECTION_MEMORY.switches = { lat: [], tput: [] };
-    this.lastManualAt = 0;
+    POOL_MEMORY.manualAt = 0;
     TRAFFIC_MEMORY.funnel = { direct: 0, node: 0, v6: 0 };
     // 站点画像/排行缓存也必须一起清：否则 reset 后 pick 还会推荐已经不存在的节点
     HOSTS.nodes.clear();
@@ -124,32 +124,38 @@ export class ProxyipView {
    * @returns {Promise<Response | null>} 与 `?refresh=1` 相同：被 cron 占用时返回拒绝响应，否则 null
    */
   private async rebuildPool(): Promise<Response | null> {
+    // 先鉴权再改状态：此前 `builtAt = 0` 写在鉴权之前，任何持合法 uuid 的请求都能把它清零
+    // （随后回 403），而下一轮真的扫描按 `scan.ts` 的 TTL 判据必然重抓全池 —— 未授权请求能触发一轮重建。
+    const deny = await adminOnly(this.c);
+    if (deny) return deny;
     // poolBuilt 是「上次重建时间」；清零后 scan 里的 TTL 判断必然成立，于是重新抓源
     POOL_MEMORY.builtAt = 0;
-    return this.refreshPool();
+    return this.refreshPool(true);
   }
 
   /**
    * 功能：?refresh=1 —— 立刻跑一轮 cronScan（与 cron 互斥、5 秒节流）。
    * @returns {Promise<Response | null>} 被 cron 占用时返回拒绝响应，否则 null 表示继续走默认视图
    */
-  private async refreshPool(): Promise<Response | null> {
-    const deny = await adminOnly(this.c);
-    if (deny) return deny;
-    const sn = Number(this.url.searchParams.get("scan"));
-    POOL_MEMORY.scanCount = Number.isFinite(sn) && sn > 12 ? sn : 12;
-    // 与 cron 互斥：两轮 cronScan 并发会双跑探活、双写 seed、poolIdx 相互覆盖
-    // 与 cron 共用同一个闸门（claim 带截止时间：卡死的一轮会被接管，手动 refresh 不再是死路）
-    if (Date.now() - this.lastManualAt <= 5000) {
+  private async refreshPool(authed = false): Promise<Response | null> {
+    // 5 秒节流排在鉴权之前：连点不该每次都算一次 sha256；节流状态必须是跨请求的
+    if (Date.now() - POOL_MEMORY.manualAt <= 5000) {
       // 5 秒节流窗口内不动手：也不必占住闸门
       return null;
     }
+    const deny = authed ? null : await adminOnly(this.c);
+    if (deny) return deny;
+    // 与 cron 互斥：两轮 cronScan 并发会双跑探活、双写 seed、poolIdx 相互覆盖
+    // 与 cron 共用同一个闸门（claim 带截止时间：卡死的一轮会被接管，手动 refresh 不再是死路）
     if (!CRON_LOCK.claim()) {
       return json({ ok: false, error: "cron in progress", heldMs: CRON_LOCK.age() });
     }
     // 持有令牌：手动扫描与 cron 共用同一个闩，释放时只能释放自己这一次
     const manualHeld = CRON_LOCK.heldAt;
-    this.lastManualAt = Date.now();
+    POOL_MEMORY.manualAt = Date.now();
+    // 扫描条数只在真的拿到闸门之后才改：被拒的请求不该留下副作用
+    const sn = Number(this.url.searchParams.get("scan"));
+    POOL_MEMORY.scanCount = Number.isFinite(sn) && sn > 12 ? sn : 12;
     try {
       await cronScan(this.env).catch((e) => logErr("cron: " + errMsg(e)));
       SEL.afterScan(this.env);

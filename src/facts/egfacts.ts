@@ -389,7 +389,10 @@ export class FamFacts {
   note(host: string, fam: number, ok: boolean, now = Date.now()): void {
     if (!host || (fam !== 4 && fam !== 6)) return;
     const key = host + "|" + fam;
-    const row = this.rows.get(key) || { ok: 0, n: 0, at: now };
+    // 过期行必须当「不存在」：`rate()` 只认 TTL 内的样本。写入端若继续在原行上累加并刷新 `at`，
+    // 那条过期判据就永远不会成立 —— 一次真的 v6 回归会被历史均值按住上百次才算得出来（×40 偏置粘住）。
+    const cur = this.rows.get(key);
+    const row = cur && now - cur.at <= FACT_TTL.eg ? cur : { ok: 0, n: 0, at: now };
     row.n += 1;
     if (ok) row.ok += 1;
     row.at = now;

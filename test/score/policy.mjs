@@ -827,7 +827,7 @@ export async function case123({ storeSrc, ok, debugAll, policyAll, eq, W }) {
   ok("计量表不再提供 /blk 端点", mS.indexOf('endsWith("/blk")') < 0, "meter.ts");
   ok("七张事实表的出站仍走 factsOut", mS.indexOf("...factsOut(this.ledger)") >= 0, "meter.ts");
   const dS = debugAll();
-  ok("诊断的跨 isolate 封锁改读 /vt 的 blk2", dS.indexOf('meterRing<{ k: string; n: number; at: number }>(env, id, "https://meter/vt", "blk2")') >= 0 && dS.indexOf("jj.blk2") < 0, "debug.ts 走统一读取出口，且不再直接解 blk2");
+  ok("诊断的跨 isolate 封锁改读 /vt 的 blk2", dS.indexOf('meterRing<{ k: string; n: number; at: number }>(env, PEND.id(env) || id, "https://meter/vt", "blk2")') >= 0 && dS.indexOf("jj.blk2") < 0, "debug.ts 走统一读取出口（主 uuid 的 DO），且不再直接解 blk2");
   ok("诊断用 blk2 的 at 与 BLK_TTL 算剩余寿命", dS.indexOf("r.at + BLK_TTL - now2") >= 0, "debug.ts");
   const pS = policyAll();
   eq("决策里同一张实测表只扫一遍", pS.split("RELPERF.snap(c.host)").length - 1, 1);

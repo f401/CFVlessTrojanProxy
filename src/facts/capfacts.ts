@@ -117,8 +117,9 @@ export class CapFacts {
   capOf(ip: string, now = Date.now()): number {
     const row = this.rows.get(ip);
     if (!row) return 1;
-    // 未确认的行也要能过期：`at` 恒为 0，只按它判寿命的话「试过但没过门」的中继会在 isolate 里永生
-    const last = Math.max(row.at, row.seen);
+    // 已确认的行按「最后一次确认」过期；只有没确认过（`at === 0`）的行才按最后取样时刻过期。
+    // 取 `Math.max` 会让「确认过、之后每次取样都被噪声门拒掉」的行永不过期（拥塞上限一直挂着）。
+    const last = row.at || row.seen;
     if (!last || now - last > CAP_TTL) {
       this.rows.delete(ip);
       return 1;
@@ -171,12 +172,12 @@ export class CapFacts {
    */
   private trim(now: number): void {
     for (const [ip, row] of this.rows) {
-      // 未确认的行按「最后一次取样」算寿命；确认过的行用 `at`（确认时间）
-      const last = Math.max(row.at, row.seen);
+      // 未确认的行按「最后一次取样」算寿命；确认过的行用 `at`（确认时间）—— 与 `capOf` 同一口径
+      const last = row.at || row.seen;
       if (!last || now - last > CAP_TTL) this.rows.delete(ip);
     }
     if (this.rows.size <= CAP_MAX) return;
-    const all = [...this.rows.entries()].sort((x, y) => Math.max(x[1].at, x[1].seen) - Math.max(y[1].at, y[1].seen));
+    const all = [...this.rows.entries()].sort((x, y) => (x[1].at || x[1].seen) - (y[1].at || y[1].seen));
     for (let i = 0; i < all.length - CAP_MAX; i += 1) this.rows.delete(all[i][0]);
   }
 }

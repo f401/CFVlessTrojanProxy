@@ -576,7 +576,7 @@ export async function case124({ fs, eq, W, ok }) {
   const psSrc179 = fs.readFileSync("src/facts/psfacts.ts", "utf8");
   eq("容量比上限是 256", W.CAP_MAX, 256);
   ok("上限在插入路径上执行", capSrc.indexOf("if (this.rows.size > CAP_MAX) this.trim(now);") >= 0, "capfacts.ts");
-  ok("未确认的行按最后取样时间算寿命", capSrc.indexOf("const last = Math.max(row.at, row.seen);") >= 0, "capfacts.ts");
+  ok("确认过的行按确认时刻、未确认的按最后取样", capSrc.indexOf("const last = row.at || row.seen;") >= 0, "capfacts.ts");
   ok("不再有「没确认就早退」的写法", capSrc.indexOf("if (!row || !row.at) return 1;") < 0, "capfacts.ts");
   // 行为面：300 个中继各只来一条样本（一条都过不了 R1）—— 表不能涨过上限
   W.CAP.clear();
@@ -7490,7 +7490,7 @@ export async function case313({ fs, ok }) {
   const px412 = [fs.readFileSync("src/routes/proxyip.ts", "utf8"), fs.readFileSync("src/route/ops-rows.ts", "utf8")].join("\n");
   ok("[412] 路由认 ?rebuild=1", px412.includes('searchParams.get("rebuild") === "1"'));
   ok("[412] 重建前把池子构建时间清零", px412.includes("POOL_MEMORY.builtAt = 0;"));
-  ok("[412] 重建后复用 refresh 的扫描闸门", /private async rebuildPool\(\):[^{}]+\{[^{}]*return this\.refreshPool\(\)/.test(px412));
+  ok("[412] 重建后复用 refresh 的扫描闸门", /private async rebuildPool\(\):[^{}]+\{[^{}]*return this\.refreshPool\(true\)/.test(px412));
   ok("[412] 池子 TTL 仍是 24 小时", fs.readFileSync("src/px/probe.ts", "utf8").includes("24 * 3600e3"));
 }
 

@@ -132,6 +132,8 @@ async function doErrs(env: Env, id: string): Promise<{ rows: ErrItem[]; src: "ok
     try {
         const stub = env.METER.get(env.METER.idFromName(PEND.id(env) || id));
         const r = await stub.fetch("https://meter/cnt");
+        // 非 2xx 时 json() 可能照样解析出一份错误体：先按状态码判失败，别让「DO 报错」伪装成「没有错误」
+        if (!r.ok) throw new Error("meter cnt " + r.status);
         const j = await r.json();
         return { rows: (j && j.e) || [], src: "ok" };
     } catch (e) {

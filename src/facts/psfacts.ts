@@ -53,7 +53,7 @@ export const FACTOR_LO = 0.5;
 export const FACTOR_HI = 2;
 /** 样本数上限：越老的历史越不该压住当前（配合 0.98 衰减） */
 export const N_CAP = 32;
-/** 一次 `delta()` 最多给出多少行：与子请求预算（50/轮）留余量 */
+/** 一次 `delta()` 最多给出多少行：一次 POST 的车身上限，与「每轮 50 个子请求」的预算无关 */
 export const PS_BATCH = 60;
 
 /**
@@ -267,7 +267,9 @@ export class PsFacts extends FactTable<PsRow, PsWire> {
   snap(host = ""): Array<{ k: string; q: number; n: number; at: number; top: number }> {
     const out: Array<{ k: string; q: number; n: number; at: number; top: number }> = [];
     // 只给 12 行：`/health` 是给人看的仪表，不是全量导出（要看全量用 `/debug?pss=1`）
-    for (const [k, r] of this.rows) {
+    // 必须走 `entries(now)`（它边遍历边删过期行）：直接遍历 `this.rows` 会把过期行当活证据显示，
+    // 而 `n` 不因过期而降，高 `n` 的旧行会永久占住前 12 名，把新鲜证据挤掉。
+    for (const [k, r] of this.entries(Date.now())) {
       if (host && !k.startsWith(host + "|")) continue;
       out.push({ k, q: r.q, n: r.n, at: r.at, top: r.top ?? r.q });
     }

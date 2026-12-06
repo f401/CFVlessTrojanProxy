@@ -20,6 +20,8 @@ export class PoolMemory {
   probeColo = "";
   /** 上次尝试从 KV 载入池子的时刻：60 秒内不重试，冷 isolate 不至于每个请求都去读一次 */
   lastAttemptAt = 0;
+  /** 上次手动 /proxyip?refresh=1 的时刻：5 秒节流（`ProxyipView` 每请求新建实例，状态必须放在这里） */
+  manualAt = 0;
 
   /** 功能：一次性采用已加载或提交成功的代际。@param rows 名单。@param generation 代际。@param builtAt 构建时刻。@returns 无 */
   adopt(rows: PoolEntry[], generation: number, builtAt = this.builtAt): void {
