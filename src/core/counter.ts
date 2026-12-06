@@ -178,13 +178,20 @@ export class Counter {
     }
   }
 
-  /** 跨天重置：任何出口（view/delta）都先过这一层 */
+  /**
+   * 跨天滚动：任何出口（view / delta）都先过这一层。
+   *
+   * **不能把还没上报的增量一起清零**：批量上报是分钟级的，日界前一瞬攒下的那部分会凭空消失，
+   * 而且不会有任何计数变红。所以未上报的余量结转到新的一天（宁可把昨天尾巴算进今天，
+   * 也不要静默丢数），`sent` 归零、重新从结转值开始累计。
+   */
   private rollDay(): void {
     const d = new Date().toISOString().slice(0, 10);
     if (this.day === d) return;
     this.day = d;
     for (const key of this.keys) {
-      this.values[key] = 0;
+      const rest = (this.values[key] || 0) - (this.sent[key] || 0);
+      this.values[key] = rest > 0 ? rest : 0;
       this.sent[key] = 0;
     }
   }

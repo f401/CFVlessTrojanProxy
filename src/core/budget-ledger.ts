@@ -9,22 +9,34 @@
  * `SocketDialer` 的超时关闭与 `SC.PROBE_CONC` 切段保证（免费计划 ≤6 个并发 `connect()`）。
  */
 
-/** 花的是哪一类额度：建连 / 子请求 / 对计量 DO 的往返。 */
-export type BudgetKind = "connect" | "sub" | "do";
+/**
+ * 花的是哪一类额度：建连 / 子请求。
+ *
+ * 7.568 之前这里还有第三类 `do`（对计量 DO 的往返），但全仓没有任何一处真的取过它 ——
+ * `take` / `tryTake` / `grant` 的调用点只有 `connect` 与 `sub`。于是一个额度既不管事也不留痕，
+ * `/debug?budget=1` 永远报 `used.do: 0`，而快照里的 `refused` 恰恰是用来判断「额度是不是瓶颈」的
+ * 唯一证据。要么把它接上（`doFetch` 得带 gate 形参，见 `src/store/meter-client.ts`），要么删掉；
+ * 本轮选删 —— 假仪表比没有仪表更糟。
+ */
+export type BudgetKind = "connect" | "sub";
 
-/** 三个类别的固定顺序，遍历时用（不写对象字面量的键名，`do` 这种两字符键会撞命名门禁）。 */
-export const BUDGET_KINDS: readonly BudgetKind[] = ["connect", "sub", "do"];
+/** 两个类别的固定顺序，遍历时用（不写对象字面量的键名：短键名会撞命名门禁）。 */
+export const BUDGET_KINDS: readonly BudgetKind[] = ["connect", "sub"];
 
 /** 一次调用（一个请求，或一次 cron 轮）适用的上限形态。 */
 export type BudgetProfile = "request" | "cron";
 
 /**
- * 各形态的上限：请求按「一次浏览」估（4 条腿 + 6 次子请求 + 2 次 DO），
+ * 各形态的上限：请求按「一次浏览」估（4 条腿 + 6 次子请求），
  * cron 轮按「一轮能刷完一批候选」估（40 次建连 + 48 次子请求，仍低于平台 50 的硬上限）。
+ *
+ * 注意 `request` 这一形态只在 `forRequest()`（抬到 48 次子请求）与 `forDebug()` 里被真的用到；
+ * 普通请求走 `BudgetedIO.unlimited()`，所以 `request.connect = 4` 是一条**不生效**的常量 ——
+ * 它留在表里是因为「同一形态一套数」的读法比「有些形态缺项」更不容易误读。
  */
 export const BUDGET_CAPS: Record<BudgetProfile, Record<BudgetKind, number>> = {
-  request: { connect: 4, sub: 6, do: 2 },
-  cron: { connect: 40, sub: 48, do: 6 },
+  request: { connect: 4, sub: 6 },
+  cron: { connect: 40, sub: 48 },
 };
 
 /**
@@ -84,15 +96,15 @@ export class BudgetLedger {
   constructor(readonly profileName: BudgetProfile = "request", caps?: Partial<Record<BudgetKind, number>>) {
     this.profile = profileName;
     this.caps = { ...BUDGET_CAPS[profileName] };
-    // 逐类覆盖：用循环而不是逐个手写键，`do` 这种两字符键名写进对象字面量会撞命名门禁
+    // 逐类覆盖：用循环而不是逐个手写键，短键名写进对象字面量会撞命名门禁
     if (caps) {
       for (const kind of BUDGET_KINDS) {
         const want = caps[kind];
         if (want !== undefined) this.caps[kind] = want;
       }
     }
-    this.usedCount = { connect: 0, sub: 0, do: 0 };
-    this.refusedCount = { connect: 0, sub: 0, do: 0 };
+    this.usedCount = { connect: 0, sub: 0 };
+    this.refusedCount = { connect: 0, sub: 0 };
     this.openedAt = Date.now();
   }
 
@@ -104,7 +116,6 @@ export class BudgetLedger {
     return new BudgetLedger("request", {
       connect: Number.MAX_SAFE_INTEGER,
       sub: Number.MAX_SAFE_INTEGER,
-      do: Number.MAX_SAFE_INTEGER,
     });
   }
 

@@ -260,10 +260,11 @@ export async function case016({ W, eq }) {
   eq("cntUnsend 退回基线", W.COUNTER.sent.conn, 0);
   W.COUNTER.values.conn = 0;
   W.COUNTER.sent.conn = 0;
-  // 跨天出口也要清零，不能把昨天的计数继续发出去
+  // 跨天不能静默丢掉未上报的增量：把昨天的尾巴结转到今天发出去
   W.COUNTER.day = "2000-01-01";
   W.COUNTER.values.conn = 9;
-  eq("跨天后计数不再发送", Object.keys(W.cntDelta()).length, 0);
+  W.COUNTER.sent.conn = 0;
+  eq("跨天后未上报的增量结转并发出", W.cntDelta().conn, 9);
   W.COUNTER.day = new Date().toISOString().slice(0, 10);
 }
 

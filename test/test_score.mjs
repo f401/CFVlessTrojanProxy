@@ -4843,5 +4843,19 @@ ok("[479] 被接管后前任的 release 不能清掉新持有者", lock479.heldA
 lock479.release(lock479.heldAt);
 eq("[479] 自己那一轮 release 正常生效", lock479.heldAt, 0);
 
+// ---- [480] 日界结转未上报增量 / 额度类别只剩两类 ----
+W.cntDelta();   // 先把基线推平，下面的差值才只属于本组
+W.cnt("dlStall");
+W.cnt("dlStall");
+W.COUNTER.day = "1999-01-01";   // 伪造「上一次滚动在很久以前」
+const d480 = W.cntDelta();
+eq("[480] 跨天时未上报的增量被结转而不是丢弃", d480.dlStall, 2);
+ok("[480] 滚动后日期是今天", W.COUNTER.day !== "1999-01-01", String(W.COUNTER.day));
+eq("[480] 结转后基线归零（下次增量从 0 起算）", W.COUNTER.sent.dlStall, 2);
+eq("[480] 额度类别只剩两类", W.BUDGET_KINDS.length, 2);
+eq("[480] 快照键也只有两类", Object.keys(new W.BudgetLedger("cron").snapshot().used).join(","), "connect,sub");
+eq("[480] 请求形态仍是 4 条腿 + 6 次子请求", [new W.BudgetLedger("request").cap("connect"), new W.BudgetLedger("request").cap("sub")], [4, 6]);
+eq("[480] 不限额账本两个类别都是 MAX_SAFE_INTEGER", [W.BudgetLedger.unlimited().cap("connect"), W.BudgetLedger.unlimited().cap("sub")], [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

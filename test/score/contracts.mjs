@@ -1046,10 +1046,12 @@ export async function case138({ fs, ok, W, eq }) {
   ok("connection.ts 不再直接改 S.cnt.tput", !cn.includes("S.cnt.tput"));
   ok("check-wire 有动态键白名单", cw.includes("DYN_CNT"));
   ok("check-wire 会对死登记键报红", cw.includes("没有任何 cnt("));
+  // 跨天不再把未上报的增量清零（会静默丢数），而是结转后继续累加：5 → 6
   W.COUNTER.day = "1970-01-01";
   W.COUNTER.values.tput = 5;
+  W.COUNTER.sent.tput = 0;
   W.cnt("tput");
-  eq("cnt() 跨天后从 1 开始", W.COUNTER.values.tput, 1);
+  eq("cnt() 跨天时未上报的余量被结转", W.COUNTER.values.tput, 6);
   W.cnt("szBig");
   ok("未登记的键不会凭空出现", !("szBig" in W.COUNTER.values));
 }
@@ -6523,7 +6525,8 @@ export async function case267({ W, eq, ok, fs }) {
   const led360 = new W.BudgetLedger("request");
   eq("[360] 请求形态的 connect 上限", led360.cap("connect"), 4);
   eq("[360] 请求形态的子请求上限", led360.cap("sub"), 6);
-  eq("[360] 请求形态的 DO 上限", led360.cap("do"), 2);
+  // `do` 类别在 7.568 删除：全仓零写入点，快照恒显 0 —— 假仪表比没有仪表更糟
+  eq("[360] 额度只有建连与子请求两类", W.BUDGET_KINDS.join(","), "connect,sub");
   led360.take("connect");
   eq("[360] 扣一次后剩三次", led360.left("connect"), 3);
   eq("[360] tryTake 成功返回 true", led360.tryTake("connect", 3), true);
