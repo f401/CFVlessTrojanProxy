@@ -86,6 +86,8 @@ export class Counter {
     "dnsProbe",
   // DoH 探测整段失败（catch 里计数）：以前是静默 catch，仪表里看不出这一轮到底有没有探
   "dnsFail",
+  // DoH 探了但一条都没答上来（超时/NXDOMAIN）：与「还没探过」必须区分，否则死站占槽看不见
+  "dnsNoAnswer",
     "dnsDO",
     "egDO",
     "cfObs",

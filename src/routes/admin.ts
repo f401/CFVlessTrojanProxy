@@ -192,7 +192,8 @@ export class AdminView {
         /* 单个用户读失败不影响整页 */
       }
     });
-    return html(renderAdmin(this.c.url, users, statsMap, this.c.pageKey));
+    // 第 5 参是被截断后的条数：面板要能区分「预算截断」与「读失败」
+    return html(renderAdmin(this.c.url, users, statsMap, this.c.pageKey, head.length));
   }
 }
 
@@ -223,6 +224,7 @@ export function renderAdmin(
   users: { list: UserRec[] },
   statsMap: Record<string, { up: number; down: number; todayUp: number; todayDown: number }>,
   pageKey = "",
+  statsHead = -1,
 ) {
   // 用 ?k=adminKey 直接打开面板时，表单 POST 也必须带同一个 k
   const ak = url.searchParams.get("k") || "";
@@ -281,10 +283,16 @@ export function renderAdmin(
     .join("");
 
   const total = users.list.filter((x) => x.enabled !== false).length;
-  // 有谁没读到：在标题下给一句说明，否则「—」会被当成坏了
-  const missing = users.list.filter((u: UserRec) => !statsMap[u.id]).length;
-  const missNote = missing
-    ? `<div class="mu" style="font-size:12.5px;margin:-10px 0 14px">其中 ${missing} 个用户这次没读到用量（本次预算或 DO 抖动），用量列显示「—」</div>`
+  // 「没读到用量」只能在这批「真的去读了」的人里数：超过 ADMIN_STATS_MAX 的那部分是被刻意
+  // 跳过的（面板不替他们付 DO 往返），把它们算成读取故障会让这个数字永远非零、真故障反而看不出来。
+  const head = statsHead >= 0 ? users.list.slice(0, statsHead) : users.list;
+  const skipped = users.list.length - head.length;
+  const missing = head.filter((u: UserRec) => !statsMap[u.id]).length;
+  const parts: string[] = [];
+  if (missing) parts.push(`${missing} 个用户这次没读到用量（本次预算或 DO 抖动），用量列显示「—」`);
+  if (skipped) parts.push(`另有 ${skipped} 个用户本次未取用量（只取前 ${head.length} 个）`);
+  const missNote = parts.length
+    ? `<div class="mu" style="font-size:12.5px;margin:-10px 0 14px">其中 ${parts.join("；")}</div>`
     : "";
 
   return renderTemplate(adminTpl, {

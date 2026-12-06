@@ -245,7 +245,9 @@ export class DebugDiag {
     for (const v of VT.all()) {
       if (!v.channel.startsWith("r:") || v.state < St.Blocked) continue;
       out.push({
-        node: v.channel.slice(2) + ":443",
+        // 通道键只有 IP（写侧一律 `"r:" + ip`），端口不在键里：拼一个 `:443` 会报出一个
+        // 既不是真实端口、也无法从键反推的地址（同页的 `doRing` 给的是带真实端口的形状）。
+        node: v.channel.slice(2),
         state: v.state,
         src: v.src,
         left: Math.round((v.updatedAt + VT_TTL_MS - Date.now()) / 1000),

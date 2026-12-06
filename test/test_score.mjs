@@ -4926,5 +4926,35 @@ ok("[483] 基类注释指向 load 合并判据", ftab483.includes("各自覆盖 
 const pss483 = fs.readFileSync("src/facts/psfacts.ts", "utf8");
 ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes("一次 POST 的车身上限"), "量纲错");
 
+/* [484] 第 40 轮：轮转与口径 */
+{
+  const cn484 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const dns484 = cn484.slice(cn484.indexOf("const all = [...RELAY_DEMAND.entries()]"), cn484.indexOf("for (const h of hosts)"));
+  ok("[484] dns 批按 30 分钟桶轮转起点", dns484.includes("Math.floor(now / 1_800_000) % all.length"), "固定取插入序前 2 个，查不出 AAAA 的站点会长期占槽");
+  ok("[484] 轮转后仍只探 DNS_BATCH 个", dns484.includes(".slice(start).concat(all.slice(0, start)).slice(0, DNS_BATCH)"), "轮转不能放大每轮预算");
+  ok("[484] 没答上来要计数", cn484.includes('else cnt("dnsNoAnswer")'), "答不上来与还没探过在仪表上是同一件事");
+  W.cntDelta();
+  W.cnt("dnsNoAnswer", 2);
+  eq("[484] dnsNoAnswer 已登记进计数器", W.cntDelta().dnsNoAnswer, 2);
+
+  const three484 = [
+    { id: "u-484-a", pwd: "p", note: "a", enabled: true, managed: true },
+    { id: "u-484-b", pwd: "p", note: "b", enabled: true, managed: true },
+    { id: "u-484-c", pwd: "p", note: "c", enabled: true, managed: true },
+  ];
+  const stat484 = { up: 1, down: 2, todayUp: 0, todayDown: 0 };
+  const admCut484 = W.renderAdmin(new URL("https://edge.example.com/admin"), { list: three484 }, { "u-484-a": stat484 }, "", 1);
+  ok("[484] 截断的人数不算读失败", admCut484.includes("另有 2 个用户本次未取用量") && !admCut484.includes("没读到用量"), "把刻意跳过的人算成读取故障，这个数字永远非零、真故障反而看不出来");
+  const admAll484 = W.renderAdmin(new URL("https://edge.example.com/admin"), { list: three484 }, {}, "");
+  ok("[484] 真没读到仍报读失败", admAll484.includes("3 个用户这次没读到用量"), "缺省参数要保留旧口径");
+
+  const rp484 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+  ok("[484] ?site= 与首屏同一优先级", rp484.includes('targetHost: String(target || me?.targetHost || "")'), "data 视图按存值回填、首屏按 ?site= 显示，保存下去与屏幕不一致");
+
+  const dn484 = fs.readFileSync("src/routes/debug-nets.ts", "utf8");
+  const rb484 = dn484.slice(dn484.indexOf("private relayBlocked"), dn484.indexOf("out.sort((a, b) => b.left - a.left)"));
+  ok("[484] 封锁中继不凭空补端口", rb484.includes("node: v.channel.slice(2),") && !rb484.includes('+ ":443"'), "通道键里没有端口，拼出来的地址既不是真实端口也无法从键反推");
+}
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

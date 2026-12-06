@@ -159,7 +159,9 @@ export class RegionsView {
     // 用户配置：面板首次加载据此回填输入框与每区上限（与 htmlView 同一个来源）
     const me = this.c.auth.list.find((x) => x.id === this.c.id);
     const cfg = {
-      targetHost: String(me?.targetHost || target || ""),
+      // 与 `htmlView` 的 `const shown = target || String(me?.targetHost || "")` 保持同一优先级：
+      // 反过来的话首屏输入框按 ?site= 回填、随后被 ?data=1 改回存值，保存下去的目标站与屏幕上的不一致。
+      targetHost: String(target || me?.targetHost || ""),
       topN: Number(me?.regionTopN || 3),
       // 已保存的节点：面板按它回填勾选。不带这一项时客户端只能显示「已保存 0 个」，
       // 而保存按钮按勾选重算 nodes/regions ⇒ 点一次保存就把已存配置清空

@@ -220,14 +220,20 @@ export class CronRound {
   private async dnsBatch(): Promise<void> {
     try {
       const now = Date.now();
-      const hosts = [...RELAY_DEMAND.entries()]
+      const all = [...RELAY_DEMAND.entries()]
         .filter(([, until]) => until > now)
         .map(([h]) => h)
-        .filter((h) => DNS.v6Of(h, now) < 0)
-        .slice(0, DNS_BATCH);
+        .filter((h) => DNS.v6Of(h, now) < 0);
+      // 轮转起点按 30 分钟桶推进：`RELAY_DEMAND` 是插入序，固定取前 2 个会让一个查不出 AAAA 的
+      // 站点每轮都占住一个槽（DNS_BATCH 就是全部预算），后面的站点一次也探不到。
+      const start = all.length ? Math.floor(now / 1_800_000) % all.length : 0;
+      const hosts = all.slice(start).concat(all.slice(0, start)).slice(0, DNS_BATCH);
       for (const h of hosts) {
         const probe = await probeFam(h, this.gate);
         if (probe.answered) DNS.note(h, probe.v6, now);
+        // 探了但没答上来（超时/网络错误/NXDOMAIN）必须留痕：此前只有成功才 `note`，
+        // 于是「答不上来」与「还没探过」在仪表上是同一件事，死站永远占着槽而看不见。
+        else cnt("dnsNoAnswer");
       }
       if (hosts.length) cnt("dnsProbe", hosts.length);
     } catch {
