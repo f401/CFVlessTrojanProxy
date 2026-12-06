@@ -142,6 +142,7 @@ export class DebugActions {
     const stat = NodeStatsTable.nsGet(want);
     stat.blackUntil = 0;
     stat.freeUntil = 0;
+    stat.coolLat = 0;
     stat.streak = 0;
     const fx = await flushPx(c.env, true);
     SELECTION_MEMORY.failCount = 0;

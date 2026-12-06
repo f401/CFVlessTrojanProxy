@@ -107,6 +107,8 @@ interface NodeStats {
   streak: number;
   blackUntil: number;
   freeUntil: number;
+  /** CUSUM 延迟报警后的短冻结截止时刻（「刚刚很慢」；与 freeUntil 的「节点坏了」分开，成功不解除） */
+  coolLat: number;
   lastTry: number;
 
   /** 探活：延迟样本与三段计时 */
@@ -144,7 +146,6 @@ interface NodeStats {
   winFail: number;
 
   /** 其它 */
-  counted: number;
   [k: string]: unknown;
 }
 

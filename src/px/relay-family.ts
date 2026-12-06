@@ -19,7 +19,7 @@ import { ensureAlive } from "./alive";
 /** 回包就是出口地址本身，所以这个主机名既是目标也是「族的答案」 */
 const FAM_HOST = "icanhazip.com";
 /** 一轮最多探 6 条：免费计划全局同时只有 6 个 `connect()`，探活已经吃掉大部分名额 */
-const FAM_BATCH = 6;
+export const FAM_BATCH = 6;
 /** 并发 2：这个探测只是「补事实」，不该和探活/站点判定抢并发 */
 const FAM_CONC = 2;
 /** 结论年龄超过这个值就复验：反推出来的族可能是错的，错标会一直骗选路到 TTL 到期 */

@@ -22,19 +22,20 @@ export function isBlack(k: string): boolean {
 }
 
 /**
- * 功能：判断节点是否被「回滚冻结」（`freezeNode` 写下的 `freeUntil` 未到）。
+ * 功能：判断节点是否冻结：`freeUntil`（坏节点：回滚冻结/中继空关闭，成功可解除）与 `coolLat`
+ * （刚刚很慢：CUSUM 延迟报警，成功不解除）任一未到期即算。
  * @param k 节点键 host:port
  * @returns 被冻结返回 true
  */
 export function isFrozen(k: string): boolean {
   const s = NODE_MEMORY.stats.get(k);
-  return !!(s && s.freeUntil > Date.now());
+  // 分开存是必须的：共用字段时触发 CUSUM 的那条连接收尾会调 nsOk 把它清掉（见 `nsOk`）
+  const now = Date.now();
+  return !!(s && (s.freeUntil > now || (s.coolLat || 0) > now));
 }
 
 /**
- * 功能：冻结一个刚出问题的节点，并让所有依赖排序的缓存就地失效。
- *
- * 取 `Math.max` 是因为冻结可能被多次触发：短冻结不该把长冻结缩短。
+ * 功能：冻结一个刚出问题的节点（多次触发取较晚者，短冻结不该把长冻结缩短），并让排序缓存就地失效。
  * @param k 节点键 host:port（空串直接忽略）
  * @returns 无
  */
@@ -48,10 +49,8 @@ export function freezeNode(k: string): void {
 }
 
 /**
- * 功能：中转后仍然大量空关闭 → 这个节点基本是坏的。
- *
- * 只看「走了中转」的口径：直连空关闭是目标站的问题，不能算到节点头上。
- * 阈值取「至少 5 次尝试且空关闭过半」，样本更少时不下结论（避免一两次抖动把节点判死）。
+ * 功能：中转后仍然大量空关闭 → 这个节点基本是坏的。只看「走了中转」的口径（直连空关闭是目标站的问题），
+ * 阈值「至少 5 次尝试且空关闭过半」，样本更少时不下结论（避免一两次抖动把节点判死）。
  * @param s 节点统计对象（可为空）
  * @returns 可疑返回 true
  */
@@ -62,11 +61,7 @@ export function suspectOf(s: NodeStats | undefined): boolean {
   return attempts >= 5 && viaP / attempts > 0.5;
 }
 
-/**
- * 功能：可疑节点的 key 版本（面板与规则共用同一份判定，避免两套阈值分叉）。
- * @param k 节点键 host:port
- * @returns 可疑返回 true
- */
+/** 功能：可疑节点的 key 版本（面板与规则共用同一份判定，避免两套阈值分叉）。 */
 export function emptyCloseSuspect(k: string): boolean {
   return suspectOf(NODE_MEMORY.stats.get(k));
 }

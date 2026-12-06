@@ -12,6 +12,7 @@ import { SC } from "../core/const";
 import { VT } from "../facts/verdict";
 import { DOH_ENDPOINTS } from "../proxy/dial";
 import { REFILL_MAX } from "../px/probe";
+import { FAM_BATCH } from "../px/relay-family";
 import { RESTORE_MAX } from "../store/snapshot";
 
 /**
@@ -33,22 +34,35 @@ export const TFB_CALLS = 2;
 export const DNS_BATCH = 2;
 
 /**
+ * 一轮 cron 里 `loadUsers` 要打几次计量 DO。
+ *
+ * `loadUsers` 的权威表只在 DO 里（`src/proxy/users.ts` 的 `/meter/users`），缓存未命中时它是一次
+ * **DO 往返 = 一次子请求**。一轮 cron 里有两处会读用户表（路由入口与 `usageBackfill`），但同一
+ * 个 isolate 的第二次走 5 分钟缓存，所以固定记 1 次。
+ */
+export const USERS_CALLS = 1;
+
+/**
  * 一轮 cron 里**次数固定**的 fetch 子请求支出：每个数字都对应一个真实调用点，改调用点就要同步这里。
  *
  * 只放「一轮固定几次」的项。三批「每人一次 DO 往返」的消费者（增量上报 / 灾备快照 / 用量回填）
  * **不在这里** —— 它们的人数由剩余额度决定，见 `planRound` 的分账（7.242 之前 `pend: 1`、
  * `snap: 4` 按调用点数计，而真实最坏是 32 + 24 次 DO 往返，一轮能到 82 次，越过免费计划 50 次硬上限）。
  * 不把探活算进来：探活走 connect()，不吃 fetch 子请求额度。
- * 也不把 `usageSnapGet` / `loadUsers` / `flushPx` 算进来：它们只打 KV，不吃子请求额度。
+ * `usageSnapGet` / `flushPx` 确实只打 KV，不吃子请求额度，所以不在这里；
+ * 但 `loadUsers`（`/meter/users`）与族探测（`/meter/tf`，一轮最多 `FAM_BATCH` 条）都是
+ * **DO 往返，算子请求** —— 7.242 的注释把前两条混成「只打 KV」，漏扣了 7 次。
  */
 export const SUB_FIXED = {
   refill: REFILL_MAX, // refillPool：最多 REFILL_MAX 个池子源（冷却中的源在池子够多时会被跳过）
   tfb: TFB_CALLS, // tfbRound：一次直连探针 + 一次中继批（DO 内部的抓取记在它自己那笔账上）
   dns: DNS_BATCH * DOH_ENDPOINTS.length, // dnsRound：DNS_BATCH 个站点 × 每站点最多 DOH_ENDPOINTS.length 次 DoH
+  users: USERS_CALLS, // loadUsers：缓存未命中时一次 `/meter/users` DO 往返
+  family: FAM_BATCH, // relayFamilyRound：每轮最多 FAM_BATCH 条中继，每条一次 `/meter/tf` DO 往返
 } as const;
 
 /** 固定支出合计：订阅端与单测直接拿它和硬上限对账 */
-export const SUB_FIXED_N = SUB_FIXED.refill + SUB_FIXED.tfb + SUB_FIXED.dns;
+export const SUB_FIXED_N = SUB_FIXED.refill + SUB_FIXED.tfb + SUB_FIXED.dns + SUB_FIXED.users + SUB_FIXED.family;
 
 /**
  * 「每人一次 DO 往返」的三批消费者在剩余额度里的占比：增量上报 50%、灾备快照 30%，回填拿剩下的。

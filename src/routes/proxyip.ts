@@ -147,12 +147,14 @@ export class ProxyipView {
     if (!CRON_LOCK.claim()) {
       return json({ ok: false, error: "cron in progress", heldMs: CRON_LOCK.age() });
     }
+    // 持有令牌：手动扫描与 cron 共用同一个闩，释放时只能释放自己这一次
+    const manualHeld = CRON_LOCK.heldAt;
     this.lastManualAt = Date.now();
     try {
       await cronScan(this.env).catch((e) => logErr("cron: " + errMsg(e)));
       SEL.afterScan(this.env);
     } finally {
-      CRON_LOCK.release();
+      CRON_LOCK.release(manualHeld);
     }
     return null;
   }

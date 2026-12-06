@@ -2056,8 +2056,9 @@ export async function case164({ fs, ok, eq, W }) {
 export async function case166({ W, eq, ok, fs }) {
   const pl242 = W.planRound(1600, 8);
   const fx242 = W.SUB_FIXED || {};
-  eq("固定支出只有源/判定批/DoH 三笔", Object.keys(fx242).length, 3);
-  eq("固定支出合计 = 三笔之和", W.SUB_FIXED_N, fx242.refill + fx242.tfb + fx242.dns);
+  eq("固定支出是源/判定批/DoH/用户表/族探测五笔", Object.keys(fx242).length, 5);
+  eq("用户表与族探测按 DO 往返计", [fx242.users, fx242.family], [W.USERS_CALLS, W.FAM_BATCH]);
+  eq("固定支出合计 = 五笔之和", W.SUB_FIXED_N, fx242.refill + fx242.tfb + fx242.dns + fx242.users + fx242.family);
   eq("剩额 = 硬上限 − 固定支出", pl242.sub, W.SC.SCAN_SUB - W.SUB_FIXED_N);
   eq("三批分账正好填满剩额", pl242.pend + pl242.snap + pl242.restore, pl242.sub);
   ok("上报额度不超过 PEND_MAX", pl242.pend <= W.SC.PEND_MAX);

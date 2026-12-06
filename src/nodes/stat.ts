@@ -28,11 +28,10 @@ export const TEN_MB = 10 * 1048576;
 
 /** 全零统计行：新建节点、单测与「没有任何样本」的兜底，字段必须与 NodeStats 一致 */
 export const ZERO_STAT: NodeStats = {
-  ok: 0, fail: 0, at: 0, msLocal: 0, streak: 0, blackUntil: 0, freeUntil: 0, lastTry: 0,
+  ok: 0, fail: 0, at: 0, msLocal: 0, streak: 0, blackUntil: 0, freeUntil: 0, coolLat: 0, lastTry: 0,
   probeSamples: 0, pSum: 0, pSumSq: 0, probeFails: 0, cusumSum: 0, cusumBase: 0, tcp: 0, tls: 0, trafficOkW: 0, trafficFailW: 0, okW: 0, failW: 0, eCloseP: 0,
   stallMs: 0, runMs: 0, bytesDown: 0, hist: new Array(HIST_N).fill(0),
   sumW: 0, sumW2: 0, recentBytesW: 0, lastSampleAt: 0,
-  counted: 0,
   winAt: 0, winOk: 0, winFail: 0,
 };
 
@@ -58,18 +57,17 @@ export class NodeStatsTable {
   static nsGet(k: string): NodeStats {
     let s: NodeStats | undefined = NODE_MEMORY.stats.get(k);
     // 懒初始化：节点第一次被记样本时才建对象。字段分四组——可用性、探活样本、真实流量、
-    // 字节直方图（hist 是 32 档对数刻度，pcts 在上面插值）
+    // 字节直方图（hist 是 HIST_N 档对数刻度、起点 HIST_BASE，pcts 在相邻两档之间插值）
     if (!s) {
       s = {
         ok: 0, fail: 0, at: 0, msLocal: 0,
-        streak: 0, blackUntil: 0, freeUntil: 0, lastTry: 0,
+        streak: 0, blackUntil: 0, freeUntil: 0, coolLat: 0, lastTry: 0,
         tcp: 0, tls: 0, okW: 0, failW: 0, stallMs: 0, runMs: 0,
         probeSamples: 0, pSum: 0, pSumSq: 0, probeFails: 0, cusumSum: 0, cusumBase: 0,   // 探活样本 / ttfb 矩 / 变点
         trafficOkW: 0, trafficFailW: 0,                            // 真实流量（只用于可用性）
         eCloseP: 0,                               // 空关闭：只记「走了中转」的口径（直连侧走 cnt("eCloseD")，不进节点统计）
         bytesDown: 0, hist: new Array(HIST_N).fill(0),
         sumW: 0, sumW2: 0, recentBytesW: 0, lastSampleAt: 0,
-        counted: 0,
         winAt: 0, winOk: 0, winFail: 0,
       };
       // 只在这里 set：别处一律拿引用改字段——换对象会让正在跑的连接持有的旧引用失效
@@ -116,7 +114,10 @@ export class NodeStatsTable {
     bumpWin(s, now, true);
     s.okW += 1; s.ok += 1; s.trafficOkW = (s.trafficOkW || 0) + 1;
     const wasCool = s.blackUntil > now || s.freeUntil > now;
-    s.streak = 0; s.blackUntil = 0; s.freeUntil = 0;   // 真流量成功：黑名单和冻结都解除
+    // 成功只解除「这个节点坏了」这类结论（黑名单、回滚冻结）。
+    // 不解除 coolLat：那是「刚刚很慢」的时间窗结论（CUSUM 报警 60 秒），而触发它的那条连接
+    // 收尾时必然调到这里 —— 一并清掉的话，冻结在触发连接结束时就消失，等于从来没有生效过。
+    s.streak = 0; s.blackUntil = 0; s.freeUntil = 0;
     // 只有"刚才还在冷却/冻结"才需要打掉候选缓存；每条成功连接都清会让 2 s 过滤缓存永远失效
     if (wasCool) this.invalidateRank();
     s.at = now;
@@ -212,7 +213,8 @@ export class NodeStatsTable {
   }
 
   /**
-  * 记录一个吞吐样本：进 log2 直方图（带衰减，所以 p90 反映"近期峰值"）。
+  * 记录一个吞吐样本：进 log2 直方图。分位只跟形状有关，而半衰期衰减是等比缩放（形状不变），
+  * 所以「近期」靠下面的变点重置实现，不是靠衰减 —— 旧注释把因果说反了。
   * @param {string} k "host:port"
   * @param {number} bps 字节/秒
   * @param {number} bytes 该样本覆盖的字节数
@@ -240,12 +242,17 @@ export class NodeStatsTable {
     if (prevCap > 0 && bps < prevCap * 0.6) s.cusumBase += Math.log2(prevCap / Math.max(1, bps)) - 0.3;
     else s.cusumBase = Math.max(0, s.cusumBase - 0.15);
     if (s.cusumBase > 1.2) {
+      // 不能只等比缩放直方图：pcts() 先按总和归一，等比缩放后形状不变、每个分位都不动
+      // （tput 模式的 cap 直接读 pcts(s).cap，于是塌陷永远看不见）。只有「丢掉旧形状、
+      // 只用这一条样本重建」才真的把旧的高速证据扔掉。
       s.cusumBase = 0;
-      s.hist = s.hist.map((v) => v * 0.2);
-      s.sumW *= 0.2;
-      s.sumW2 *= 0.04;
-      s.recentBytesW *= 0.2;
-      s.capBps = Math.round(bps);
+      s.hist.fill(0);
+      s.hist[i] = weight;
+      s.sumW = weight;
+      s.sumW2 = weight * weight;
+      s.recentBytesW = Math.max(0, bytes || 0) * weight;
+      // 单一档位重建后 pcts(s).cap 就是这一档的代表值：tput 与 lat 两个模式立刻都用上
+      s.capBps = pcts(s).cap;
     }
     s.bytesDown = (s.bytesDown || 0) + (bytes || 0);
     s.at = now;
@@ -275,7 +282,7 @@ export class NodeStatsTable {
     s.cusumSum = Math.max(0, s.cusumSum + ms - base - Math.max(SC.CUSUM_K, base * 0.25));
     if (s.cusumSum > SC.CUSUM_H) {
       s.cusumSum = 0;
-      s.freeUntil = Math.max(s.freeUntil, Date.now() + SC.CUSUM_FREEZE);
+      s.coolLat = Math.max(s.coolLat || 0, Date.now() + SC.CUSUM_FREEZE);
       this.invalidateRank(); // 冻结立刻从候选表里消失，不能等 2 s 过滤缓存过期
       s.pSum = (s.pSum + ms) / 2;   // 认账：以新水位为基准，否则旧基线会一直报警
       s.msLocal = Math.round(s.pSum);

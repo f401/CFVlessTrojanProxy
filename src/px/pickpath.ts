@@ -258,8 +258,8 @@ export class SitePick {
     // 遍历存活表而不是候选表：候选表是「可用」的排序结果，这里恰恰是它们全都不可用的时候
     for (const k of NODE_MEMORY.alive.keys()) {
       const s = NODE_MEMORY.stats.get(k);
-      // 冷却有两种（判死 / 冻结），取更晚的那个作为「最早能再试」的时刻
-      const until = Math.max(s ? s.blackUntil : 0, s ? s.freeUntil : 0);
+      // 冷却有三种（判死 / 坏节点冻结 / 延迟冻结），取最晚的那个作为「最早能再试」的时刻
+      const until = Math.max(s ? s.blackUntil : 0, s ? s.freeUntil : 0, (s && s.coolLat) || 0);
       const v = costOf(k, mode);
       // 先比恢复时间（早恢复的先试），同刻再比代价 —— 与 `ranked` 的口径一致，只是不看可用性
       if (until < bk || (until === bk && v < bs)) {

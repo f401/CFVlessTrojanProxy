@@ -31,9 +31,15 @@ export class CronLock {
     return true;
   }
 
-  /** 功能：释放闸门（只在该轮真正收尾时调用） */
-  release(): void {
-    this.heldAt = 0;
+  /**
+   * 功能：释放闸门（只在该轮真正收尾时调用）。
+   * @param heldAt 自己那一轮的持有时刻（`claim` 成功后的 `heldAt`）；省略表示无条件释放
+   * @returns 无
+   */
+  release(heldAt?: number): void {
+    // 只释放自己那一轮：超时被接管后，前任的收尾不该把接管者的闩清掉 ——
+    // 否则「卡死一轮」之后闩会短暂消失，第三轮能和接管者并跑，双写 seed、双跑探活。
+    if (heldAt === undefined || this.heldAt === heldAt) this.heldAt = 0;
   }
 
   /**

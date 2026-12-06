@@ -2,6 +2,7 @@
 import { Client } from "tunnelfetch";
 import { splitRelay } from "./relay-addr";
 import { BudgetedIO } from "./budgeted-io";
+import { isBudgetExhausted } from "./budget-ledger";
 import { CONNECT_MS, errMsg, safeSend, withTimeout } from "./util";
 
 // ---- 并入自 transport-types.ts ----
@@ -268,7 +269,11 @@ export class Http80Transport implements ProbeTransport {
       // connect() 惰性：第一次 write 才真正建连，没有上限就会一直挂在这里
       await withTimeout(w.write(req), budget, "timeout");
       w.releaseLock();
-      await Promise.race([pump, new Promise((r) => setTimeout(r, budget))]);
+      // 定时器必须自己清：Promise.race 只是「先到者决定」，输的那个 promise 仍然活着 ——
+      // 每跑一次 http80 探测就留一个 budget 毫秒的定时器（isolate 多挂这么久）
+      let raceTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([pump, new Promise<void>((r) => { raceTimer = setTimeout(r, budget); })]);
+      if (raceTimer !== undefined) clearTimeout(raceTimer);
     } finally {
       try {
         reader.releaseLock();
@@ -481,6 +486,9 @@ export async function fetchSample(
       // 取消失败无所谓：这条连接本来就要丢
     }
   } catch (e) {
+    // 额度用尽不是「目标站慢」：必须原样抛上去，否则诊断结论会把「这一轮没名额了」
+    // 显示成一条 0 字节的慢连接（AGENTS 硬规则：认出 BudgetExhausted 就 rethrow）
+    if (isBudgetExhausted(e)) throw e;
     sample.err = errMsg(e).slice(0, 80);
   }
   clearTimeout(timer);

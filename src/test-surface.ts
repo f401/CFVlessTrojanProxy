@@ -103,7 +103,7 @@ export { ALIVE_MAX, AliveBoard, ProbeCooldown, COOLDOWN, PoolScan, SEED_COLD_N, 
 export { ScanAlive, ScanHouse, ScanProbe, probeBatch, probeOne, RetestQueue, RETEST } from "./px/scan";
 export type { ProbeHit } from "./px/scan";
 export { DIALER, Dialer } from "./proxy/dialer";
-export { familyOfText, RELAY_FAMILY, kindOfIsp } from "./px/relay-family";
+export { familyOfText, RELAY_FAMILY, kindOfIsp, FAM_BATCH } from "./px/relay-family";
 export { SOCKET_DIALER, SocketDialer } from "./proxy/socket-dialer";
 export { MeterDiagnostics } from "./store/meter-diagnostics";
 export { Attacher } from "./proxy/attacher";
@@ -165,7 +165,7 @@ export { recordTraffic } from "./facts/observe";
 export { DIRECT, chanKey, nodeKeyOf } from "./facts/channel";
 export { pxDecision } from "./proxy/pxhook";
 export { DECISION_WHY, HARD_DECISION_WHY } from "./proxy/policy";
-export { DNS_BATCH, SHARE_PEND, SHARE_SNAP, TFB_CALLS, SUB_FIXED, SUB_FIXED_N, planRound, planView } from "./route/budget";
+export { DNS_BATCH, SHARE_PEND, SHARE_SNAP, TFB_CALLS, SUB_FIXED, SUB_FIXED_N, USERS_CALLS, planRound, planView } from "./route/budget";
 export { Prefs } from "./facts/prefs";
 export { vetoRelay, relayProbeNote } from "./facts/relay-health";
 export { HEALTH, RelayHealth, ipOf } from "./facts/relay-health";

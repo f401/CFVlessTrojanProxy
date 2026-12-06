@@ -38,6 +38,8 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
   // 闸门是「持有时间戳 + 截止时间」：上一轮超过 CRON_STALE_MS 还没收尾就允许接管，
   // 否则一次卡死的 DO 子请求会让这个 isolate 的 cron 永久停摆（连手动 refresh 也被挡）。
   if (!CRON_LOCK.claim()) return;
+  // 持有令牌：接管者把 heldAt 换成自己的时刻后，本轮收尾的 release 不该清掉它
+  const cronHeld = CRON_LOCK.heldAt;
   ctx.waitUntil(
     (async () => {
       // 心跳：cron 是唯一没有请求方的后台路径，产出只有 KV 写入。没有这一行时，
@@ -53,7 +55,7 @@ export async function runCron(env: Env, ctx: ExecutionContext): Promise<void> {
         stage = "fail";
         logErr(`cron ${stage}: ${errMsg(e)}`);
       } finally {
-        CRON_LOCK.release();
+        CRON_LOCK.release(cronHeld);
         await kvSet(env, CRON_HEART_KEY, { at: Date.now(), stage }).catch(() => cnt("cronHbFail"));
       }
     })(),

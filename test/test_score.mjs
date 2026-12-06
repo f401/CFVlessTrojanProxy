@@ -1087,7 +1087,11 @@ node("cu1:443", { tcp: 100, pSum: 100, msLocal: 100 });
 W.NodeStatsTable.nsLatency("cu1:443", 400);
 ok("延迟变点：单条慢样本不冻结", !W.NodeStatsTable.nsGet("cu1:443").freeUntil, String(W.NodeStatsTable.nsGet("cu1:443").freeUntil || 0));
 W.NodeStatsTable.nsLatency("cu1:443", 400);
-ok("延迟变点：连续两条大跳立刻冻结", W.NodeStatsTable.nsGet("cu1:443").freeUntil > Date.now(), String(W.NodeStatsTable.nsGet("cu1:443").freeUntil - Date.now()));
+// 延迟报警写的是 coolLat（「刚刚很慢」），不是 freeUntil（「节点坏了」）：两个来源必须分开，
+// 否则触发它的那条连接收尾调 nsOk 就会把它清掉（7.568 起 60 秒冻结在触发连接结束时消失）
+ok("延迟变点：连续两条大跳立刻进延迟冻结", W.NodeStatsTable.nsGet("cu1:443").coolLat > Date.now(), String(W.NodeStatsTable.nsGet("cu1:443").coolLat - Date.now()));
+ok("延迟冻结也要被 isFrozen 认", W.isFrozen("cu1:443"), String(W.NodeStatsTable.nsGet("cu1:443").coolLat - Date.now()));
+ok("延迟冻结不写 freeUntil（不污染「坏节点」语义）", !W.NodeStatsTable.nsGet("cu1:443").freeUntil, String(W.NodeStatsTable.nsGet("cu1:443").freeUntil || 0));
 
 // —— CUSUM 吞吐：带宽崩塌后 cap 立刻掉下来，老直方图不再拖一周 ——
 reset();
@@ -2425,7 +2429,7 @@ eq("DoH 解析服务仍是三个", eps239.length, 3);
 eq("每轮探测站点数是 2", batch239, 2);
 eq("SUB_FIXED.dns = 站点数 × 解析服务数", fixed239.dns, batch239 * eps239.length);
 ok("SUB_FIXED.dns 不再写死 2", fixed239.dns !== 2);
-eq("固定支出合计", W.SUB_FIXED_N, W.SUB_FIXED.refill + W.SUB_FIXED.tfb + W.SUB_FIXED.dns);
+eq("固定支出合计", W.SUB_FIXED_N, W.SUB_FIXED.refill + W.SUB_FIXED.tfb + W.SUB_FIXED.dns + W.SUB_FIXED.users + W.SUB_FIXED.family);
 eq("planRound 扣掉固定支出后的自由额度", W.planRound(0, 0).sub, 48 - W.SUB_FIXED_N);
 ok("最坏一轮（固定 + 三批分账）仍在 48 以内", W.SUB_FIXED_N + W.planRound(0, 0).pend + W.planRound(0, 0).snap + W.planRound(0, 0).restore <= 48);
 const budgetSrc239 = fs.readFileSync("src/route/budget.ts", "utf8");
@@ -2463,7 +2467,7 @@ ok("budget.ts 不再写死 refill: 6", !budgetSrc240.includes("refill: 6,"));
 const tfbCalls241 = W.TFB_CALLS || 0;
 eq("TFB_CALLS 是 2（直连探针 + 中继批）", tfbCalls241, 2);
 eq("SUB_FIXED.tfb 与常量同源", (W.SUB_FIXED || {}).tfb, tfbCalls241);
-eq("固定支出合计随 tfb 一笔更新", W.SUB_FIXED_N, (W.SUB_FIXED || {}).refill + (W.SUB_FIXED || {}).tfb + (W.SUB_FIXED || {}).dns);
+eq("固定支出合计随 tfb 一笔更新", W.SUB_FIXED_N, (W.SUB_FIXED || {}).refill + (W.SUB_FIXED || {}).tfb + (W.SUB_FIXED || {}).dns + (W.SUB_FIXED || {}).users + (W.SUB_FIXED || {}).family);
 eq("planRound 扣掉固定支出后的自由额度", W.planRound(0, 0).sub, W.SC.SCAN_SUB - W.SUB_FIXED_N);
 ok("最坏一轮（固定 + 三批分账）仍在硬上限以内", W.SUB_FIXED_N + W.planRound(0, 0).pend + W.planRound(0, 0).snap + W.planRound(0, 0).restore <= W.SC.SCAN_SUB);
 // 行为面：真跑一批，数调用方这一侧发出的 DO 子请求次数
@@ -4797,6 +4801,47 @@ eq("[478] 同一站点同一秒的重复观测仍是 R_THROTTLED", r478c.reason,
 W.FACT.clear();
 W.SHADOW_TABLE.peers.clear();
 W.SHADOW_TABLE.bigTypical.clear();
+
+// ---- [479] 吞吐变点重建 / 延迟冻结独立成字段 / 子请求固定支出补全 / cron 闩令牌 ----
+const st479 = W.NodeStatsTable.nsGet("h1:443");
+for (let i = 0; i < 5; i++) W.NodeStatsTable.nsSpeed("h1:443", 4 * 1024 * 1024, 8 * 1024 * 1024);
+ok("[479] 高速样本先建立高容量", st479.capBps > 1024 * 1024, String(st479.capBps));
+// 变点越线：旧实现把直方图整表乘 0.2，而 pcts() 先按总和归一 —— 形状不变，分位一个都不动。
+W.NodeStatsTable.nsSpeed("h1:443", 200 * 1024, 1024 * 1024);
+ok("[479] 塌陷样本触发变点后容量立刻落下", st479.capBps < 1024 * 1024, String(st479.capBps));
+W.NodeStatsTable.nsSpeed("h1:443", 180 * 1024, 1024 * 1024);
+ok("[479] 下一条样本也不会把旧的高速证据捡回来", st479.capBps < 1024 * 1024, String(st479.capBps));
+
+W.NodeStatsTable.nsLatency("h2:443", 100);
+W.NodeStatsTable.nsLatency("h2:443", 400);
+W.NodeStatsTable.nsLatency("h2:443", 400);
+ok("[479] CUSUM 报警写 coolLat", W.NodeStatsTable.nsGet("h2:443").coolLat > Date.now(), String(W.NodeStatsTable.nsGet("h2:443").coolLat - Date.now()));
+ok("[479] 报警不写 freeUntil（不污染坏节点语义）", !W.NodeStatsTable.nsGet("h2:443").freeUntil, String(W.NodeStatsTable.nsGet("h2:443").freeUntil || 0));
+W.NodeStatsTable.nsOk("h2:443", 0, 0);
+ok("[479] 成功不清 coolLat（触发它的那条连接收尾就在这里）", W.NodeStatsTable.nsGet("h2:443").coolLat > Date.now(), String(W.NodeStatsTable.nsGet("h2:443").coolLat - Date.now()));
+ok("[479] isFrozen 认 coolLat", W.isFrozen("h2:443"));
+// 对照：回滚冻结（「坏节点」语义）仍然可以被成功解除 —— 两种冻结分开存，行为各按语义走
+W.freezeNode("h3:443");
+ok("[479] 回滚冻结写 freeUntil", W.NodeStatsTable.nsGet("h3:443").freeUntil > Date.now(), String(W.NodeStatsTable.nsGet("h3:443").freeUntil - Date.now()));
+W.NodeStatsTable.nsOk("h3:443", 0, 0);
+ok("[479] 成功可以解除「坏节点」冻结（行为不变）", !W.NodeStatsTable.nsGet("h3:443").freeUntil, String(W.NodeStatsTable.nsGet("h3:443").freeUntil || 0));
+
+eq("[479] 固定支出含用户表 DO 往返", W.SUB_FIXED.users, W.USERS_CALLS);
+eq("[479] 固定支出含族探测 DO 往返", W.SUB_FIXED.family, W.FAM_BATCH);
+eq("[479] 用户表一轮只算一次（第二次走缓存）", W.USERS_CALLS, 1);
+const plan479 = W.planRound(0, 0);
+eq("[479] 自由额度 = 48 - 固定支出", plan479.sub, W.SC.SCAN_SUB - W.SUB_FIXED_N);
+ok("[479] 固定 + 三批仍在 48 以内", W.SUB_FIXED_N + plan479.pend + plan479.snap + plan479.restore <= W.SC.SCAN_SUB, String(W.SUB_FIXED_N + plan479.pend + plan479.snap + plan479.restore));
+
+const lock479 = new W.CronLock();
+ok("[479] 第一次 claim 成功", lock479.claim(1000) === true);
+const token479 = lock479.heldAt;
+ok("[479] 未超时不可重复 claim", lock479.claim(2000) === false);
+ok("[479] 超过 CRON_STALE_MS 可以接管", lock479.claim(1000 + W.SC.CRON_STALE_MS + 1) === true);
+lock479.release(token479);
+ok("[479] 被接管后前任的 release 不能清掉新持有者", lock479.heldAt > 0, String(lock479.heldAt));
+lock479.release(lock479.heldAt);
+eq("[479] 自己那一轮 release 正常生效", lock479.heldAt, 0);
 
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

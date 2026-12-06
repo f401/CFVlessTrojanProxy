@@ -640,7 +640,7 @@ const sum = q.adm;
   eq("剩余 fetch 额度 = 硬上限 − 固定支出", l0.sub, W.SC.SCAN_SUB - W.SUB_FIXED_N);
   ok("剩余额度非负", l0.sub >= 0, String(l0.sub));
   ok("固定支出不到硬上限的一半", W.SUB_FIXED_N * 2 <= W.SC.SCAN_SUB, String(W.SUB_FIXED_N));
-  eq("固定支出只剩三笔（源/判定批/DoH）", Object.keys(W.SUB_FIXED).length, 3);
+  eq("固定支出五笔（源/判定批/DoH/用户表/族探测）", Object.keys(W.SUB_FIXED).length, 5);
   ok("上报与快照不再算作固定支出（人数由分账决定）", W.SUB_FIXED.pend === undefined && W.SUB_FIXED.snap === undefined);
 }
 
