@@ -4,6 +4,9 @@ import { availOf, effView, TEN_MB, ZERO_STAT, pFailFast, pFailOf, pStallOf, Node
 import type { EffView } from "./stat";
 import { pcts } from "../core/hist";
 
+// 平均绝对偏差 → 正态 σ 折 1.2533（1.4826 是「中位数绝对偏差」的系数，会把抖动高估约 18%）
+const MAD_TO_SIGMA = 1.2533;
+
 // ---- 并入自 score-health.ts ----
 /* 节点健康度：冷却黑名单、回滚冻结、空关闭可疑、可用性。
    这里原本是 `Scorer` 类上的六个方法，但类里一个字段都没有 —— 状态全在 `NODE_MEMORY.stats`，
@@ -185,8 +188,10 @@ export class ScoreModel {
     const confL = 1 - Math.exp(-e.latN / 4);
     // 有真实样本就直接用（Lobs 里已带 PROBE_W 底仓），否则按「探活 + 先验」的置信度混合
     const latencyMs = realW > 0 ? Lobs : confL * probeL + (1 - confL) * Lprior;
-    // 抖动：对单个离群点平方级敏感，这里按 MAD 再稳一次（样本已 winsorize）
-    const jitMs = realL > 0 ? s.pSumSq * 1.4826 : 0;
+    // 抖动：对单个离群点平方级敏感，这里按 MAD 再稳一次（样本已 winsorize）。
+    // `pSumSq` 是「相对均值的平均绝对偏差」，折算成正态 σ 用 1.2533；1.4826 是
+    // 「中位数绝对偏差」的系数，套在这里会把抖动系统性高估约 18%。
+    const jitMs = realL > 0 ? s.pSumSq * MAD_TO_SIGMA : 0;
     return { latencyMs, jitMs };
   }
 

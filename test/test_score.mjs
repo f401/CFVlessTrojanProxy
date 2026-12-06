@@ -4868,5 +4868,22 @@ const out481 = await new W.TunnelFetchTransport().probe("example.com", "", "/", 
 eq("[481] 空中继也记了一笔子请求", gate481.calls, 1);
 ok("[481] 错误来自闸门而不是超时", String(out481.err || "").includes("gate stub481"), String(out481.err || "(none)"));
 
+// ---- [482] 抖动必须有值：首笔偏差不能被丢弃，折算用平均绝对偏差的系数 ----
+const statSrc482 = fs.readFileSync("src/nodes/stat.ts", "utf8");
+const scoreSrc482 = fs.readFileSync("src/nodes/score.ts", "utf8");
+ok("[482] 抖动是纯 EWMA（0 不再是「未初始化」）", statSrc482.includes("s.pSumSq = s.pSumSq * 0.6 + devMs * 0.4;"), "仍带「0 视为未初始化」的三角，抖动永远起不来");
+ok("[482] 折算系数是 1.2533 且有名字", scoreSrc482.includes("const MAD_TO_SIGMA = 1.2533;") && scoreSrc482.includes("s.pSumSq * MAD_TO_SIGMA"), "仍用 1.4826 裸数字");
+reset();
+node("jf2:443", { tcp: 100 });
+W.NodeStatsTable.nsLatency("jf2:443", 100);
+W.NodeStatsTable.nsLatency("jf2:443", 100);
+eq("[482] 平稳样本抖动为 0", Math.round(W.scoreParts("jf2:443", "lat").jitMs), 0);
+W.NodeStatsTable.nsLatency("jf2:443", 300);
+const jitA482 = W.scoreParts("jf2:443", "lat").jitMs;
+ok("[482] 一次 3 倍延迟就让抖动起来（且只吃 0.4 权重）", jitA482 > 20 && jitA482 < 160, jitA482.toFixed(1));
+W.NodeStatsTable.nsLatency("jf2:443", 200);
+const jitB482 = W.scoreParts("jf2:443", "lat").jitMs;
+ok("[482] 抖动随新样本回落（EWMA 会收敛，不是单调累积）", jitB482 > 0 && jitB482 < jitA482, `${jitA482.toFixed(1)} -> ${jitB482.toFixed(1)}`);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

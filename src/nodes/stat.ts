@@ -276,7 +276,11 @@ export class NodeStatsTable {
     const base = s.pSum || ms;
     const x = Math.min(ms, base * 3 + 200);   // 一条 2 秒的怪连接不该把均值抬高一周
     s.pSum = s.pSum ? s.pSum * 0.6 + x * 0.4 : x;
-    s.pSumSq = s.pSumSq ? s.pSumSq * 0.6 + Math.abs(x - base) * 0.4 : 0;   // MAD，不是方差
+    // 抖动 = 相对当前均值的平均绝对偏差（EWMA）。绝不能写成 `s.pSumSq ? … : 0`：
+    // 那个三角把「当前值是 0」当成「还没初始化」，于是它永远停在 0、`jitMs` 恒为 0（JIT_W 成了死参数）。
+    // 0 本身就是合法初值 —— 平稳样本收敛到 0，一条离群连接只按 0.4 的权重进账。
+    const devMs = Math.abs(x - base);
+    s.pSumSq = s.pSumSq * 0.6 + devMs * 0.4;   // MAD，不是方差
     s.msLocal = Math.round(s.pSum);
     // CUSUM：连续偏高才累加，越过 h 立刻挪走流量（比失败阶梯早好几个样本）
     s.cusumSum = Math.max(0, s.cusumSum + ms - base - Math.max(SC.CUSUM_K, base * 0.25));
