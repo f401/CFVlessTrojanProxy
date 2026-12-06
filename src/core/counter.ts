@@ -79,6 +79,7 @@ export class Counter {
     "logsDoFail",
   "dayDoFail",
   "shardBad",
+  "shardOrphan",
     "capSet",
     "capNoise",
     "rehab",

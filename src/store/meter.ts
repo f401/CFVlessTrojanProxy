@@ -77,6 +77,10 @@ export class Meter {
         await this.loadShards();
         return;
       }
+      // `a` 整个键都没了，但分片可能还在（「先写分片、后写 a」的最后一步被杀）。必须在
+      // 任何一次 `save()` 之前把它们抢回来：否则下面的迁移 `save()` 会拿空事实表覆盖分片
+      // 再删掉它们，七张表永久清零。`-1` 表示「按分片里票数最多的代号自救」。
+      await this.loadShards(-1);
       // 老结构（c/e/s/g 四个键）：读出来顺手迁到新键，再删掉旧的
       let migrated = false;
       const v = await this.state.storage.get("c");
@@ -120,8 +124,6 @@ export class Meter {
           // 但必须留痕，否则「用量在迁移后回到 0」看起来像账本错了而不是迁移没成（7.478）
           cnt("meterMigrateFail");
         }
-        // 老布局的分片同样要读：从 7.218 起事实表可能只存在于 f1/f2/f3 里
-        await this.loadShards();
       }
     });
   }
@@ -180,8 +182,8 @@ export class Meter {
    * 塞在任一条里都会让另一条漏读 —— 表现为「重启后事实全空」。
    * @returns {Promise<void>}
    */
-  private async loadShards(): Promise<void> {
-    const parts = await readShards(this.env, this.state.storage, this.ledger.fs);
+  private async loadShards(want = this.ledger.fs): Promise<void> {
+    const parts = await readShards(this.env, this.state.storage, want);
     // 存储键与内存字段名不同（存储格式一经写入就不能改，否则老数据读不回来），
     // 逐项映射在 `MeterState.restore()` 里：改名时只改那一处。
     this.ledger.restore(parts);

@@ -2152,7 +2152,9 @@ const meterSrc = storeSrc();
 ok("单值预算常量在位", meterSrc.includes("const VALUE_MAX = 120000;"), true);
 ok("分片键是三片", meterSrc.includes('const SHARD_KEYS = ["f1", "f2", "f3"] as const;'), true);
 ok("装得下就单键、装不下才拆", meterSrc.includes("if (estSize(env, whole) <= VALUE_MAX) {"), true);
-ok("两条恢复路径都读分片", (meterSrc.match(/await this\.loadShards\(\);/g) || []).length === 2, (meterSrc.match(/await this\.loadShards\(\);/g) || []).length);
+// 两条恢复路径都要碰分片：`a` 存在那条走 `loadShards()`（代号来自 `a`），
+// `a` 整个丢失那条必须在任何 `save()` 之前走 `loadShards(-1)` 自救
+ok("两条恢复路径都读分片", (meterSrc.match(/await this\.loadShards\(/g) || []).length === 2, (meterSrc.match(/await this\.loadShards\(/g) || []).length);
 
 /* ---------- 220) 分片带代号：残留分片不能盖掉新写的单键值 ---------- */
 const stampDo = mkDO();
@@ -2186,7 +2188,7 @@ ok("读分片时比代号", msSrc220.includes("if (Number(o.fs) !== want) {") &&
 ok("代号为 0 就不读分片", msSrc220.includes("if (!want) return out;"));
 ok("save 之后记住本次代号", storeSrc().includes("this.ledger.fs = await saveState(this.env, this.state.storage, this.ledger.parts());"));
 ok("恢复时把 a 里的代号读出来", storeSrc().includes("this.fs = Number((body as unknown as { fs?: number }).fs) || 0;"));
-ok("loadShards 把代号传下去", storeSrc().includes("readShards(this.env, this.state.storage, this.ledger.fs)"));
+ok("loadShards 把代号传下去", storeSrc().includes("readShards(this.env, this.state.storage, want)") && storeSrc().includes("loadShards(want = this.ledger.fs)"));
 // ── 第 221 组：账本解不开时不能静默从零开始（换 kek / 值损坏）
 const mkMeter = (store, kek) => {
   let gate = Promise.resolve();
@@ -4659,5 +4661,89 @@ const bad475 = await do475.m.fetch(new Request("https://meter/add", { method: "P
 eq("[475] 坏 JSON 的 /add 返回 400", bad475.status, 400);
 const empty475 = await do475.m.fetch(new Request("https://meter/add", { method: "POST", body: "" }));
 eq("[475] 空体的 /add 仍返回 200", empty475.status, 200);
+
+// ---------------------------------------------------------------- [476] 分片写盘：原子性、孤儿自救、健康度地板
+/** 只实现 put/delete/get 的 DO storage 桩：failOn 这个键的第 failTimes 次 put 抛错 */
+function mini476(seed = {}, failOn = "", failTimes = 0) {
+  const kv = new Map(Object.entries(seed));
+  let left = failTimes;
+  return {
+    kv,
+    put: async (k, v) => {
+      if (k === failOn && left > 0) {
+        left -= 1;
+        throw new Error("storage write failed: " + k);
+      }
+      kv.set(k, v);
+      return undefined;
+    },
+    delete: async (k) => {
+      kv.delete(k);
+      return undefined;
+    },
+    get: async (k) => kv.get(k),
+  };
+}
+
+// ① 削体积必须作用在副本上：第 2 片写失败时，活表里的旧行不能跟着消失
+// 要真的走到分片分支：900 行 × 300 字节 ≈ 270 KB，超过单值上限（128 KB）才会拆三片
+const big476 = "x".repeat(300);
+const rows476 = 900;
+const vtLive476 = {};
+for (let i476 = 0; i476 < rows476; i476 += 1) vtLive476["k" + i476] = { at: i476 + 1, t: big476 };
+const stBad476 = mini476({}, "f2", 1);
+let threw476 = "";
+try {
+  await W.saveState(null, stBad476, {
+    c: { d: "2026-12-06" }, g: {}, s: {}, e: [], cl: [],
+    vt: vtLive476, hl: {}, eg: {}, ps: {}, dead: {}, blk2: {}, dns: {},
+  });
+} catch (err) {
+  threw476 = String((err && err.message) || err);
+}
+ok("[476] 分片写失败会抛错让调用方回滚", threw476.includes("f2"), "真实抛出：" + threw476);
+eq("[476] 写失败后活表一行不少（没被就地削掉）", Object.keys(vtLive476).length, rows476);
+const stOk476 = mini476({}, "", 0);
+await W.saveState(null, stOk476, {
+  c: { d: "2026-12-06" }, g: {}, s: {}, e: [], cl: [],
+  vt: vtLive476, hl: {}, eg: {}, ps: {}, dead: {}, blk2: {}, dns: {},
+});
+ok("[476] 全部落盘后活表被削到与磁盘一致", Object.keys(vtLive476).length < rows476, "削后条数：" + Object.keys(vtLive476).length);
+
+// ② 孤儿分片：a 丢了但 f1/f2/f3 还在时，按票数最多的代号自救
+const orphan476 = mini476({
+  f1: { vt: { k1: { at: 5 } }, hl: { "1.1.1.1": { ok: 1, bad: 0, dead: 0, at: 5 } }, fs: 777 },
+  f2: { eg: { "1.1.1.1": { f: 4, at: 5 } }, ps: {}, dead: {}, fs: 777 },
+  f3: { blk2: {}, dns: {}, fs: 777 },
+});
+const rec476 = await W.readShards(null, orphan476, -1);
+eq("[476] 孤儿分片按代号自救读到 vt", Object.keys(rec476.vt || {}).join(","), "k1");
+eq("[476] 孤儿分片自救把 dns 表也带走（空表也要在）", JSON.stringify(rec476.dns || null), "{}");
+const plain476 = await W.readShards(null, orphan476, 0);
+eq("[476] 代号 0 时仍把分片当残留（不读）", Object.keys(plain476).length, 0);
+const mixed476 = mini476({
+  f1: { vt: { old: { at: 1 } }, fs: 111 },
+  f2: { eg: { x: { f: 4, at: 1 } }, fs: 111 },
+  f3: { dns: { y: { at: 1 } }, fs: 222 },
+});
+const pick476 = await W.readShards(null, mixed476, -1);
+eq("[476] 孤儿自救取票数多的代号（2:1）", Object.keys(pick476.vt || {}).join(","), "old");
+eq("[476] 票少的那片不并进来", JSON.stringify(pick476.dns || null), "null");
+
+// ③ 健康度地板：纯 bad 证据永远进不到 0.3 以下，所以本地否决线只对 dead 生效
+const hp476 = new W.RelayHealth();
+// note(node, down, ok)：down>0 但没整页 = bad（连上了、只拿到小响应）；down=0 = dead
+for (let i = 0; i < 60; i += 1) hp476.note("9.9.9.9:443", 1000, false);
+const sc476 = hp476.score("9.9.9.9");
+ok("[476] 60 次只有小响应的中继分数仍高于 0.3", sc476 > 0.3 && sc476 < 0.35, "实际：" + sc476.toFixed(3));
+// vetoRelay 读的是全局单例 HEALTH，所以这里用只在本组出现过的 IP 往单例里喂证据
+for (let i = 0; i < 60; i += 1) W.HEALTH.note("9.9.9.31:443", 1000, false);
+eq("[476] 这种中继不会被本地健康度否决", W.vetoRelay("", "9.9.9.31"), false);
+const hp476b = new W.RelayHealth();
+for (let i = 0; i < 60; i += 1) hp476b.note("8.8.8.8:443", 0, true);
+ok("[476] 60 次零字节收尾的中继落到 0.3 以下", hp476b.score("8.8.8.8") < 0.3, "实际：" + hp476b.score("8.8.8.8").toFixed(3));
+for (let i = 0; i < 60; i += 1) W.HEALTH.note("8.8.8.31:443", 0, false);
+eq("[476] 零字节的中继被否决", W.vetoRelay("", "8.8.8.31"), true);
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

@@ -146,15 +146,18 @@ export async function saveState(env: Env | null, st: MiniStore, parts: MeterStor
     for (const k of SHARD_KEYS) await st.delete(k);
     return 0;
   }
-  const f1: Record<string, Record<string, unknown>> = { vt: parts.vt as unknown as Record<string, unknown>, hl: parts.hl as unknown as Record<string, unknown> };
+  // 削体积必须作用在**副本**上：`fitBag` 是就地删除，如果直接削活表，下面任一片 `put` 失败、
+  // `save()` 抛错让调用方回滚内存时，被削掉的那些行在内存里也不存在了 —— 回滚只能还原
+  // 「刚加的增量」，还原不了「被削掉的旧证据」，于是封锁判定会静默退回「未判定」。
+  const f1: Record<string, Record<string, unknown>> = { vt: { ...(parts.vt as unknown as Record<string, unknown>) }, hl: { ...(parts.hl as unknown as Record<string, unknown>) } };
   const f2: Record<string, Record<string, unknown>> = {
-    eg: parts.eg as unknown as Record<string, unknown>,
-    ps: parts.ps as unknown as Record<string, unknown>,
-    dead: parts.dead as unknown as Record<string, unknown>,
+    eg: { ...(parts.eg as unknown as Record<string, unknown>) },
+    ps: { ...(parts.ps as unknown as Record<string, unknown>) },
+    dead: { ...(parts.dead as unknown as Record<string, unknown>) },
   };
   const f3: Record<string, Record<string, unknown>> = {
-    blk2: parts.blk2 as unknown as Record<string, unknown>,
-    dns: parts.dns as unknown as Record<string, unknown>,
+    blk2: { ...(parts.blk2 as unknown as Record<string, unknown>) },
+    dns: { ...(parts.dns as unknown as Record<string, unknown>) },
   };
   fitBag(env, f1);
   fitBag(env, f2);
@@ -170,7 +173,31 @@ export async function saveState(env: Env | null, st: MiniStore, parts: MeterStor
   await st.put("f2", await seal(env as Env, { fs, ...f2 }));
   await st.put("f3", await seal(env as Env, { fs, ...f3 }));
   await st.put("a", await seal(env as Env, { ...hot, fs }));
+  // 三片与 `a` 全部落盘之后，才把活表削到与磁盘一致：内存与存储不能各说一套，
+  // 否则下一秒 `delta()` 会把已经不在磁盘上的行当成新证据再发一遍。
+  pruneLike(parts.vt as unknown as Record<string, unknown>, f1.vt);
+  pruneLike(parts.hl as unknown as Record<string, unknown>, f1.hl);
+  pruneLike(parts.eg as unknown as Record<string, unknown>, f2.eg);
+  pruneLike(parts.ps as unknown as Record<string, unknown>, f2.ps);
+  pruneLike(parts.dead as unknown as Record<string, unknown>, f2.dead);
+  pruneLike(parts.blk2 as unknown as Record<string, unknown>, f3.blk2);
+  pruneLike(parts.dns as unknown as Record<string, unknown>, f3.dns);
   return fs;
+}
+
+/**
+ * 把活表削成与刚写进磁盘的那份一致（删掉磁盘上没有的键）。
+ *
+ * 只删不加：磁盘上是这份表的子集，所以这里不需要（也不能）写回任何值 ——
+ * 写回会让活表里那些「刚被别的路径改过」的字段被旧副本盖掉。
+ * @param {Record<string, unknown>} live 内存里的活表
+ * @param {Record<string, unknown>} saved 刚写进磁盘的副本
+ * @returns {void}
+ */
+function pruneLike(live: Record<string, unknown>, saved: Record<string, unknown>): void {
+  for (const key of Object.keys(live)) {
+    if (!(key in saved)) delete live[key];
+  }
 }
 
 /**
@@ -188,6 +215,37 @@ export async function readShards(
   want: number,
 ): Promise<MeterStore> {
   const out: MeterStore = {};
+  // `want < 0` = `a` 整个键都不见了（不是「事实在 a 里」）。这种情况只可能由「先写分片、
+  // 后写 a」的最后一步失败造成：`a` 没了，分片还在，而 `want = 0` 会把它们全判成残留、
+  // 下一次 `save()` 走单键分支时再删掉 —— 七张事实表就这么静默清零。这里改成按分片里
+  // 出现最多的代号自救（同一个代号写三片，最后一轮写入的代号票数最多）。
+  if (want < 0) {
+    const held: Array<{ o: MeterStore; fs: number }> = [];
+    for (const key of SHARD_KEYS) {
+      const raw = await st.get(key);
+      if (!raw) continue;
+      const o = await unseal<MeterStore>(env as Env, raw as never);
+      if (!o || typeof o !== "object") continue;
+      held.push({ o, fs: Number(o.fs) || 0 });
+    }
+    if (!held.length) return out;
+    const votes = new Map<number, number>();
+    for (const h of held) votes.set(h.fs, (votes.get(h.fs) || 0) + 1);
+    let best = 0;
+    let bestN = -1;
+    for (const [fs, n] of votes) {
+      if (n > bestN || (n === bestN && fs > best)) {
+        best = fs;
+        bestN = n;
+      }
+    }
+    cnt("shardOrphan");
+    for (const h of held) {
+      if (h.fs !== best) continue;
+      adoptShard(out, h.o);
+    }
+    return out;
+  }
   // `want` 是 `a` 里的代号：0（或缺失）说明事实已经在 `a` 里，任何分片都是上一轮的残留
   if (!want) return out;
   // 恢复失败必须留证据（7.228）：以前三种情况都只是 `continue`，于是「七张事实表全空」
@@ -211,14 +269,27 @@ export async function readShards(
       cnt("shardBad");
       continue;
     }
-    if (o.vt) out.vt = o.vt;
-    if (o.hl) out.hl = o.hl;
-    if (o.eg) out.eg = o.eg;
-    if (o.ps) out.ps = o.ps;
-    if (o.dead) out.dead = o.dead;
-    if (o.blk2) out.blk2 = o.blk2;
-    if (o.dns) out.dns = o.dns;
+    adoptShard(out, o);
   }
   return out;
 
+}
+
+/**
+ * 把一份解出来的分片里的七张表并进结果（只填有的字段）。
+ *
+ * 为什么单独一个函数：正常路径与「`a` 丢失」的自救路径必须用同一套字段映射，
+ * 两处各写一遍就有第二次漏字段的机会（历史上漏过 `dns`）。
+ * @param {MeterStore} out 结果
+ * @param {MeterStore} o 分片原文
+ * @returns {void}
+ */
+function adoptShard(out: MeterStore, o: MeterStore): void {
+  if (o.vt) out.vt = o.vt;
+  if (o.hl) out.hl = o.hl;
+  if (o.eg) out.eg = o.eg;
+  if (o.ps) out.ps = o.ps;
+  if (o.dead) out.dead = o.dead;
+  if (o.blk2) out.blk2 = o.blk2;
+  if (o.dns) out.dns = o.dns;
 }

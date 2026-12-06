@@ -198,6 +198,7 @@ export { FACT_TTL, PAGE_ABS, mergeAt, mergeBlk } from "./core/facts";
 export { MeterAdd } from "./store/meteradd";
 export { FactMerger } from "./store/factmerge";
 export type { FactTables } from "./store/metershard";
+export { readShards, saveState } from "./store/metershard";
 export type { FactMergeTarget } from "./store/factmerge";
 export { BLK_TTL, BIG_PEER, BIG_WIN, DEAD_TTL, TINY_ABS, WRITE_GAP, commitFact, factKey, isTiny } from "./facts/commitfact";
 export { ShadowTable, SHADOW_TABLE, FACT, FactShadow, shadowCtx, shadowObs } from "./facts/factshadow";
