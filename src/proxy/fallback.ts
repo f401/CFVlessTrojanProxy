@@ -114,6 +114,9 @@ export async function dialAnother(
   // 第二层：过滤器把候选全否掉时，宁可试「最不坏」的那一条也不要把连接判死 ——
   // 与主路径 leastBad 同一个思路：判封锁只说明「这个出口对这个站不行」，
   // 但冷 isolate + 全池被封的组合下，直接放弃等于必然失败，试一次至少还有机会。
+  // 兜底那一条不在 ALT_DIAL 的计数里：`ALT_DIAL` 约束的是**循环内**按序试的次数，
+  // 这一条是「过滤器把候选全否掉」时的最后一次机会（候选全否时 tally.failed 本来就是 0）。
+  // 最坏 主路径 1 + 循环 2 + 兜底 1 = 4，正好是请求级 connect 名额，不算超额。
   if (spare) {
     const got = await openAlt(st, spare, st.node, budget, tag || "");
     if (got.sock) return got.sock;
@@ -333,7 +336,7 @@ export class SessionRouter {
     }
     // 用户点名节点：失败回调里记 rgFail 并关连接，绝不换节点/回落（?node= 的硬语义）
     // 但如果这一站刚在这条中继上停过，就别再撞同一条：留空让它按正常候选重挑
-    const node = TRAFFIC_MEMORY.preferRelay(host) ? "" : o.pinnedNode || "";
+    const pin = TRAFFIC_MEMORY.preferRelay(host) ? "" : o.pinnedNode || "";
     // 这里不能恒写 `cf: true`：`?px=1` 会把非 CF 目标也推进中继腿，恒写 true 等于向
     // 下游（viaFallback 的门、emptyCloseNonCf 的判据）谎称目标是 CF 托管站点。
     stamp(o.conn, { cf: cfTarget });
@@ -342,10 +345,27 @@ export class SessionRouter {
       o.conn.failed = true;
       cnt("rgFail");
       kickFlush(o.env, o.conn.id);
-      logErr(`node ${node}: ${msg}`, host);
+      logErr(`node ${o.conn.node || pin || "(none)"}: ${msg}`, host);
       o.onHangUp(1011, msg);
     };
-    const picked = await o.regionPicker.openPinned(o.env, node, o.conn, o.budget, onFail);
+    // 空 pin 绝不能交给 openPinned：它对空地址判「地址无效」并 onHangUp(1011)，
+    // 于是 `?px=1`（没带 node=）必然 1011，钉住的节点在某个站点停过一次之后也
+    // 永远换不到别的中继 —— 「按正常候选重挑」这句注释从来没有实现过。
+    let picked: Socket | null = null;
+    if (pin) {
+      picked = await o.regionPicker.openPinned(o.env, pin, o.conn, o.budget, onFail);
+    } else {
+      const alt = parseProxyIp(await SEL.current(o.env, o.mode, o.conn, host, cfTarget));
+      if (alt) {
+        cnt("pinRotate");
+        const got = await openAlt(o.conn, alt.host + ":" + alt.port, "", o.budget, host);
+        if (got.sock) picked = got.sock;
+        else logErr(`pin rotate failed ${host}: ${got.err || "no socket"}`, host);
+      } else {
+        cnt("pinRotateNone");
+      }
+      if (!picked) onFail("没有可用的中继");
+    }
     // 本该走中继却没拿到 socket（候选为空 / 全被判死）⇒ 调用方会静默落到直连。
     // 这不是用户意图，必须留痕：线上 `?px=1` 曾 12 MB 全程走直连而日志里看不出来。
     if (!picked) {

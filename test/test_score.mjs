@@ -4507,6 +4507,16 @@ eq("[468] 更晚的 first 不会把首次使用推后", do468.m.ledger.usage.fir
 const mset468src = fs.readFileSync("src/store/meter.ts", "utf8");
 ok("[468] 恢复门槛含当日维度", mset468src.includes("needDay"), "跨零点的 /set 会被整条跳过");
 ok("[468] 恢复门槛含首次使用时间", mset468src.includes("needFirst"), "first 更早的证据不能丢");
+
+// [469] 第 23 轮：钉节点不再把空串交给 openPinned / 额度耗尽不算节点的错 /
+// 补救链兜底那一次也算进 ALT_DIAL / 热清单只记一次
+const fb469 = fs.readFileSync("src/proxy/fallback.ts", "utf8");
+ok("[469] 钉节点走 openPinned 前先判空", fb469.includes("if (pin) {") && !fb469.includes("openPinned(o.env, node,"), "空串交给 openPinned 会被判「地址无效」并 1011");
+ok("[469] 空 pin 交给正常候选重挑", fb469.includes('cnt("pinRotate")') && fb469.includes("openAlt(o.conn, alt.host"), "?px=1 不带 node 时必须换一条中继，而不是立刻挂断");
+const rg469 = fs.readFileSync("src/proxy/region.ts", "utf8");
+eq("[469] 地区分支三处建连失败都识别额度耗尽", (rg469.match(/isBudgetExhausted\(/g) || []).length, 3);
+ok("[469] 额度耗尽不计节点冷却", rg469.includes('cnt("regionBudget")') && rg469.includes('onFail("建连额度不足")'), "把好节点罚进冷却后，下一次请求也救不回来");
+const cs469 = fs.readFileSync("src/proxy/conn-settle.ts", "utf8");
+ok("[469] 结算侧热清单有 hotNoted 守卫", cs469.includes("if (!v.hotNoted && v.node") && cs469.includes("hotNoted: boolean"), "同一条连接写两次 KV，cnt(hotNote) 会翻倍");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
-

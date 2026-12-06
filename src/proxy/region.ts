@@ -10,6 +10,8 @@ import { aliveList } from "../px/pool";
 import { keyOf } from "../px/const";
 import { splitRelay } from "../core/relay-addr";
 import { isBlack, isFrozen } from "../nodes/score";
+import { isBudgetExhausted } from "../core/budget-ledger";
+import { cnt } from "../core/counter";
 
 interface RegionOpts {
   /** 本次请求的额度：地区分流同样要从两个出口取号 */
@@ -50,7 +52,13 @@ export class RegionPicker {
       stamp(conn, { via: "node" });
       conn.retried = true;
       return sock;
-    } catch {
+    } catch (e) {
+      // 额度耗尽不是这个节点的问题：罚它会把好节点推出池子，换一条也一样拨不动
+      if (isBudgetExhausted(e)) {
+        cnt("regionBudget");
+        onFail("建连额度不足");
+        return null;
+      }
       // 同国家再试一个，仍然失败就结束（不跨地区）
       NodeStatsTable.nsFail(conn.node); // 冷却坏节点，否则下一条连接还会撞同一个
       failed = conn.node;
@@ -62,8 +70,10 @@ export class RegionPicker {
           stamp(conn, { via: "node" });
           conn.retried = true;
           return sock2;
-        } catch {
+        } catch (e2) {
           // 这一条也失败：落到下面的“都没有可用节点”分支
+          // 额度耗尽同样不算节点的错，只记一笔：否则面板会看到一条无辜的冷却记录
+          if (isBudgetExhausted(e2)) cnt("regionBudget");
         }
       }
       // 只在换了节点才再罚一次：没有备选时 conn.node 还是刚罚过的那一个，
@@ -108,11 +118,16 @@ export class RegionPicker {
       stamp(conn, { via: "node" });
       conn.retried = true;
       return sock;
-    } catch {
+    } catch (e) {
+      // 与上面同理：额度不足既不该罚节点（它没坏），也不该报「连接失败」误导面板
+      if (isBudgetExhausted(e)) {
+        cnt("regionBudget");
+        onFail("建连额度不足");
+        return null;
+      }
       NodeStatsTable.nsFail(k);
       onFail(`节点 ${node} 连接失败`);
       return null;
     }
   }
 }
-

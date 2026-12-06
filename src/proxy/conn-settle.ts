@@ -201,6 +201,8 @@ export interface SettleView {
   siteEmitted: number;
   counted: number;
   failed: boolean;
+  /** 本次连接是否已把「这条中继能用」记进热清单（`px:hot`）；`tunnel.ts` 的 noteHot 在第一块 ≥64 KB 数据上就置位 */
+  hotNoted: boolean;
   directFail: boolean;
   /** 本窗口应贡献多少直方图权重（实现在 `Connection`，因为它要写 `sampleW`） */
   takeWeight(bytes: number, dt: number, factor?: number): number;
@@ -239,7 +241,10 @@ export class ConnSettle {
     // 探活整轮超时的时候（线上 alive 常为 0），冷启动唯一还能拿到的候选就来自这里。
     // 判据用 `via !== direct/v6` 而不是 `=== "node"`：中继连接的标签可能被后续
     // 记账改写成别的名字（7.560 首次上线时 `hotNote` 计数为 0 就是这么漏掉的）。
-    if (v.node && v.down >= 65536 && v.via !== "direct" && v.via !== "v6") {
+    // `hotNoted` 守卫：同一条连接在传输路径（`tunnel.ts` 的 noteHot）已经记过一次，
+    // 这里再记就会多一次 KV 读 + 一次 KV 写，并把 `cnt("hotNote")` 翻倍 ——
+    // 那个计数正是判断「热清单到底有没有生效」的证据，翻倍后与两条连接无法区分。
+    if (!v.hotNoted && v.node && v.down >= 65536 && v.via !== "direct" && v.via !== "v6") {
       const relayIp = relayIpOf(v.node);
       if (relayIp) {
         void hotNote(v.env, relayIp)

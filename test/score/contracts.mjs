@@ -7437,7 +7437,7 @@ export async function case311({ W, ok, fs }) {
   ok("[410] 不需要中继时仍钉中继候选", fb410.includes('o.conn.forceRelayIp = o.pinnedNode || ""'), "丢掉了用户点名的节点");
   ok(
     "[410] 需要中继仍硬钉",
-    fb410.indexOf("const wantPin =") < fb410.indexOf("const node = TRAFFIC_MEMORY.preferRelay(host) ?"),
+    fb410.indexOf("const wantPin =") < fb410.indexOf("const pin = TRAFFIC_MEMORY.preferRelay(host) ?"),
     "硬钉分支被删",
   );
   const dl410 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
