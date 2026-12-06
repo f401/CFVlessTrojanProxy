@@ -1552,7 +1552,9 @@ export async function case308({ fs, regionsSource, readView, ok, W, eq }) {
 export async function case309({ fs, ok, W }) {
   const tr408 = fs.readFileSync("src/core/transport.ts", "utf8");
   const sub408 = fs.readFileSync("src/views/sub.ts", "utf8");
-  ok("[408] 有中继时强制隧道", tr408.includes("forceTunnel: !!relay"), "没传 forceTunnel，native fetch 会忽略 connect 回调");
+  // 7.568 起无中继的腿已经在方法开头委派给 GatewayFetchTransport，走到 Client 时必有中继，
+  // 所以这里恒为 true（仍以 relay 真假决定会被 [408] 自己的旧判据咬住）
+  ok("[408] 走到隧道客户端时强制隧道", tr408.includes("forceTunnel: true"), "没传 forceTunnel，native fetch 会忽略 connect 回调");
   ok("[408] Clash MATCH 指向手动组", sub408.includes("`  - MATCH,${G_MAN}`"), "MATCH 仍锁在 url-test，自选节点不生效");
   const auth408 = { list: [{ id: "u408", pwd: "p", note: "", enabled: true, managed: true, pinnedNodes: ["45.151.183.22:443"] }], uuids: new Set(), trojan: new Map(), ok: true };
   const clash408 = W.renderClash(

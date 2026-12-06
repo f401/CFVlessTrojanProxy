@@ -4857,5 +4857,16 @@ eq("[480] 快照键也只有两类", Object.keys(new W.BudgetLedger("cron").snap
 eq("[480] 请求形态仍是 4 条腿 + 6 次子请求", [new W.BudgetLedger("request").cap("connect"), new W.BudgetLedger("request").cap("sub")], [4, 6]);
 eq("[480] 不限额账本两个类别都是 MAX_SAFE_INTEGER", [W.BudgetLedger.unlimited().cap("connect"), W.BudgetLedger.unlimited().cap("sub")], [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
 
+// ---- [481] 无中继的隧道探测必须走直连实现（子请求要进账本） ----
+const tunnelSrc481 = fs.readFileSync("src/core/transport.ts", "utf8");
+ok("[481] 无中继时委派给 GatewayFetchTransport", tunnelSrc481.includes("if (!relay) return new GatewayFetchTransport().probe(host, \"\", path, timeoutMs, gate);"), "隧道实现对空中继仍然自己 new Client");
+ok("[481] 委派发生在拆地址之前（不再构造无人接管的 dial）", tunnelSrc481.indexOf("if (!relay) return new GatewayFetchTransport()") < tunnelSrc481.indexOf("const dial = () => gate.openSocket(relayHost, relayPort);"), "两段顺序不对");
+ok("[481] 走到 Client 时 forceTunnel 恒为真", tunnelSrc481.includes("forceTunnel: true") && !tunnelSrc481.includes("forceTunnel: !!relay"), "仍以 relay 真假决定是否强制隧道");
+// 行为：给一个会抛哨兵的假闸门，直连腿必须走到 gate.fetch（旧实现会退回原生 fetch，拿不到这个 err）
+const gate481 = { calls: 0, fetch: async () => { gate481.calls += 1; throw new Error("gate stub481"); } };
+const out481 = await new W.TunnelFetchTransport().probe("example.com", "", "/", 120, gate481);
+eq("[481] 空中继也记了一笔子请求", gate481.calls, 1);
+ok("[481] 错误来自闸门而不是超时", String(out481.err || "").includes("gate stub481"), String(out481.err || "(none)"));
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

@@ -79,7 +79,7 @@ export class TunnelFetchTransport implements ProbeTransport {
   readonly relayAware = true;
 
   /**
-   * 功能：对目标发一次请求（中继为空则直连），整段包在超时里。
+   * 功能：对目标发一次请求（中继为空则委派给直连实现），整段包在超时里。
    * @param host 目标主机名
    * @param relay 中继 `host:port`；空串表示直连
    * @param path 请求路径
@@ -90,14 +90,18 @@ export class TunnelFetchTransport implements ProbeTransport {
     const startedAt = Date.now();
     // 建连一律经额度闸门：tunnelfetch 只要一个 `connect` 回调，我们交给它的就是闸门的方法
     const gate = gateArg || BudgetedIO.unlimited();
+    // 没有中继的腿就是「运行时出口直连」——正是 GatewayFetchTransport 的活。绝不能在本类里
+    // `new Client({ connect: undefined })`：tunnelfetch 见 connect 为空会退回原生 fetch，这次子请求
+    // 便绕过 `gate.fetch` 的账本（全仓唯一计费点），把 50 次硬上限估得比现实宽；委派后直连腿才记账。
+    if (!relay) return new GatewayFetchTransport().probe(host, "", path, timeoutMs, gate);
     // 拆 `host:port` 必须走 splitRelay：IPv6 字面量自带冒号，`lastIndexOf(":")` 会把
     // `2a06:98c0::1:443` 拆成 host=`2a06`、port=`98c0`（7.180 在 http80 修过同一处）
-    const [relayHost, relayPort] = relay ? splitRelay(relay, 443) : ["", 443];
-    const dial = relay ? () => gate.openSocket(relayHost, relayPort) : undefined;
-    // 有中继时必须 forceTunnel：否则 tunnelfetch 的 nativeFetchCanServe 判定平台 fetch 能直连目标，
-    // 就直接用运行时 fetch 发请求、完全忽略 connect 回调 —— 探测拿到的是直连结果（不存在的 IP 也 200），
-    // 中继标签只是事后贴上去的。只有强制隧道才会真把 TCP 落到中继上；无中继的直连对照腿保持原生 fetch。
-    const client = new Client({ connect: dial, forceTunnel: !!relay } as unknown as ConstructorParameters<typeof Client>[0]);
+    const [relayHost, relayPort] = splitRelay(relay, 443);
+    const dial = () => gate.openSocket(relayHost, relayPort);
+    // 走到这里必有中继，因此必须 forceTunnel：否则 tunnelfetch 的 nativeFetchCanServe 判定平台 fetch
+    // 能直连目标，就直接用运行时 fetch 发请求、完全忽略 connect 回调 —— 探测拿到的是直连结果
+    // （不存在的 IP 也 200），中继标签只是事后贴上去的。只有强制隧道才会真把 TCP 落到中继上。
+    const client = new Client({ connect: dial, forceTunnel: true } as unknown as ConstructorParameters<typeof Client>[0]);
     // 抓「请求 + 读体」这整段：只给 fetch 加超时，读体阶段照样能挂住
     let work: Promise<{ status: number; server: string; body: ArrayBuffer }> | null = null;
     try {
