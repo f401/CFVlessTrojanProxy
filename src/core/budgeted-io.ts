@@ -207,7 +207,24 @@ function rewrap(sock: Socket, state: ChunkBuf, reader: ReadableStreamDefaultRead
  * @returns {Promise<Socket>} 已完成 SOCKS5 握手、可直接读写的 socket
  */
 export async function socks5Open(gate: BudgetedIO, proxy: SocksEndpoint, target: SocksEndpoint): Promise<Socket> {
-  const sock = await withTimeout(gate.openSocket(proxy.host, proxy.port), CONNECT_MS);
+  // 超时只是「不再等」：那条迟到的 connect 还在跑，连上后会一直占着免费计划的并发名额
+  // （全局只有 6 个）。全仓另外四处建连点都关迟到 socket，只有这里漏了 ——
+  // 而调用方正是 `?s5=` 这条用户可反复触发的路。
+  const pending = gate.openSocket(proxy.host, proxy.port);
+  const sock = await withTimeout(pending, CONNECT_MS).catch((e) => {
+    void pending
+      .then((late) => {
+        try {
+          late.close();
+        } catch {
+          // 已经被别处关掉了
+        }
+      })
+      .catch(() => {
+        // 本来就没连上，没有 socket 要关
+      });
+    throw e;
+  });
   const reader = sock.readable.getReader();
   const state: ChunkBuf = { buf: new Uint8Array(0) };
   try {

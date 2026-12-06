@@ -215,6 +215,7 @@ export class ProxySession {
         region: this.ipRegion,
         payload: u8.subarray(r.offset),
         budget: this.budget,
+        pinOnly: !!(this.pinnedNode || this.socksNode),
       },
       sock,
     );

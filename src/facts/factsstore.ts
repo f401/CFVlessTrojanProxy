@@ -99,7 +99,9 @@ const TABLES: FactTable[] = [
 
 /** 门面的返回形状：按字段名给「并入行数」/「快照」。 */
 type RowCounts = { eg: number; ps: number; dead: number; blk2: number; dns: number };
-type SnapView = { eg: unknown; ps: unknown; dead: unknown; blk: unknown; dns: unknown };
+// 键名必须等于各表的 `kind`（`blk` 那张表自 v7.x 起叫 `blk2`）：写 `blk` 会让类型撒谎，
+// 而 `/health` 实际只发 `blk2`，读 `snap().blk` 的代码永远拿到 undefined。
+type SnapView = { eg: unknown; ps: unknown; dead: unknown; blk2: unknown; dns: unknown };
 
 /**
  * 功能：会同步的事实表的门面 —— 收口「冷启动合并 → 上行增量 → ack/nack」三段生命周期。

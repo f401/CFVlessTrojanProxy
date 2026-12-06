@@ -44,6 +44,8 @@ export interface AttachOpts {
   payload: Uint8Array;
   /** 本次请求的额度：补救链的每一次建连都从这里取号 */
   budget: BudgetedIO;
+  /** `?node=` / `?s5=` 点名了出口：补救链不许偷偷换成随机中继（点名 = 只走这一条） */
+  pinOnly?: boolean;
 }
 
 /**
@@ -174,8 +176,13 @@ export class Attacher {
     // 0 字节既可能是目标拒，也可能是中继侧丢包，够不上「同窗口一通道通一通道不通」的封禁证据。
     const relayIp = splitRelay(conn.node || "", 443)[0];
     if (relayIp) JUDGE.markNeg(host, relayIp, Date.now());
+    // 换中继重试有两条硬边界（补救链原来一条都没守）：非 CF 托管目标结构上转发不了
+    // （一次 0 字节关闭会再花 2~3 个 connect 去试代码自己写清楚的必败路径），
+    // 以及 `?node=` / `?s5=` 点名的出口不许被静默换掉（出口 IP 一变用户看不出来）。
+    if (!conn.cf) cnt("noRelayNonCf");
+    const noRetry = !conn.cf || !!o.pinOnly;
     // 同一跳最多换一条中继：换第三跳解决不了「这个站经中转走不通」这件事
-    if ((conn.pxTries || 1) < 2) {
+    if (!noRetry && (conn.pxTries || 1) < 2) {
       const s2 = await dialAnother(env, conn, o.mode, o.budget, host, region || undefined);
       if (s2) {
         // 递归回来时 run 会接管新 socket，旧的已在 run 开头释放

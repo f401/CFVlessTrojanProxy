@@ -47,7 +47,7 @@ export class Meter {
     this.ledger = new MeterState();
     // 端点拿到的是「账本本体 + DO 状态 + 落盘回调」三样，不持有 Meter 本身：
     // 否则回滚/落盘都要绕回外壳，端点的失败语义就说不清。
-    this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save(), this);
+    this.endpoints = new MeterEndpoints(this.ledger, () => this.save(), this);
     this.state.blockConcurrencyWhile(async () => {
       // 用户表与账本分开存（`u` / `uv` 两个键）：它由面板低频改写、体积与账本无关，
       // 混进按体积拆片的 `a` 里会出现「用户表把账本挤出分片」这种互相牵连的故障
@@ -72,6 +72,11 @@ export class Meter {
           // 真正的写入让 save() 先把原文备份到 `a_bak`（人工可抢救）。
           cnt("doBad");
           this.ledger.keepBackup(all);
+          // 账本解不开时 ledger.fs 还是初值 0，而 loadShards() 把 0 当成「事实已经都在 `a` 里、
+          // 分片全是残片」⇒ 一张分片都不读；接着任意一次 save() 走单键分支会删掉全部分片，
+          // 七张事实表永久清零。所以这里必须走和「`a` 整个缺失」同一条自救路径（-1 = 按票数自救）。
+          await this.loadShards(-1);
+          return;
         }
         // 分片要在 `a` 之后再读：装不下时事实表搬去了 f1/f2/f3，只读 `a` 会看到空表
         await this.loadShards();
@@ -243,7 +248,7 @@ export class MeterEndpoints {
   /** `/add` 的合并器：八段口径各一个方法（见 `src/store/meteradd.ts`） */
   private readonly adder = new MeterAdd();
   /**
-   * 诊断端点分派器（stage/tim/iter/burn/burnjs/crypto/tfb/tf）。
+   * 诊断端点分派器（tim/iter/burn/burnjs/crypto/tfb/tf）。
    *
    * 无状态，本来是个模块级单例；7.352 起由端点对象自己持有 —— 它分派的是「这个 DO 的
    * 诊断端点」，和 `adder`、`ledger` 一样属于本对象，读代码时不必再跳到模块尾部找实例。
@@ -251,15 +256,13 @@ export class MeterEndpoints {
   private readonly diagnostics = new MeterDiagnostics();
 
   /**
-   * 构造：只保存账本、DO 状态、落盘回调与用户表宿主，不做 I/O。
+   * 构造：只保存账本、落盘回调与用户表宿主，不做 I/O。
    * @param {MeterState} ledger 账本本体（`Meter` 持有并负责恢复）
-   * @param {DurableObjectState} state DO 状态对象（诊断端点要用 storage）
    * @param {() => Promise<void>} persist 落盘回调（`Meter.save`）
    * @param {UserTableHost} users 用户表宿主（`/users` 与 `/usu` 两个端点用）
    */
   constructor(
     private readonly ledger: MeterState,
-    private readonly state: DurableObjectState,
     private readonly persist: () => Promise<void>,
     private readonly users: UserTableHost,
   ) {}
@@ -276,10 +279,10 @@ export class MeterEndpoints {
     // `/add` 是唯一会改账本的端点，必须最先处理
     if (p.endsWith("/add")) return this.add(req);
 
-    // 只读诊断端点（stage/tim/iter/burn/burnjs/crypto/tfb/tf）整体交给 MeterDiagnostics：
+    // 只读诊断端点（tim/iter/burn/burnjs/crypto/tfb/tf）整体交给 MeterDiagnostics：
     // 它们不落盘、不碰账目，挤在这里只会把真正管账的那段埋掉。
     // 它们也不消费请求体，所以放在读账本之前不影响 `/seed`、`/set` 的 body。
-    const diagnostic = await this.diagnostics.run(p, url, this.state);
+    const diagnostic = await this.diagnostics.run(p, url);
     if (diagnostic) return diagnostic;
 
     const read = this.read(p);

@@ -2122,7 +2122,7 @@ export async function case166({ W, eq, ok, fs }) {
   ok("budget 不再把上报/快照当固定支出", !bud242.includes("pend: 1,") && !bud242.includes("snap: 4,"));
   ok("budget 有分账常量", bud242.includes("export const SHARE_PEND = 0.5;") && bud242.includes("export const SHARE_SNAP = 0.3;"));
   ok("planRound 按占比切并夹到各自上限", bud242.includes("cap(sub * SHARE_PEND, SC.PEND_MAX)") && bud242.includes("cap(sub * SHARE_SNAP, SC.SNAP_MAX)"));
-  ok("cron 把三个额度分别传下去", cron242.includes("PEND.flush(env, true, plan.pend)") && cron242.includes("usageSnapWrite(env, users.list, plan.snap, snap)") && cron242.includes("restorePick(allIds, plan.restore)"));
+  ok("cron 把三个额度分别传下去", cron242.includes("PEND.flush(env, true, plan.pend)") && cron242.includes("usageSnapWrite(env, users.list, plan.snap, snap ?? undefined)") && cron242.includes("restorePick(allIds, plan.restore)"));
   ok("cron 不再自己夹 RESTORE_MAX", !cron242.includes("RESTORE_MAX"));
   ok("pendFlush 尊重传入额度", pend242.includes("Math.min(SC.PEND_MAX, max)"));
   ok("usageSnapWrite 尊重传入额度", snap242.includes("Math.min(SC.SNAP_MAX, max)"));
@@ -2422,12 +2422,12 @@ export async function case173({ W, eq, ok, debugAll, fs }) {
     return (await W.debug(ctx248(env, qs))).json();
   };
 
-  for (const qs of ["?burn=10&n=p248", "?stage=1&n=p248", "?tim=10&n=p248", "?iter=1000&n=p248", "?burnjs=10&n=p248", "?crypto=1&n=p248"]) {
+  for (const qs of ["?burn=10&n=p248", "?tim=10&n=p248", "?iter=1000&n=p248", "?burnjs=10&n=p248", "?crypto=1&n=p248"]) {
     const j = await run248(qs, {});
     eq(qs + " 时 ok 为 false（DO 5xx 不是成功）", j.ok, false);
     eq(qs + " 带出 DO 的状态码", j.doStatus, 500);
   }
-  const halfInput = await run248("?stage=1&n=p248", { status: 200, body: '{"stage":"ok"}' });
+  const halfInput = await run248("?tim=10&n=p248", { status: 200, body: '{"out":200}' });
   eq("DO 回 200 时 ok 仍为 true", halfInput.ok, true);
   eq("DO 回 200 时带出状态码", halfInput.doStatus, 200);
 
@@ -2446,7 +2446,7 @@ export async function case173({ W, eq, ok, debugAll, fs }) {
   const srcMeter275 = debugSrc(fs);
   ok("转发分支带出 DO 状态码", srcMeter275.includes("ok: resp.ok, doStatus: resp.status"));
   ok("六个转发分支已交给 DebugMeterProbes", srcDbg248.includes("DEBUG.probes.run(x, x.url, x.id)") && !srcDbg248.includes("searchParams.get(\"burn\")"));
-  ok("回填分支用 seedOk", srcDbg248.includes("let seedOk = false;") && srcDbg248.includes("return json({ ok: seedOk, doStatus: seedStatus, seeded });"));
+  ok("回填分支用 seedOk", srcDbg248.includes("let seedOk = false;") && srcDbg248.includes("return json({ ok: seedOk, doStatus: seedStatus, cached: seedOk, seeded });"));
   ok("钉节点分支用 fx.ok 判定落盘", srcDbg248.includes('anchor: fx.ok ? "ok" : "fail"'));
 }
 
@@ -3091,14 +3091,14 @@ export async function case192({ W, eq, ok, debugAll, fs }) {
     return { body: await (await W.debug(ctx)).json(), sink: { ...sink } };
   };
 
-  // ① 六个参数都走同一条路径：DO 回 500 时 ok 必须是 false，并且带出真实状态码
-  for (const qs of ["?burn=10&n=p275", "?stage=1&n=p275", "?tim=10&n=p275", "?iter=1000&n=p275", "?burnjs=10&n=p275", "?crypto=1&n=p275"]) {
+  // ① 五个参数都走同一条路径：DO 回 500 时 ok 必须是 false，并且带出真实状态码
+  for (const qs of ["?burn=10&n=p275", "?tim=10&n=p275", "?iter=1000&n=p275", "?burnjs=10&n=p275", "?crypto=1&n=p275"]) {
     const r = await run275(qs);
     eq(qs + " 的 ok 是 DO 的真实状态", r.body.ok, false);
     eq(qs + " 带出 DO 状态码", r.body.doStatus, 500);
   }
 
-  // ② 查询串只由规格表拼：`ms` 类端点带值、`/stage` 与 `/crypto` 是空查询
+  // ② 查询串只由规格表拼：`ms` 类端点带值、`/crypto` 是空查询
   const burn275 = await run275("?burn=10&n=p275");
   ok("burn 把 ms=10 拼进 DO 查询串", burn275.sink.url.includes("/burn?ms=10"), burn275.sink.url);
   const crypto275 = await run275("?crypto=1&n=p275");
@@ -3113,10 +3113,8 @@ export async function case192({ W, eq, ok, debugAll, fs }) {
   const crNoName = await run275("?crypto=1");
   ok("crypto 用自己的实例前缀", crNoName.sink.name.startsWith("7c53c12a-88b1-4fda-b6e7-4da62e47a4e1::cr"), crNoName.sink.name);
 
-  // ④ stage 需要固定实例：没说实例名就直接报错，绝不读一个随机实例上的空标记
-  const stageNoName = await run275("?stage=1");
-  eq("stage 缺 &n= 时如实报错", stageNoName.body.error, "need &n=<inst>");
-  eq("stage 缺 &n= 时不发 DO 请求", stageNoName.sink.calls, 0);
+  // ④ `/stage` 已退场（它读的 `pstage` 全仓零写入端）：规格表里不该再有它
+  ok("stage 已从规格表退场", !W.DEBUG.probes.specs.some((x275) => x275.param === "stage"), "恒回 null 的端点会让人以为「探过、没问题」");
 
   // ⑤ 没绑定 METER 时给出可读错误，而不是抛 TypeError
   const noMeter275 = await run275("?burn=10", { noMeter: true });
@@ -3124,14 +3122,14 @@ export async function case192({ W, eq, ok, debugAll, fs }) {
 
   // ⑥ 结构断言：规格表是数据、类持有派发、debug.ts 只剩一行委托
   ok("暴露了 DebugMeterProbes 单例", W.DEBUG.probes && typeof W.DEBUG.probes.run === "function");
-  eq("规格表六行对应六个端点", W.DEBUG.probes.specs.length, 6);
+  eq("规格表五行对应五个端点", W.DEBUG.probes.specs.length, 5);
   ok(
-    "规格表覆盖六个参数名",
-    ["burn", "stage", "tim", "iter", "burnjs", "crypto"].every((p) => W.DEBUG.probes.specs.some((x) => x.param === p)),
+    "规格表覆盖五个参数名",
+    ["burn", "tim", "iter", "burnjs", "crypto"].every((p) => W.DEBUG.probes.specs.some((x) => x.param === p)),
   );
   const dbgSrc275 = debugAll().split(/\r?\n/).join("\n");
   ok("debug.ts 只留一行委托", dbgSrc275.includes("DEBUG.probes.run(x, x.url, x.id)"));
-  ok("debug.ts 不再自己读这六个参数", !dbgSrc275.includes("searchParams.get(\"burn\")") && !dbgSrc275.includes("searchParams.get(\"burnjs\")") && !dbgSrc275.includes("searchParams.get(\"crypto\")"));
+  ok("debug.ts 不再自己读这五个参数", !dbgSrc275.includes("searchParams.get(\"burn\")") && !dbgSrc275.includes("searchParams.get(\"burnjs\")") && !dbgSrc275.includes("searchParams.get(\"crypto\")"));
   const dmSrc275 = debugSrc(fs);
   ok("派发路径带出真实状态码", dmSrc275.includes("ok: resp.ok, doStatus: resp.status"));
   ok("派发路径统一用 withTimeout 包住 DO 调用", dmSrc275.includes("withTimeout(stub.fetch(") && dmSrc275.includes("spec.budgetMs"));
@@ -4305,7 +4303,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("四个旧名字在测试窗口里都拿不到", [W.TABLES, W.NETS, W.ACTIONS, W.METER_PROBES].every((x) => x === undefined), true);
   // 行为面：组合根持有的就是那四个实例，且规格表仍是只读常量
   ok("组合根持有四个组件", W.DEBUG instanceof W.DebugSuite && W.DEBUG.tables instanceof W.DebugTables && W.DEBUG.nets instanceof W.DebugNets && W.DEBUG.actions instanceof W.DebugActions && W.DEBUG.probes instanceof W.DebugMeterProbes, "");
-  eq("计量探测的规格表是六个只读端点", W.DEBUG.probes.specs.length, 6);
+  eq("计量探测的规格表是五个只读端点", W.DEBUG.probes.specs.length, 5);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
   ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 122, "");
@@ -4508,7 +4506,7 @@ export async function case231({ fs, ok, mkDO, eq }) {
 
   // Meter 只剩生命周期：字段 + 构造 + loadShards + save + fetch
   ok("[320] Meter 持有端点类字段", msrc.includes("private readonly endpoints: MeterEndpoints;"));
-  ok("[320] 端点在构造函数里装配", msrc.includes("this.endpoints = new MeterEndpoints(this.ledger, this.state, () => this.save(), this);"));
+  ok("[320] 端点在构造函数里装配", msrc.includes("this.endpoints = new MeterEndpoints(this.ledger, () => this.save(), this);"));
   const meterBody = msrc.slice(msrc.indexOf("export class Meter {"), msrc.indexOf("export class MeterEndpoints"));
   ok("[320] Meter 不再自己实现端点分发", !meterBody.includes("async handle(req: Request)"));
   ok("[320] Meter 不再自己处理 /add", !meterBody.includes("async add(req: Request)"));
@@ -6347,11 +6345,12 @@ export async function case259({ fs, ok, eq, W }) {
   ok("352·模块级诊断单例已撤", (all352.match(/export const METER_DIAGNOSTICS = new MeterDiagnostics\(\);/g) || []).length === 0);
   ok("352·端点按类名引入分派器", meter352.includes(`import { MeterDiagnostics } from "./meter-diagnostics";`) && !meter352.includes("import { METER_DIAGNOSTICS }"));
   ok("352·端点对象自己持有分派器", meter352.includes("private readonly diagnostics = new MeterDiagnostics();"));
-  ok("352·分派走自己的字段", meter352.includes("this.diagnostics.run(p, url, this.state)") && !meter352.includes("METER_DIAGNOSTICS.run("));
+  ok("352·分派走自己的字段", meter352.includes("this.diagnostics.run(p, url)") && !meter352.includes("METER_DIAGNOSTICS.run("));
   ok("352·诊断类仍在原文件里", diag352.includes("export class MeterDiagnostics"));
   ok("352·窗口里不再导出单例", !surf352.includes("METER_DIAGNOSTICS"));
   eq("352·独立分派器仍判非诊断端点", await new W.MeterDiagnostics().run("/add", new URL("https://meter/add"), state352), null);
-  ok("352·独立分派器仍能跑诊断端点", (await new W.MeterDiagnostics().run("/stage", new URL("https://meter/stage"), state352)) instanceof Response);
+  // `/stage` 已退场（零写入端），改用一个仍然存在的只读端点验证独立实例能跑
+ok("352·独立分派器仍能跑诊断端点", (await new W.MeterDiagnostics().run("/iter", new URL("https://meter/iter?n=10"))) instanceof Response);
   ok("352·旧单例在窗口里已消失", W.METER_DIAGNOSTICS === undefined);
   ok("352·端点对象的字段就是分派器", new W.MeterEndpoints(new W.MeterState(), state352, async () => {}).diagnostics instanceof W.MeterDiagnostics);
 }

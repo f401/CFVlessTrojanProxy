@@ -8,7 +8,7 @@ import { probeTf } from "../core/transport";
  * 把真正管账目的那段埋掉了。搬到一处之后 `Meter` 只剩分派，而这里每个端点一个方法，
  * 方法名就是它的用途（`timerProbe` / `cpuBurnProbe` / `relayBatchProbe`…）。
  *
- * 纪律：这些端点**不落盘**（`stagedSnapshot` 只读），除 `/stage` 外不碰 storage；
+ * 纪律：这些端点**不落盘**（一个都不碰 storage）；
  * 结论由调用方并入既有批次，不额外产生 KV 写与 DO 往返。
  */
 export class MeterDiagnostics {
@@ -16,11 +16,11 @@ export class MeterDiagnostics {
    * 功能：按端点名分派；不是诊断端点就返回 null，让调用方继续走账目分支。
    * @param {string} pathname 请求路径（形如 `https://meter/tim`）
    * @param {URL} url 完整 URL（取查询参数）
-   * @param {DurableObjectState} state DO 状态对象（只有 `/stage` 用得到）
    * @returns {Promise<Response | null>} 诊断响应；不属于本类时返回 null
    */
-  async run(pathname: string, url: URL, state: DurableObjectState): Promise<Response | null> {
-    if (pathname.endsWith("/stage")) return this.stagedSnapshot(state);
+
+  async run(pathname: string, url: URL): Promise<Response | null> {
+
     if (pathname.endsWith("/tim")) return this.timerProbe(url);
     if (pathname.endsWith("/iter")) return this.iterationProbe(url);
     if (pathname.endsWith("/burn")) return this.cryptoBurnProbe(url);
@@ -31,15 +31,7 @@ export class MeterDiagnostics {
     return null;
   }
 
-  /**
-   * 功能：读上一次探测写下的阶段标记（只读，不落盘）。
-   * @param {DurableObjectState} state DO 状态对象
-   * @returns {Promise<Response>} `{ stage }`；没写过时为 null
-   */
-  private async stagedSnapshot(state: DurableObjectState): Promise<Response> {
-    const stage = await state.storage.get("pstage");
-    return Response.json({ stage: stage || null });
-  }
+
 
   /**
    * 功能：量 DO 里 `setTimeout` 到底会不会触发。

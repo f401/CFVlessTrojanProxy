@@ -116,7 +116,9 @@ export async function dialAnother(
   // 但冷 isolate + 全池被封的组合下，直接放弃等于必然失败，试一次至少还有机会。
   // 兜底那一条不在 ALT_DIAL 的计数里：`ALT_DIAL` 约束的是**循环内**按序试的次数，
   // 这一条是「过滤器把候选全否掉」时的最后一次机会（候选全否时 tally.failed 本来就是 0）。
-  // 最坏 主路径 1 + 循环 2 + 兜底 1 = 4，正好是请求级 connect 名额，不算超额。
+  // 累计次数不设闸门：数据面账本是 `BudgetedIO.unlimited()`（`budget-ledger` 里 `request.connect = 4`
+  // 是个没生效过的常量），真实最坏 ≈ dial4(3) + dial 内 dial4(3) + 兜底(1) + 换中继(2+1) ≈ 10 次。
+  // 免费计划限的是**并发** 6 个，由 `CONNECT_MS` 与 `SOCKET_DIALER` 保证，不是这里的累计数。
   if (spare) {
     const got = await openAlt(st, spare, st.node, budget, tag || "");
     if (got.sock) return got.sock;

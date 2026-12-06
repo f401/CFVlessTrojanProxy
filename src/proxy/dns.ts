@@ -1,5 +1,6 @@
 import type { Connection } from "./connection";
 import { BudgetedIO } from "../core/budgeted-io";
+import { isBudgetExhausted } from "../core/budget-ledger";
 import { safeSend, timeoutSignal } from "../core/util";
 import { cnt } from "../core/counter";
 
@@ -72,8 +73,11 @@ export async function handleDns(
         body: dnsMsg,
       });
     } catch (e) {
-      // 7.508：有限账本用完时只丢这一个查询（客户端会重试），绝不让异常冒到连接泵把整条隧道带走
-      cnt("dnsBudget");
+      // 7.508：有限账本用完时只丢这一个查询（客户端会重试），绝不让异常冒到连接泵把整条隧道带走。
+      // 但别把 DoH 自己的 5 秒超时（AbortError）也算成「额度用尽」—— 那会把真实故障藏进
+      // 一个看起来「省着用」的仪表里，dnsBudget 也就失去了意义。
+      if (isBudgetExhausted(e)) cnt("dnsBudget");
+      else cnt("dnsFail");
       return;
     }
     const ab = await resp.arrayBuffer();

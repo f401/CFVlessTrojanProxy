@@ -199,12 +199,16 @@ export class DebugActions {
       seedOk = r.ok;
       seedStatus = r.status;
       seeded = await r.json();
-      // 回填成功后立刻刷新本地缓存：否则下一次 `/` 仍读到回填前的 0
-      METER_CLIENT.cache.set(id, { v: seeded, t: Date.now() });
+      // 回填成功后立刻刷新本地缓存：否则下一次 `/` 仍读到回填前的 0。
+      // 但只缓存成功的结果：DO 回 500 时 `seeded` 是错误体（`{ ok: false, err }`），把它当用量
+      // 写进缓存会让 `meterGet` 在 15 秒内把「读失败」显示成「用量为 0」——`snapshot.ts` 的
+      // `restoreUsage` 与 `stats.ts` 的 `seedIfEmpty` 这两个同类写入点都在 `if (!r.ok)` 之后
+      // 才写缓存，这里原先漏了同一个守卫（三条路径只有一条不加防护）。
+      if (seedOk) METER_CLIENT.cache.set(id, { v: seeded, t: Date.now() });
     } catch (e) {
       return json({ ok: false, error: String(errMsg(e)) });
     }
-    return json({ ok: seedOk, doStatus: seedStatus, seeded });
+    return json({ ok: seedOk, doStatus: seedStatus, cached: seedOk, seeded });
   }
 }
 
@@ -212,9 +216,9 @@ export class DebugActions {
 // ---- 并入自 debug-meter.ts ----
 /**
  * 一条「计量 DO 诊断探测」的调用规格。
- * 六个诊断端点的形状完全一样：校验管理员 → 取一个带实例名的 DO → 带上参数 fetch →
+ * 五个诊断端点的形状完全一样：校验管理员 → 取一个带实例名的 DO → 带上参数 fetch →
  * 把 DO 的响应体塞进 `{ ok, doStatus, <item> }`。差别只有参数名、默认实例名、超时与结果键，
- * 所以它们应该是数据，而不是六个几乎逐字重复的 if 块。
+ * 所以它们应该是数据，而不是五个几乎逐字重复的 if 块。
  */
 export interface ProbeSpec {
   /** URL 上的开关参数名（`?burn=` 等），值会被当作数字参数带给 DO */
@@ -231,8 +235,7 @@ export interface ProbeSpec {
   readonly budgetMs: number;
   /** 实例名的前缀：同一个前缀 + 时间戳，避免上一次被 CPU 墙打断的实例把队列挂在 pending */
   readonly instPrefix: string;
-  /** 是否必须带 `&n=<inst>`（读回上一次探测写下的阶段标记时才需要固定实例） */
-  readonly needInst: boolean;
+
 }
 
 /**
@@ -245,28 +248,27 @@ export interface ProbeSpec {
  */
 export class DebugMeterProbes {
   /**
-   * 六个诊断端点的调用规格（`?burn=` / `?stage=` / `?tim=` / `?iter=` / `?burnjs=` / `?crypto=`）。
-   * `stage` 是唯一需要固定实例名的：它读回「上一次探测写下的阶段标记」，换个实例就读不到。
+   * 五个诊断端点的调用规格（`?burn=` / `?tim=` / `?iter=` / `?burnjs=` / `?crypto=`）。
    */
   readonly specs: readonly ProbeSpec[] = [
-    { param: "burn", url: "https://meter/burn", queryKey: "ms", queryDefault: 50, item: "burn", budgetMs: 15000, instPrefix: "burn", needInst: false },
-    { param: "stage", url: "https://meter/stage", queryKey: "", queryDefault: 0, item: "stage", budgetMs: 8000, instPrefix: "", needInst: true },
-    { param: "tim", url: "https://meter/tim", queryKey: "ms", queryDefault: 0, item: "out", budgetMs: 20000, instPrefix: "t", needInst: false },
-    { param: "iter", url: "https://meter/iter", queryKey: "n", queryDefault: 1000000, item: "iter", budgetMs: 20000, instPrefix: "it", needInst: false },
-    { param: "burnjs", url: "https://meter/burnjs", queryKey: "ms", queryDefault: 20, item: "burn", budgetMs: 20000, instPrefix: "js", needInst: false },
-    { param: "crypto", url: "https://meter/crypto", queryKey: "", queryDefault: 0, item: "crypto", budgetMs: 25000, instPrefix: "cr", needInst: false },
+    { param: "burn", url: "https://meter/burn", queryKey: "ms", queryDefault: 50, item: "burn", budgetMs: 15000, instPrefix: "burn" },
+
+    { param: "tim", url: "https://meter/tim", queryKey: "ms", queryDefault: 0, item: "out", budgetMs: 20000, instPrefix: "t" },
+    { param: "iter", url: "https://meter/iter", queryKey: "n", queryDefault: 1000000, item: "iter", budgetMs: 20000, instPrefix: "it" },
+    { param: "burnjs", url: "https://meter/burnjs", queryKey: "ms", queryDefault: 20, item: "burn", budgetMs: 20000, instPrefix: "js" },
+    { param: "crypto", url: "https://meter/crypto", queryKey: "", queryDefault: 0, item: "crypto", budgetMs: 25000, instPrefix: "cr" },
   ];
 
   /**
-   * 按 URL 参数派发一次诊断探测（只处理 `specs` 里的六个参数）。
+   * 按 URL 参数派发一次诊断探测（只处理 `specs` 里的五个参数）。
    * @param {RouteCtx & { id: string }} c 请求上下文（已经过 UUID 校验，含 env 与用户 id）
    * @param {URL} url 请求 URL
    * @param {string} id 用户 id：DO 实例名以它开头，避免不同用户的探测互相干扰
-   * @returns {Promise<Response | null>} 命中参数时返回响应；六个参数都没有时返回 `null`，交给调用方的其余分支
+   * @returns {Promise<Response | null>} 命中参数时返回响应；五个参数都没有时返回 `null`，交给调用方的其余分支
    */
   async run(c: RouteCtx & { id: string }, url: URL, id: string): Promise<Response | null> {
     const spec = this.specs.find((s) => url.searchParams.get(s.param) !== null);
-    // 不是这六个参数中的任何一个：让 `debug()` 继续往下走它自己的分支
+    // 不是这五个参数中的任何一个：让 `debug()` 继续往下走它自己的分支
     if (!spec) return null;
     const deny = await adminOnly(c);
     if (deny) return deny;
@@ -275,12 +277,12 @@ export class DebugMeterProbes {
     if (!env.METER) return json({ ok: false, error: "no METER" });
     const given = url.searchParams.get("n") || "";
     // 需要固定实例却没说实例名：直接回错，免得读回一条随机实例上的空阶段标记
-    if (spec.needInst && !given) return json({ ok: false, error: "need &n=<inst>" });
+
     // 实例名：显式给的优先；否则「前缀 + 时间戳」，让上一次被 CPU 墙打断的实例不会串到这一次
     const inst = given || spec.instPrefix + Date.now();
     const rawValue = url.searchParams.get(spec.param) || "";
     const value = spec.queryKey ? Number(rawValue || spec.queryDefault) : 0;
-    // 查询串：只有收查询值的端点才拼，`/stage` 与 `/crypto` 是空查询；`spec.url` 保持完整字面量，
+    // 查询串：只有收查询值的端点才拼，`/crypto` 是空查询；`spec.url` 保持完整字面量，
     // 这样 `tools/check-wire.mjs` 的「有实现必须有调用方」仍然能按字符串找到这条端点
     const query = spec.queryKey ? `?${spec.queryKey}=${value}` : "";
     try {
@@ -302,7 +304,7 @@ export class DebugMeterProbes {
  * 零字节取证流：判断「平台的切断」是不是只针对 WS 数据面。
  *
  * 为什么单独一个类：它不碰 METER、不拨号、不记账，只是把 N MB 零字节顺着一条普通 HTTP
- * 响应写出去。放在计量探测类里会让「六个 DO 端点」的规格表多出一个不属于它的分支。
+ * 响应写出去。放在计量探测类里会让「五个 DO 端点」的规格表多出一个不属于它的分支。
  */
 export class DebugStream {
   /**
@@ -425,9 +427,9 @@ function debugSteps(): DebugStep[] {
     (x) => DEBUG.actions.famProbe(x, x.url),
     // 4) 明文 HTTP 与计量 DO 诊断（各自一次 DO 或直连往返）
     (x) => DEBUG.nets.http(x, x.url),
-    // 六个「计量 DO 诊断」端点（?burn= / ?stage= / ?tim= / ?iter= / ?burnjs= / ?crypto=）交给
+    // 五个「计量 DO 诊断」端点（?burn= / ?tim= / ?iter= / ?burnjs= / ?crypto=）交给
     // `DebugMeterProbes`：它们的形状完全一样（校验管理员 → 取带实例名的 DO → 带超时 fetch →
-    // 包成 { ok, doStatus, <item> }），写成六个 if 块时每一步都可能在某一块里漏掉。
+    // 包成 { ok, doStatus, <item> }），写成五个 if 块时每一步都可能在某一块里漏掉。
     (x) => DEBUG.probes.run(x, x.url, x.id),
     (x) => DEBUG.nets.tfb(x, x.url),
     (x) => DEBUG.nets.tf(x, x.url),

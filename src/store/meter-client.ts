@@ -106,7 +106,10 @@ export async function meterGet(env: Env, id: string) {
       if (i === 0) await new Promise((res) => setTimeout(res, 120));
     }
   }
-  METER_CLIENT.remember(id, hit ? hit.v : null);
+  // 两次都失败：缓存「读失败」（v=null，10 秒），但**不要**把过期旧值重新盖上时间戳 ——
+  // 那会让一次读失败之后面板一直显示一个不再更新的旧读数，而且看起来始终「新鲜」。
+  cnt("meterGetFail");
+  METER_CLIENT.remember(id, null);
   return hit ? hit.v : null;
 }
 

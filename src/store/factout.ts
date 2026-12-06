@@ -70,7 +70,20 @@ export function factsOut(src: FactOutSrc, now = Date.now()): Record<string, unkn
     if (t > now) vt.push({ k, s, t });
   }
   const hl: HlOutRow[] = Object.entries(src.hl).map(([i, x]) => ({ i, o: x.o, b: x.b, d: x.d, t: Number(x.t) || 0 }));
-  const eg = Object.entries(src.eg).map(([i, x]) => ({ i, f: x.f, at: x.at }));
+  // eg 也要带上明细：线格式真源是 `src/facts/egfacts.ts` 的 `toWire`（9 个字段，可选字段有值才写），
+  // 只发 i/f/at 会让跨 isolate 导入的行丢掉 `p`（探测结论权威标记）与全部明细 ——
+  // 于是「探测结论不许被反推改写」对导入行失效，`staleList` 还会把导入行判成最旧。
+  const eg = Object.entries(src.eg).map(([i, x]) => ({
+    i,
+    f: x.f,
+    at: x.at,
+    ...(x.pt ? { pt: x.pt } : {}),
+    ...(x.p === 1 ? { p: 1 } : {}),
+    ...(x.x ? { x: x.x } : {}),
+    ...(x.q !== undefined ? { q: x.q } : {}),
+    ...(x.xp !== undefined ? { xp: x.xp } : {}),
+    ...(x.cc ? { cc: x.cc } : {}),
+  }));
   // `top` 也要发（v7.163）：只发均值的话，冷启动 isolate 只能看到「现在还行」，
   // 而康复闸门要的是「曾经行过」—— 那条证据必须跨 isolate 活着。
   const ps = Object.entries(src.ps).map(([k, x]) => ({ k, q: x.q, n: x.n, at: x.at, top: Number(x.top) || 0 }));

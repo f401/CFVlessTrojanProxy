@@ -156,6 +156,8 @@ export class Counter {
   "seedColdEmpty",
   "relayKeyAmbiguous",
   "ringDoFail",
+  // 用量读两次都失败（catch 里曾经零计数）：DO 抖动在面板上完全看不见
+  "meterGetFail",
   "famDoFail",
   "poolAnchorFail",
   "restoreFail",

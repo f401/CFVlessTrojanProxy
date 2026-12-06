@@ -2158,7 +2158,8 @@ ok("分片键是三片", meterSrc.includes('const SHARD_KEYS = ["f1", "f2", "f3"
 ok("装得下就单键、装不下才拆", meterSrc.includes("if (estSize(env, whole) <= VALUE_MAX) {"), true);
 // 两条恢复路径都要碰分片：`a` 存在那条走 `loadShards()`（代号来自 `a`），
 // `a` 整个丢失那条必须在任何 `save()` 之前走 `loadShards(-1)` 自救
-ok("两条恢复路径都读分片", (meterSrc.match(/await this\.loadShards\(/g) || []).length === 2, (meterSrc.match(/await this\.loadShards\(/g) || []).length);
+// 三条：`a` 整个缺失、`a` 解不开（都按票数自救）、正常读到账本（默认 want）
+ok("三条恢复路径都读分片", (meterSrc.match(/await this\.loadShards\(/g) || []).length === 3, (meterSrc.match(/await this\.loadShards\(/g) || []).length);
 
 /* ---------- 220) 分片带代号：残留分片不能盖掉新写的单键值 ---------- */
 const stampDo = mkDO();
@@ -2817,19 +2818,19 @@ ok("地区分流与钉节点都走同一个拨号器", rgSrc272.split("SOCKET_DI
 // 它们不落盘、不碰账目；混在账目分支里会让「哪些端点会写 DO」这件事看不出来。
 ok("诊断分派器存在、模块级单例已撤", typeof W.MeterDiagnostics === "function" && W.METER_DIAGNOSTICS === undefined);
 const mdSrc273 = fs.readFileSync("src/store/meter-diagnostics.ts", "utf8");
-ok("每个诊断端点一个方法", ["stagedSnapshot", "timerProbe", "iterationProbe", "cryptoBurnProbe", "jsBurnProbe", "cryptoApiProbe", "relayBatchProbe", "relayProbe"].every((n) => mdSrc273.includes(n)));
-ok("分派只认这八个端点", (mdSrc273.match(/pathname\.endsWith\(/g) || []).length === 8);
-ok("只有 /stage 读 storage", (mdSrc273.match(/state\.storage/g) || []).length === 1);
+ok("每个诊断端点一个方法", ["timerProbe", "iterationProbe", "cryptoBurnProbe", "jsBurnProbe", "cryptoApiProbe", "relayBatchProbe", "relayProbe"].every((n) => mdSrc273.includes(n)));
+ok("分派只认这七个端点", (mdSrc273.match(/pathname\.endsWith\(/g) || []).length === 7);
+ok("诊断端点一个都不碰 storage", (mdSrc273.match(/state\.storage/g) || []).length === 0);
 const meterSrc273 = fs.readFileSync("src/store/meter.ts", "utf8");
 const meterCode273 = meterSrc273.split(/\r?\n/).filter((line) => !line.trim().startsWith("//")).join("\n");
 ok("meter.ts 不再自己实现诊断端点", !meterCode273.includes(".endsWith(\"/burnjs\")") && !meterCode273.includes("\"pstage\"") && !meterCode273.includes(".endsWith(\"/crypto\")"));
-ok("meter.ts 由端点对象自己分派诊断", meterSrc273.includes("this.diagnostics.run(p, url, this.state)") && !meterSrc273.includes("METER_DIAGNOSTICS.run("));
+ok("meter.ts 由端点对象自己分派诊断", meterSrc273.includes("this.diagnostics.run(p, url)") && !meterSrc273.includes("METER_DIAGNOSTICS.run("));
 ok("meter.ts 不再直接 probeTf", !meterSrc273.includes("probeTf"));
 // 行为面：分派器对非诊断端点返回 null，对诊断端点返回 Response
 const fakeState273 = { storage: { get: async () => "probe-ok" }, blockConcurrencyWhile: async () => {} };
 eq("非诊断端点交回 null", await new W.MeterDiagnostics().run("/add", new URL("https://meter/add"), fakeState273), null);
-const stageRes273 = await new W.MeterDiagnostics().run("/stage", new URL("https://meter/stage"), fakeState273);
-ok("/stage 回读到阶段标记", (await stageRes273.json()).stage === "probe-ok");
+// 354：`/stage` 从来没有写入端（`pstage` 零写），恒回 null 的端点会让人以为「探过、没问题」
+eq("/stage 已退场（不再是诊断端点）", await new W.MeterDiagnostics().run("/stage", new URL("https://meter/stage"), fakeState273), null);
 const iterRes273 = await new W.MeterDiagnostics().run("/iter", new URL("https://meter/iter?n=1000"), fakeState273);
 const iterBody273 = await iterRes273.json();
 ok("/iter 夹住 n 并真的跑了", iterBody273.n === 1000 && iterBody273.ok === true);
@@ -3603,7 +3604,7 @@ const saveUsersBody = usersSrc.slice(usersSrc.indexOf("export async function sav
 ok("保存后不做废刚对齐的副本", saveUsersBody.includes("USERS.invalidate();") && !saveUsersBody.includes("invalidateUsers();"));
 // 7.471：同一轮 cron 里 `usage:snap` 被读了两次（恢复用量一次、写快照又一次）——同一请求内的重复 KV 读
 const snapSrc = fs.readFileSync("src/store/snapshot.ts", "utf8");
-ok("cron 复用同一轮的用量快照", cronSrc.includes("usageSnapWrite(env, users.list, plan.snap, snap)"));
+ok("cron 复用同一轮的用量快照", cronSrc.includes("usageSnapWrite(env, users.list, plan.snap, snap ?? undefined)"));
 ok("快照写入不重复读 KV", snapSrc.includes("prevSnap === undefined ? await loadPrevUsageSnap(env) : prevSnap"));
 ok("没读过与读过但没有要分开", snapSrc.includes("prevSnap?: UsageSnap | null"));
 // 7.472：冷启动必读的三份共享文档改走机房缓存（Cache API），KV 读从「每请求一次」降到命中即零
@@ -4956,5 +4957,88 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   ok("[484] 封锁中继不凭空补端口", rb484.includes("node: v.channel.slice(2),") && !rb484.includes('+ ":443"'), "通道键里没有端口，拼出来的地址既不是真实端口也无法从键反推");
 }
 
+/* [485] 第 41 轮：失败的回填不许写进用量缓存 */
+{
+  const dbg485 = fs.readFileSync("src/routes/debug.ts", "utf8");
+  ok("[485] 只在 DO 回成功时刷新缓存", dbg485.includes("if (seedOk) METER_CLIENT.cache.set(id, { v: seeded"), "DO 回 500 时错误体会被当用量缓存 15 秒，读数显示成 0");
+  ok("[485] 响应里说明有没有刷新缓存", dbg485.includes("cached: seedOk"), "调用方分不清「缓存已刷新」与「这次只拿到错误体」");
+  const unguarded485 = dbg485.split("METER_CLIENT.cache.set(").length - 1;
+  eq("[485] 这条路径只有一处缓存写入", unguarded485, 1);
+}
+
+/* [486] 第 41 轮：事实明细跨 isolate、用量读失败、补救链的两条硬边界、SOCKS5 迟到 socket */
+{
+  // 349：eg 行必须带着明细跨 isolate（只听 i/f/at 会让「探测结论权威」标记消失）
+  const now486 = 1_700_000_000_000;
+  const out486 = W.factsOut(
+    {
+      vt: {},
+      hl: {},
+      eg: { "45.1.2.3": { f: 4, at: now486, pt: 500, p: 1, x: "node", q: 2, xp: 3, cc: "hk" } },
+      ps: {},
+      dead: {},
+      blk2: {},
+      dns: {},
+    },
+    now486,
+  );
+  const eg486 = out486.eg[0] || {};
+  eq(
+    "[486] eg 明细跟着行一起跨 isolate",
+    [eg486.pt, eg486.p, eg486.x, eg486.q, eg486.xp, eg486.cc].join(","),
+    "500,1,node,2,3,hk",
+  );
+
+  // 355：快照键名必须等于表的 kind（读 snap().blk 的代码永远拿到 undefined）
+  ok("[486] 快照键名与真实表名一致", Object.keys(W.FactsStore.snap()).includes("blk2"), "写 blk 会让读 snap().blk 的代码永远拿到 undefined");
+  const fss486 = fs.readFileSync("src/facts/factsstore.ts", "utf8");
+  ok("[486] SnapView 不再声明 blk", !fss486.includes("blk: unknown") && fss486.includes("blk2: unknown"), "类型撒谎比缺字段更难查");
+
+  // 350：读失败不许把过期旧值重新盖上时间戳
+  const failEnv486 = {
+    METER: { idFromName: (n486) => n486, get: () => ({ fetch: async () => new Response("{}", { status: 500 }) }) },
+  };
+  W.METER_CLIENT.cache.clear();
+  W.METER_CLIENT.cache.set("u486", { v: { ok: 7 }, t: Date.now() - 60_000 });
+  const got486 = await W.meterGet(failEnv486, "u486");
+  eq("[486] 读失败仍把旧读数交出去显示", got486 && got486.ok, 7);
+  const cached486 = W.METER_CLIENT.cache.get("u486");
+  eq("[486] 读失败不把旧值重新盖上时间戳", cached486 ? cached486.v : "missing", null);
+  ok("[486] 读失败要能看见", (W.COUNTER.values.meterGetFail || 0) > 0, "catch 里零计数时 DO 抖动在面板上完全看不见");
+
+  // 351：补救链不能越过「非 CF 不转发」与「点名出口不换」两条边界
+  const at486 = fs.readFileSync("src/proxy/attacher.ts", "utf8");
+  ok("[486] 挂载器知道本次点名了出口", at486.includes("pinOnly?: boolean;"), "没有这个字段，补救链无从判断能不能换出口");
+  ok("[486] 非 CF 与点名出口都不换中继", at486.includes("const noRetry = !conn.cf || !!o.pinOnly;"), "一次 0 字节关闭会继续花 2~3 个 connect 去试必败路径，还会静默换掉用户点名的出口");
+  ok("[486] 非 CF 跳过换中继要计数", at486.includes('if (!conn.cf) cnt("noRelayNonCf");'), "否则面板上看不出补偿链在赔 connect 名额");
+  const sess486 = fs.readFileSync("src/proxy/session.ts", "utf8");
+  ok("[486] 会话把点名状态传下去", sess486.includes("pinOnly: !!(this.pinnedNode || this.socksNode)"), "?node= / ?s5= 之外一律允许换中继");
+
+  // 352：SOCKS5 建连超时后必须关掉迟到的 socket（并发名额全局只有 6 个）
+  const bio486 = fs.readFileSync("src/core/budgeted-io.ts", "utf8");
+  ok("[486] SOCKS5 建连保留 pending 句柄", bio486.includes("const pending = gate.openSocket("), "withTimeout 只是不再等，迟到 connect 连上后会一直占着名额");
+  ok("[486] 超时后关掉迟到 socket", bio486.includes(".then((late) => {"), "全仓另外四处建连点都关了，只有 ?s5= 这条漏了");
+
+  // 353：DNS 侧要分清「额度用尽」与「DoH 自己失败」
+  const dns486 = fs.readFileSync("src/proxy/dns.ts", "utf8");
+  ok(
+    "[486] DNS 失败按原因分别计数",
+    dns486.includes('if (isBudgetExhausted(e)) cnt("dnsBudget");') && dns486.includes('else cnt("dnsFail");'),
+    "把 5 秒 DoH 超时也记成额度用尽，等于把真实故障藏进「省着用」的仪表里",
+  );
+
+  // 354：从未有写入端的 /stage 端点退场
+  const md486 = fs.readFileSync("src/store/meter-diagnostics.ts", "utf8");
+  ok("[486] 没有写入端的诊断端点退场", !md486.includes("pstage") && !md486.includes("/stage"), "恒回 null 的端点会让人以为「探过、没问题」");
+  ok("[486] 分派器不再要 DO 状态", md486.includes("async run(pathname: string, url: URL): Promise<Response | null>"), "唯一消费者走了之后这个形参就是死参数");
+
+  // 347：账本解不开时也要按票数自救读回分片（否则一次 save 就把七张事实表清零）
+  const met486 = fs.readFileSync("src/store/meter.ts", "utf8");
+  eq("[486] 两条读取路径都走自救", met486.split("await this.loadShards(-1);").length - 1, 2);
+
+  // 348：首份用量快照必须先建出骨架，否则「键不存在 ⇒ 不写 ⇒ 键永远不存在」自锁
+  const cron486 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  ok("[486] 快照读取交给下游分辨缺失与失败", cron486.includes("this.plan.snap, snap ?? undefined)"), "null 同时表示「还没有」与「读失败」时，首份快照永远建不出来");
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

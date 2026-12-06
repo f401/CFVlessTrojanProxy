@@ -300,7 +300,10 @@ export class CronRound {
       const users = await loadUsers(this.env);
       // 读 KV 失败且没有完整缓存时 list 可能缺托管用户：此时写快照会把
       // 这些用户的历史用量整份抹掉，宁可这一轮不写
-      if (users.ok !== false) await usageSnapWrite(this.env, users.list, this.plan.snap, snap);
+      // `snap === null` 同时表示「KV 里还没有快照」与「读失败」：两种都交给 usageSnapWrite
+      // 自己再读一次 —— 真失败会在 loadPrevUsageSnap 里计数并跳过，而「还没有」必须先建出
+      // 骨架，否则首份快照永远写不出来（键不存在 ⇒ 不写 ⇒ 键永远不存在，自锁）。
+      if (users.ok !== false) await usageSnapWrite(this.env, users.list, this.plan.snap, snap ?? undefined);
       else cnt("snapUsersFail"); // 用户表读失败 → 这轮不写快照（防抹掉用量），但要能看见
     } catch (e) {
       // 这一块是「续回用量 + 写灾备快照」：抛错时快照与恢复都停了，必须留痕（7.478）
