@@ -218,7 +218,9 @@ export class Judge {
       const row = SHADOW_TABLE.peers.get(e.host);
       // 用事件时间 `ty` 而不是 `Date.now()`：回放/聚合的事件按发生时间判窗口，
       // 否则「同一批事件」在回放时永远看不到对照（与上面归批时钟是同一个坑）。
-      const peerBig = !!row && row.some((x) => x.down >= BIG && ty - x.at <= PAGE_ABS.win);
+      // 对照必须来自真正拿到 2xx/3xx 的大响应：失败/5xx 的大响应（down 大但 ok=false）
+      // 不是「别的通道能出整页」的证据，拿它投票会让没有 2xx 的证据写进 blk（违背硬约束）。
+      const peerBig = !!row && row.some((x) => x.ok && x.down >= BIG && ty - x.at <= PAGE_ABS.win);
       if (nip && e.down > 0 && e.down <= PAGE_ABS.tiny && peerBig) BLK.note({ host: e.host, ip: nip, down: e.down, peerBig: true, at: ty });
       else if (nip && e.down >= BIG) BLK.contra(e.host, nip);
     }

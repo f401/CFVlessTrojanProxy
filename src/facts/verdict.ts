@@ -273,8 +273,11 @@ export class VerdictTable {
       const t = r.k.slice(0, i);
       // 远端行是不可信输入（可能来自旧版本 isolate）：通配行在这里就丢掉，不靠上游过滤
       if (VerdictTable.blockWild(t)) continue;
+      // 只接受 blocked/dead：远端是不可信输入，旧版本的 0/1/99 统统当 blocked
+      // 会把「unknown/ok」错误地强证据封禁（审计 #4），这里整行丢弃。
+      if (r.s !== St.Blocked && r.s !== St.Dead) continue;
       // r.t 是到期时刻；反推原始 updatedAt，让本地到期时间仍等于 r.t，不因导入续期
-      this.setState(t, r.k.slice(i + 1), (r.s === St.Dead ? St.Dead : St.Blocked) as VState, 1, r.t - VT_TTL_MS);
+      this.setState(t, r.k.slice(i + 1), r.s === St.Dead ? St.Dead : St.Blocked, 1, r.t - VT_TTL_MS);
       // 从 DO 来的行视为已送达：登记 vtSent，vtDelta 不会把它们当新证据回传续期
       VT_SYNC.sent.set(r.k, r.t);
       n++;

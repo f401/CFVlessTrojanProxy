@@ -157,7 +157,9 @@ export class PsFacts extends FactTable<PsRow, PsWire> {
     if (!host || !ip) return;
     // 键与两张表共用一种拼法：`eg`/`blk` 用同一个键，才能按「站点 × 中继」互相印证
     const k = host + "|" + ip;
-    const cur = this.rows.get(k);
+    // 用基类 get（而非直接读 rows）：过期行就地删除，让 45 分钟 TTL 在「写前合并」也生效；
+    // 否则一条过期未读的行会被当成新样本基线，`top` 也被无限续命（审计 #2）。
+    const cur = this.get(k, now);
     // 衰减：老样本乘 0.98、封顶 32 —— 一个上午前的 10 次成功不该压住刚才的连续失败
     const n0 = cur ? Math.min(N_CAP, cur.n * 0.98) : 0;
     const q0 = cur ? cur.q : toQ(psPrior(ip, now));

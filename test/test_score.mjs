@@ -4421,6 +4421,73 @@ const saveCli466 = fs.readFileSync("src/views/client/regions.js", "utf8");
 ok("[466] 服务端从 nodes 字段取勾选", saveSrv466.includes('const nodeField = f.getAll("nodes")') && saveSrv466.includes("pinnedNodes = nodeField"), "");
 ok("[466] regions 先去重拆分，清空能生效", saveSrv466.includes('flatMap((x) => x.split(","))'), "");
 ok("[466] 客户端先删全部 regions 隐藏输入再补一个", saveCli466.includes("querySelectorAll('input[name=regions]').forEach(el => el.remove())") && saveCli466.includes("rf.value = regions"), "");
+
+// [467] 第 20 轮审计修复：无 2xx 不封锁 / 事实表 TTL / 权威族不被反推 / 导入只认 blocked-dead / 分位样本按快照数消费
+// ① 失败的大响应不得当「别的通道出过整页」的对照，否则一次 5xx 就能给 tiny 投票
+W.SHADOW_TABLE.peers.clear();
+W.SHADOW_TABLE.bigTypical.clear();
+const now467 = Date.now();
+W.SHADOW_TABLE.peers.set("t467.example.com", [
+  { ck: "t467.example.com|1.2.3.4", down: 90000, at: now467, ok: false },
+  { ck: "t467.example.com|5.6.7.8", down: 40000, at: now467, ok: true },
+]);
+const ctx467 = W.shadowCtx({ kind: "direct", host: "t467.example.com", at: now467 }, now467);
+eq("[467] 失败的大响应不作为整页对照（down 归零）", ctx467.peers[0].down, 0);
+eq("[467] 失败的大响应不作为整页对照（status 归零）", ctx467.peers[0].status, 0);
+eq("[467] 成功的对照保留真实字节", ctx467.peers[1].down, 40000);
+// 只有失败的大响应时，tiny 观测连「候选封锁证据」都不该成立
+W.SHADOW_TABLE.peers.set("t467b.example.com", [{ ck: "t467b.example.com|9.9.9.9", down: 90000, at: now467, ok: false }]);
+const obs467b = { kind: "relay", host: "t467b.example.com", relay: "1.1.1.1", at: now467, down: 700, status: 200 };
+eq("[467] 只有失败的大响应时 tiny 不能当封锁证据", W.commitFact(obs467b, W.shadowCtx(obs467b, now467)).reason, "R_NO_BIG_PEER");
+// 换成拿到 2xx 的整页对照，才允许进入「候选封锁证据」
+W.SHADOW_TABLE.peers.set("t467c.example.com", [{ ck: "t467c.example.com|9.9.9.9", down: 90000, at: now467, ok: true }]);
+const obs467c = { kind: "relay", host: "t467c.example.com", relay: "1.1.1.1", at: now467, down: 700, status: 200 };
+eq("[467] 有 2xx 整页对照时 tiny 才成为封锁候选", W.commitFact(obs467c, W.shadowCtx(obs467c, now467)).reason, "R_TINY_PEER");
+// ② 过期行不许当新样本基线：45 分钟 TTL 到点后样本数从 1 重新起算
+const ps467 = new W.PsFacts();
+const t467 = Date.now();
+for (let i = 0; i < 3; i++) ps467.note("p467.example.com", "2.2.2.2", true, t467);
+eq("[467] 三次观测累到 3 个样本", Math.round(ps467.snap("p467.example.com")[0].n), 3);
+ps467.note("p467.example.com", "2.2.2.2", true, t467 + W.PS_TTL + 60000);
+eq("[467] 过期行不续命：样本数从 1 重新起算", Math.round(ps467.snap("p467.example.com")[0].n), 1);
+// ③ 权威（直接探测过）的出口族不许被流量反推改写，`at` 也不许被续期
+const eg467 = new W.EgFacts();
+const tEg = Date.now();
+eg467.observe("3.3.3.3", 4, {}, tEg);
+// 反推观测刻意晚于「同族确认窗口」（60 秒）：窗口内旧实现本来就早退，测不出续期缺陷
+eg467.note("3.3.3.3", 6, tEg + 120000);
+const rowEg = eg467.snap().find((r) => r.i === "3.3.3.3");
+eq("[467] 权威出口族不被反推改写", rowEg ? rowEg.f : -1, 4);
+eq("[467] 权威行 at 不被反推续期", rowEg ? rowEg.at : -1, tEg);
+// ④ 判定表导入只认 blocked/dead：旧版本的 0/1/99 不能变成强证据封禁
+const vt467 = new W.VerdictTable();
+const tV = Date.now() + 600000;
+vt467.import([
+  { k: "t467.example.com|a", s: 0, t: tV },
+  { k: "t467.example.com|b", s: 1, t: tV },
+  { k: "t467.example.com|c", s: 99, t: tV },
+]);
+eq("[467] 导入只接受 blocked/dead，0/1/99 一律丢弃", vt467.size(), 0);
+vt467.import([{ k: "t467.example.com|d", s: 2, t: tV }]);
+eq("[467] 合法 blocked 行仍能导入", vt467.size(), 1);
+// ⑤ 分位样本按「快照时的样本数」消费：ack 在途期间新写入的样本不能被一起删掉
+W.TRAFFIC_MEMORY.aggregates.clear();
+W.TRAFFIC_MEMORY.aggregates.set("v467:443", { n: 3, ok: 3, dn: 3000, v: [100, 200, 300] });
+const snap467 = W.PEND.clSnap(10);
+eq("[467] 快照带出这次用了几个样本", snap467[0] ? snap467[0].vn : -1, 3);
+const live467 = W.TRAFFIC_MEMORY.aggregates.get("v467:443");
+live467.n += 1;
+live467.ok += 1;
+live467.v.push(400);
+W.PEND.clAck(snap467);
+const left467 = W.TRAFFIC_MEMORY.aggregates.get("v467:443");
+eq("[467] ack 只消费快照时的样本，不误删新写入的", left467 ? left467.v.join(",") : "", "400");
+eq("[467] 待上报计数只减发出过的", left467 ? left467.n : -1, 1);
+W.TRAFFIC_MEMORY.aggregates.clear();
+// 源码锁：这两处纪律换了实现也得留着
+const judge467 = fs.readFileSync("src/facts/judge.ts", "utf8");
+ok("[467] 封锁投票要求对照本身有 2xx", judge467.includes("x.ok && x.down >= BIG"), "只看字节数会让 5xx 的大响应给 tiny 投票");
+ok("[467] 分位样本按快照数消费", fs.readFileSync("src/store/pend.ts", "utf8").includes("s.vn || 0"), "只扣 n/ok/dn 会让旧慢样本重复混入");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

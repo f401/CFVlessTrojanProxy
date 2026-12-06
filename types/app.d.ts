@@ -486,6 +486,8 @@ interface ClRec {
   p50: number; // 首字节中位数
   p95: number; // 首字节 p95
   dn: number; // 下行字节合计
+  /** 这批分位数用了几个首字节样本：ack 时按它消费 g.v，避免旧样本重复混入下一批 */
+  vn?: number;
   /**
    * 最近一次更新的时间（DO 侧填）。
    *

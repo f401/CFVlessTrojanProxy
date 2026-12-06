@@ -170,9 +170,8 @@ export class EgFacts extends FactTable<EgEntry, EgRow> {
       // 权威行（直接探过）：族不许被反推改写，异族只记分歧
       if (cur.f !== fam) {
         cnt("egDisagree");
-        // 时间上没有更新也算不上新证据：连 `at` 都不动，避免「反推把探测年龄顶新」（7.446 的复验失效）
-        if (cur.at >= at || at - cur.at < EG_TOUCH_MS) return;
-        this.put(ip, { ...cur, at }, at);
+        // 权威行的族不许改，at 也不许被反推续期：注释与实际一致 —— 异族反推一律直接 return，
+        // 否则把探测年龄顶新会让 FAM_REVERIFY 复验永远不触发（审计 #3）。
         return;
       }
       if (touch) return;

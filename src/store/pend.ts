@@ -348,7 +348,9 @@ export class PendingLedger {
         const i = Math.min(v.length - 1, Math.max(0, Math.ceil(p * v.length) - 1));
         return v[i];
       };
-      out.push({ k, n: g.n, ok: g.ok, p50: q(0.5), p95: q(0.95), dn: g.dn });
+      // 记下这批分位数用了几个样本：clAck 必须同步消费 g.v 的同样数量，
+      // 否则同一批慢样本在 ack 后仍留在聚合里，下次快照又被算进去（审计 ledger #2）。
+      out.push({ k, n: g.n, ok: g.ok, p50: q(0.5), p95: q(0.95), dn: g.dn, vn: v.length });
     }
     out.sort((a, b) => b.n - a.n);
     return out.slice(0, max);
@@ -373,6 +375,11 @@ export class PendingLedger {
       g.n -= s.n;
       g.ok -= s.ok;
       g.dn -= s.dn;
+      // 与 clSnap 口径一致：它用 g.v 算 p50/p95，这里就必须消费同样数量的样本。
+      // 用 vn（快照时的样本数）而不是现在的 g.v.length —— ack 期间可能又写进了新样本，
+      // 那些还没上报，不能一起删掉。
+      const vn = Math.max(0, Math.min(g.v.length, s.vn || 0));
+      if (vn) g.v.splice(0, vn);
       // 计数减到 0 就整键删掉：留着空壳会让 `clSnap` 继续为它算分位，
       // 也会让 `TRAFFIC_MEMORY.aggregates.size` 的 400 上限被死键占满。
       if (g.n <= 0 && g.dn <= 0) TRAFFIC_MEMORY.aggregates.delete(s.k);

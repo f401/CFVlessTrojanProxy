@@ -65,8 +65,8 @@ function chanKey(o: FactObs): string {
 
 /** 站点画像观察表：7.369 起从 AppState 下放，大响应只增不减（tiny 判据的尺度） */
 export class ShadowTable {
-  /** 同站点最近窗口的通道观测，每站点最多八条。 */
-  peers = new BoundedMap<string, Array<{ ck: string; down: number; at: number }>>({ max: 512, timeOf: (rows) => rows[rows.length - 1]?.at || 0 });
+  /** 同站点最近窗口的通道观测，每站点最多八条；`ok` 决定它能不能当「整页对照」（无 2xx 不封锁）。 */
+  peers = new BoundedMap<string, Array<{ ck: string; down: number; at: number; ok: boolean }>>({ max: 512, timeOf: (rows) => rows[rows.length - 1]?.at || 0 });
   /** 站点「整页」的典型字节数（判断某个响应算不算小响应） */
   bigTypical = new Map<string, number>();
 }
@@ -84,7 +84,9 @@ export function notePeer(o: FactObs, now: number): void {
   const ck = chanKey(o);
   const cur = SHADOW_TABLE.peers.get(o.host) || [];
   const next = cur.filter((x) => x.ck !== ck && now - x.at <= BIG_WIN);
-  next.push({ ck, down: o.down || 0, at: now });
+  // 只把真正拿到 2xx/3xx 的大响应登记为对照：`down` 大但请求失败（5xx/握手后断）不算
+  // 「别的通道能出整页」，否则一次失败的大响应就能给 tiny 投票，违背「无 2xx 不封锁」。
+  next.push({ ck, down: o.down || 0, at: now, ok: (o.status || 0) > 0 && (o.status || 0) < 400 });
   SHADOW_TABLE.peers.set(o.host, next.slice(-8));
   if (SHADOW_TABLE.peers.size > 512) SHADOW_TABLE.peers.prune(now);
   // bigTypical：只增不减地记录见过的最大响应（宁可把 tiny 判严，也别冤枉业务页）
@@ -111,12 +113,15 @@ export function shadowCtx(o: FactObs, now: number, lastWriteAt = 0): FactCtx {
       kind: "relay" as const,
       host: o.host,
       // 键的形态是 `host|relay`（直连是 `host|d`）：按第一个 `|` 切开。
-            // 不能按最后一个 `:` —— IPv4 中继名里没有冒号，`lastIndexOf(":")` 返回 -1，
-            // 会把整个 `host|ip` 当成中继名（当前只有 `down` 被用到，属于潜伏缺陷）。
-            relay: x.ck.slice(x.ck.indexOf("|") + 1),
+      // 不能按最后一个 `:` —— IPv4 中继名里没有冒号，`lastIndexOf(":")` 返回 -1，
+      // 会把整个 `host|ip` 当成中继名（当前只有 `down` 被用到，属于潜伏缺陷）。
+      relay: x.ck.slice(x.ck.indexOf("|") + 1),
       at: x.at,
-      down: x.down,
-      status: 200,
+      // 失败的大响应（down 大但没拿到 2xx/3xx）不得当「别的通道出过整页」的对照：
+      // 把 down 归零，commitFact 的 bigPeer 就看不到它，从源头守住「无 2xx 不封锁」，
+      // 而不是把 2xx 语义塞进纯函数（那会让手工构造 peer 的单测契约失真）。
+      down: x.ok ? x.down : 0,
+      status: x.ok ? 200 : 0,
     }));
   // 只带两样：这个站点见过的最大响应（判 tiny 的尺度）与同窗口的其他观测（当对照）。
   // 「批次时钟」与「同站点整页时间」已经不进上下文：前者随「两批 → 写 blk」分支一起删除
