@@ -1,12 +1,15 @@
 import { BoundedMap } from "../core/table";
-// 写入决策器的影子模式（v8 §3.2 的接线第 1 步）：只算「本会写什么」，一个字节都不写。
+// 写入决策器的落地层：`commitFact` 的全部输入（同站点对照、整页尺度、节流时钟）都在这里备齐。
 //
-// 为什么先影子：v8 的 `commitFact` 有 19 条表驱动向量证明「规则自洽」，但真实流量的形状
-// （`down` 分布、`life` 分布、同窗口对照出现频率）只有线上才有。直接换成 v8 写入路径，
-// 一旦某条规则的实际命中率和仿真不同，判定表会在一小时内被写歪，而线上没有对照组可比。
+// 曾经是「只算不写」的影子（v8 §3.2 的接线第 1 步），后来**变成了生产唯一写入路径**：
+// `src/facts/judge.ts` 的 `facts()` 把 `FACT.decide` 的裁决直接消费成 `PS.note`，
+// 所以这个文件里的表不再只是统计，它们决定「这条观测能写哪条事实」。改这里的任何一行
+// 都会改变线上判定，不能再用「影子不写」来判断影响面。
 //
-// 影子模式的产出：一条连接的「观测 → 决策」分布（`ps/blk/dead/none` + 拒绝理由码）。
-// 只要线上 `blk`（`would`）长期为 0，就说明「业务 403 不写封锁」这条在真实流量里站得住。
+// 剩下属于「统计」的只有 `would`/`why` 两张分布（`/health` 的 `cf` 字段）：
+// `would` 只可能是 `ps`/`dead`/`none` —— `eg` 由 `src/facts/egfacts.ts` 从响应自证推导，
+// `blk` 由 `BLK.note` 的三批投票写，两者都不经过 `commitFact`（它的 `FactKind` 就是这么收窄的）。
+// 表驱动向量（22 条）在 `test/score/policy.mjs` 的 `case055`。
 //
 // 本模块同时补上影子成立的前提：v8 需要两样 v7 没有的输入 ——
 // · `peers`：同站点 120 秒内**其他通道**的观测（判断「有没有一条通道拿到整页」）；
@@ -22,20 +25,19 @@ import { relayIpOf } from "../core/relay-addr";
 export interface FactShadowSnap {
   /** 观测总数 */
   samples: SampleCount;
-  /** 「本会写」的分布：eg / dead / blk / ps / none */
+  /** 「本会写」的分布：只有 dead / ps / none（eg 与 blk 不走 `commitFact`） */
   would: Record<string, number>;
   /** 拒绝理由码分布（`ok` 表示会写） */
   why: Record<string, number>;
 }
 
 /**
- * 功能：把一条真实连接的收尾事件翻译成 v8 观测（只用于影子统计）。
+ * 功能：把一条真实连接的收尾事件翻译成 `commitFact` 的观测。
  *
- * 已知失真（必须在报告里说明，不能当成等价）：
+ * 已知失真（报告里必须说明，不能当成等价）：
  * · `TrafficEvt` 没有 HTTP 状态码，这里用 `ok` 合成（200 / 0）——所以 `429` 与 4xx 的区分
- *   在影子阶段是缺失的，`R_429_BACKOFF` 永远不会命中；
- * · `lastBigAt` 只在 judge 记过整页时才非零，影子自己不会制造它（宁可少判封锁）。
- * 至于 `peers` 与 `bigTypical` 两项输入，已由 `notePeer` 补齐 —— `blk` 规则现在能给出线上可比的结论。
+ *   在生产路径上是缺失的，`R_429_BACKOFF` 命中不了；站点级 4xx 那条规则也同理。
+ * · `peers` 与 `bigTypical` 两项输入由 `notePeer` 就地补齐（它们决定 tiny 与对照判据）。
  * @param {TrafficEvt} e 连接收尾事件
  * @param {number} now 当前时间
  * @returns {FactObs} 观测
@@ -53,20 +55,16 @@ export function shadowObs(e: TrafficEvt, now: number): FactObs {
   };
 }
 
-/**
- * 功能：通道键 —— 必须与 `commitFact` 的 `factKey` 同构，否则 `prevBatch` 查不到（实测踩过）。
- * 直连腿额外带上站点名，避免不同站点的直连共享同一个批次时钟。
- * @param {FactObs} o 观测
- * @returns {string} 通道键
- */
-function chanKey(o: FactObs): string {
-  return o.kind === "direct" ? o.host + "|d" : factKey(o);
-}
+/** 站点画像表的上限：超出后按最近活跃收低水位（`BoundedMap` 自己再收 1/8） */
+const SHADOW_MAX = 512;
+
+/** 每个站点保留几条通道观测（同通道的旧条目会被新观测覆盖，所以这是「通道数」的上限） */
+const PEER_KEEP = 8;
 
 /** 站点画像观察表：7.369 起从 AppState 下放，大响应只增不减（tiny 判据的尺度） */
 export class ShadowTable {
   /** 同站点最近窗口的通道观测，每站点最多八条；`ok` 决定它能不能当「整页对照」（无 2xx 不封锁）。 */
-  peers = new BoundedMap<string, Array<{ ck: string; down: number; at: number; ok: boolean }>>({ max: 512, timeOf: (rows) => rows[rows.length - 1]?.at || 0 });
+  peers = new BoundedMap<string, Array<{ ck: string; down: number; at: number; ok: boolean }>>({ max: SHADOW_MAX, timeOf: (rows) => rows[rows.length - 1]?.at || 0 });
   /** 站点「整页」的典型字节数（判断某个响应算不算小响应） */
   bigTypical = new Map<string, number>();
 }
@@ -81,19 +79,21 @@ export const SHADOW_TABLE = new ShadowTable();
  * @returns {void}
  */
 export function notePeer(o: FactObs, now: number): void {
-  const ck = chanKey(o);
+  const ck = factKey(o);
   const cur = SHADOW_TABLE.peers.get(o.host) || [];
   const next = cur.filter((x) => x.ck !== ck && now - x.at <= BIG_WIN);
   // 只把真正拿到 2xx/3xx 的大响应登记为对照：`down` 大但请求失败（5xx/握手后断）不算
   // 「别的通道能出整页」，否则一次失败的大响应就能给 tiny 投票，违背「无 2xx 不封锁」。
   next.push({ ck, down: o.down || 0, at: now, ok: (o.status || 0) > 0 && (o.status || 0) < 400 });
-  SHADOW_TABLE.peers.set(o.host, next.slice(-8));
-  if (SHADOW_TABLE.peers.size > 512) SHADOW_TABLE.peers.prune(now);
+  SHADOW_TABLE.peers.set(o.host, next.slice(-PEER_KEEP));
+  if (SHADOW_TABLE.peers.size > SHADOW_TABLE.peers.capacity()) SHADOW_TABLE.peers.prune(now);
   // bigTypical：只增不减地记录见过的最大响应（宁可把 tiny 判严，也别冤枉业务页）
   const typ = SHADOW_TABLE.bigTypical.get(o.host) || 0;
   if ((o.down || 0) > typ) SHADOW_TABLE.bigTypical.set(o.host, o.down || 0);
-  if (SHADOW_TABLE.bigTypical.size > 512) {
+  if (SHADOW_TABLE.bigTypical.size > SHADOW_MAX) {
     // 尺度表随最近活跃站点裁剪，不能让一次溢出重置所有站点的相对判据。
+    // 收敛性依赖上面那次裁剪：`peers` 的低水位只到 7/8，剩下的槽位永远比 `bigTypical`
+    // 的条目数少，所以这里至少能删掉一条（不会出现「全是活跃站点、一条也删不掉」的自锁）。
     for (const host of SHADOW_TABLE.bigTypical.keys()) if (!SHADOW_TABLE.peers.has(host)) SHADOW_TABLE.bigTypical.delete(host);
   }
 }
@@ -106,7 +106,7 @@ export function notePeer(o: FactObs, now: number): void {
  * @returns {FactCtx} 上下文
  */
 export function shadowCtx(o: FactObs, now: number, lastWriteAt = 0): FactCtx {
-  const ck = chanKey(o);
+  const ck = factKey(o);
   const peers: FactObs[] = (SHADOW_TABLE.peers.get(o.host) || [])
     .filter((x) => x.ck !== ck && now - x.at <= BIG_WIN)
     .map((x) => ({
@@ -131,28 +131,29 @@ export function shadowCtx(o: FactObs, now: number, lastWriteAt = 0): FactCtx {
     bigTypical: SHADOW_TABLE.bigTypical.get(o.host) || 0,
     peers,
   };
-  // 节流时钟：`commitFact` 用 `factKey` 查（中继腿是 `站点|中继`，直连腿是 `d`），
+  // 节流时钟：`commitFact` 用 `factKey` 查（中继腿是 `站点|中继`，直连腿是 `站点|d`），
   // 这里就按同一个键填一行。不填它 `R_THROTTLED` 永远命中不了 —— 那意味着
   // `WRITE_GAP`（同一个键 60 秒内只写一条事实）在整条生产链路上从未生效过。
-  if (lastWriteAt > 0) ctx.lastWrite = { [factKey(o)]: lastWriteAt };
+  if (lastWriteAt > 0) ctx.lastWrite = { [ck]: lastWriteAt };
   return ctx;
 }
 
 /**
- * 功能：写入决策器的影子统计器。记录「如果现在切到 v8，这些流量会写出什么」。
+ * 功能：事实写入器 —— 生产路径上唯一的 `commitFact` 调用点，附带两张决策分布表。
  *
- * 只增不减的计数器（每个 isolate 一份，随 isolate 消失）：它的用途是判断
- * 「v8 的写入规则在真实流量下的形状」，而不是精确账目。
+ * `would`/`why` 是只增不减的计数器（每个 isolate 一份，随 isolate 消失）：它们的用途是看
+ * 「写入规则在真实流量下的形状」（`/health` 的 `cf` 字段），而不是精确账目。
+ * 表本身（`peers`/`bigTypical`）不是统计，它们决定 tiny 与对照判据 —— 改它们就是改判定。
  */
 export class FactShadow {
-  /** 影子比对累计样本数 */
+  /** 裁决过的事件数 */
   private samples = 0;
-  /** 影子策略本来会给出的结论分布 */
+  /** 裁决结论的分布（只有 `dead`/`ps`/`none`） */
   private would = new Map<string, number>();
-  /** 影子结论与真实策略不同的原因分布 */
+  /** 弃权理由码的分布（`ok` 表示会写） */
   private why = new Map<string, number>();
   /**
-   * 每个事实键上一次「做出裁决」（写入事实，或确认一批）的时间。
+   * 每个事实键上一次「做出裁决」的时间（键与 `factKey` 同源：`站点|中继` 或 `站点|d`）。
    *
    * 为什么需要它：`commitFact` 的第 0 条规则是节流 —— 同一个键 60 秒内只写一条事实
    * （`WRITE_GAP`）。这条规则要靠 `ctx.lastWrite` 才成立，而之前没有任何调用方填过它，
@@ -164,12 +165,11 @@ export class FactShadow {
   private wrote = new BoundedMap<string, number>({ max: 2048, timeOf: (at) => at });
 
   /**
-   * 功能：对一条观测做出**唯一一次**裁决（生产与影子共用这一个结果），并顺带推进两个时钟。
+   * 功能：对一条观测做出**唯一一次**裁决，并顺带推进节流时钟。
    *
-   * 为什么必须只算一次：以前是「影子先算一次、生产再用 `ctxFor` 算一次」，而影子在算完后
-   * 会推进批次时钟 —— 生产读到的 `prevBatch` 已经是「刚刚」，于是同一个观测在两侧得到
-   * 不同结论：密集 tiny 流里生产侧永远是 `R_SINGLE_BATCH`（两批确认不可达），
-   * `cfDiff` 每一条都在涨。一份输入只能有一个结论，这是「同一件事只有一份状态」的最小要求。
+   * 为什么必须只算一次：以前是「影子先算一次、生产再算一次」，而影子算完就会推进节流时钟 ——
+   * 生产读到的是「刚刚」，于是同一条观测在两侧得到不同结论（生产侧永远是 `R_THROTTLED`，
+   * 它写的事实一条也进不去，而账面上写着「已裁决」）。一份输入只能有一个结论。
    * @param {TrafficEvt} e 连接收尾事件
    * @param {number} now 事件时间
    * @returns {FactOut} 裁决（写什么 / 为什么什么都不写）

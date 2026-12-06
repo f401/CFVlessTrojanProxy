@@ -4763,5 +4763,40 @@ eq("[477] 4xx + tiny + 无对照 → 站点级优先", W.commitFact(P477({ down:
 eq("[477] 5xx 有字节 → ps 成功（腿通、站坏）", W.commitFact(P477({ down: 5000, status: 502 }), { bigTypical: 45000 }).write.kind, "ps");
 eq("[477] 零字节永远是 R_NO_BYTES", W.commitFact(P477({ down: 0 }), {}).reason, "R_NO_BYTES");
 
+
+// ---------------------------------------------------------------- [478] 事实键的维度与站点画像表的边界
+const src478 = fs.readFileSync("src/facts/factshadow.ts", "utf8").replace(/\r\n/g, "\n");
+ok("[478] 键函数只剩一条（不再有并行的 chanKey）", !src478.includes("function chanKey(o: FactObs)"), "两个必须同构的键函数迟早会分叉");
+ok("[478] 站点画像的上限只有一个字面量", (src478.match(/512/g) || []).length === 1 && src478.includes("const SHADOW_MAX = 512;"), "上限抄三处就是三处会分叉");
+ok("[478] 裁剪判据用表的容量而不是字面量", src478.includes("if (SHADOW_TABLE.peers.size > SHADOW_TABLE.peers.capacity())"), "改上限时漏改一处就停在 cap+1（7.250）");
+ok("[478] 旧文档里「eg / blk 也在 would 里」的说法已删", !src478.includes("eg / dead / blk / ps / none"), "would 现在只可能是 dead/ps/none");
+const K478 = { kind: "direct", host: "a.example", relay: "", at: 1, down: 45290, status: 200 };
+eq("[478] 直连腿的事实键按站点分开", W.factKey(K478), "a.example|d");
+eq("[478] 没有站点的直连退回全局键", W.factKey({ ...K478, host: "" }), "d");
+eq("[478] 中继腿的键仍是 站点|中继", W.factKey({ kind: "relay", host: "a.example", relay: "45.1.2.3", at: 1, down: 1 }), "a.example|45.1.2.3");
+eq("[478] 同一个站点|通道 60 秒内的第二次裁决被节流", W.commitFact(K478, { now: 1000, bigTypical: 45000, lastWrite: { "a.example|d": 900 } }).reason, "R_THROTTLED");
+// 取「写什么」或「为什么没写」：直接读 `.write.kind` 在旧代码上会抛（write 是 undefined），
+// 那样 A/B 会整片中止而不是逐条报红。
+const out478b = W.commitFact({ ...K478, host: "b.example" }, { now: 1000, bigTypical: 45000, lastWrite: { "a.example|d": 900 } });
+eq("[478] 另一个站点的直连不被这把闸挡住", out478b.write ? out478b.write.kind : out478b.reason, "ps");
+const out478d = W.commitFact(K478, { now: 1000, bigTypical: 45000, lastWrite: { d: 900 } });
+eq("[478] 旧的全站共享键 d 不再生效", out478d.write ? out478d.write.kind : out478d.reason, "ps");
+// 端到端：两个站点的直连在同一个 60 秒窗口里都要留下一条 ps（曾经只有先到的那个能写）
+W.FACT.clear();
+W.SHADOW_TABLE.peers.clear();
+W.SHADOW_TABLE.bigTypical.clear();
+W.SHADOW_TABLE.bigTypical.set("a.example", 45000);
+W.SHADOW_TABLE.bigTypical.set("b.example", 45000);
+const ev478 = (host) => ({ host, via: "direct", node: "", down: 45290, ok: true, life: 300, up: 500 });
+const r478a = W.FACT.decide(ev478("a.example"), 5000000);
+const r478b = W.FACT.decide(ev478("b.example"), 5000000);
+const r478c = W.FACT.decide(ev478("a.example"), 5000001);
+eq("[478] 第一个站点的直连写出 ps", r478a.write && r478a.write.kind, "ps");
+eq("[478] 同一窗口里第二个站点的直连也写出 ps", r478b.write && r478b.write.kind, "ps");
+eq("[478] 同一站点同一秒的重复观测仍是 R_THROTTLED", r478c.reason, "R_THROTTLED");
+W.FACT.clear();
+W.SHADOW_TABLE.peers.clear();
+W.SHADOW_TABLE.bigTypical.clear();
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

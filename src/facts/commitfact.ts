@@ -102,12 +102,17 @@ export function isTiny(o: FactObs, bigTypical: number): boolean {
  *
  * 为什么要分：出口族与中继死活是**中继自身**的属性（与站点无关，可以跨站点复用）；
  * 封锁与成功率是**站点 × 出口**的属性，混成一个键会把「对 A 站慢」错记成「对 B 站也慢」。
+ *
+ * 直连腿也带站点名：直连同样是「站点 × 出口」的一条腿，它照样会走到规则 5 写 `ps`。
+ * 早先直连的键是全局的 `"d"`，于是**不同站点的直连共用同一个事实键** —— 节流（`WRITE_GAP`）
+ * 变成全进程一把闸：A 站的直连刚做过裁决，B 站的直连就一律被判 `R_THROTTLED`，
+ * 它的成功率样本一条也进不去。这正是 `docs/v8实现清单.md` 里「键漏了维度」那一族的形状。
  * @param {FactObs} o 观测
  * @returns {string} 事实键
  */
 export function factKey(o: FactObs): string {
   const relay = String(o.relay || "");
-  if (o.kind === "direct") return "d";
+  if (o.kind === "direct") return o.host ? o.host + "|d" : "d";
   if (!o.host) return relay;
   return o.host + "|" + relay;
 }
