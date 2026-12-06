@@ -4488,6 +4488,25 @@ W.TRAFFIC_MEMORY.aggregates.clear();
 const judge467 = fs.readFileSync("src/facts/judge.ts", "utf8");
 ok("[467] 封锁投票要求对照本身有 2xx", judge467.includes("x.ok && x.down >= BIG"), "只看字节数会让 5xx 的大响应给 tiny 投票");
 ok("[467] 分位样本按快照数消费", fs.readFileSync("src/store/pend.ts", "utf8").includes("s.vn || 0"), "只扣 n/ok/dn 会让旧慢样本重复混入");
+
+// [468] /set 的恢复门槛必须覆盖「今天」与「首次使用」两个单调维度
+// 旧门槛只比 up+down 与 conns：跨零点后 DO 停在昨天、快照已写下今天用量时两维恰好相等，
+// 整条恢复被跳过，当日 dU/dD 永远停在 0；同样地，总量不变但 first 更早的快照也被无声丢弃。
+const do468 = mkDO();
+const today468 = new Date().toISOString().slice(0, 10);
+await dset(do468.m, { up: 1000, down: 2000, conns: 13 });
+eq("[468] 先建立基线累计（今日维度为空）", do468.m.ledger.usage.dU, 0);
+await dset(do468.m, { up: 1000, down: 2000, conns: 13, d: today468, dU: 500, dD: 700 });
+eq("[468] 总量相同时也采纳今天的当日上行", do468.m.ledger.usage.dU, 500);
+eq("[468] 总量相同时也采纳今天的当日下行", do468.m.ledger.usage.dD, 700);
+eq("[468] 当日日期推到今天", do468.m.ledger.usage.d, today468);
+await dset(do468.m, { up: 1000, down: 2000, conns: 13, first: 1600000000000 });
+eq("[468] 总量相同时也采纳更早的首次使用时间", do468.m.ledger.usage.first, 1600000000000);
+await dset(do468.m, { up: 1000, down: 2000, conns: 13, first: 1700000000000 });
+eq("[468] 更晚的 first 不会把首次使用推后", do468.m.ledger.usage.first, 1600000000000);
+const mset468src = fs.readFileSync("src/store/meter.ts", "utf8");
+ok("[468] 恢复门槛含当日维度", mset468src.includes("needDay"), "跨零点的 /set 会被整条跳过");
+ok("[468] 恢复门槛含首次使用时间", mset468src.includes("needFirst"), "first 更早的证据不能丢");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 

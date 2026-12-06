@@ -390,15 +390,24 @@ export class MeterEndpoints {
     // conns/first；`/seed` 的门槛是 up+down+conns，两条恢复路径的口径必须一致
     const curN = usage.conns || 0;
     const wantN = Number(d.conns) || 0;
-    // 任一维度需要恢复才写（`want > cur || wantN > curN`）：只看字节会让「只建过连接、
-    // 没有可计量流量」的用户恢复不到 conns/first —— `wantN > curN` 这一支就是为它留的。
-    if (!(want > cur || wantN > curN)) return this.json();
-
-    const oldC = { ...usage };
-    // 恢复历史累计不能把"今日"一起抹掉；只有快照的 d 是今天才采纳 dU/dD
+    // 「今天」这一维同样要进门槛：跨零点后 DO 还停在昨天、快照已经写下今天的用量时，
+    // up/down/conns 可能恰好相等，只判这两维就整条跳过 —— 当日用量会永远停在 0。
     const today = new Date().toISOString().slice(0, 10);
     const restoreDay = String(d.d || "") === today;
     const sameDay = usage.d === today;
+    const wantDU = Number(d.dU) || 0;
+    const wantDD = Number(d.dD) || 0;
+    const needDay = restoreDay && (!sameDay || wantDU > (usage.dU || 0) || wantDD > (usage.dD || 0));
+    // `first` 也是单调量（只会更早）：快照里的首次使用时间更早时必须采纳，
+    // 否则重建后「首次使用」被推后，面板与用量窗口的起点都跟着漂。
+    const wantFirst = Number(d.first) || 0;
+    const needFirst = wantFirst > 0 && (!usage.first || wantFirst < usage.first);
+    // 任一维度需要恢复才写：只看字节会让「只建过连接、没有可计量流量」的用户恢复不到，
+    // 只看字节与连接数又会让「同总量但更早的 first / 今天的 dU,dD」被无声丢掉。
+    if (!(want > cur || wantN > curN || needDay || needFirst)) return this.json();
+
+    const oldC = { ...usage };
+    // 恢复历史累计不能把"今日"一起抹掉；只有快照的 d 是今天才采纳 dU/dD
     const dU = restoreDay
       ? Math.max(Number(d.dU) || 0, sameDay ? usage.dU || 0 : 0)
       : sameDay
