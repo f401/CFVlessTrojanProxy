@@ -4644,5 +4644,20 @@ ok("[474] ?data=1 带回已保存节点", pan474.includes("pinned: (me?.pinnedNo
 ok("[474] 目标站空串不覆盖已存值", pan474.includes("const targetHost = typed || String(this.c.auth.list.find"), "空串无条件覆盖会让地区节点名丢目标站延迟");
 ok("[474] 无 ?site= 时回填用户 targetHost", pan474.includes("const shown = target || String(me?.targetHost || \"\");"), "换浏览器打开就不会丢");
 ok("[474] JSON 截断自证", pan474.includes("truncated: rows.length < total") && pan474.includes("limitedTo: rows.length"), "默认只回 200 行却没标 truncated，调用方会把 12% 当全量");
+// ---- [475] 存储层：坏体不再 200、快照读取留痕、首用时间取更早、日计数校验格式（第 28 轮审计） ----
+const meter475 = fs.readFileSync("src/store/meter.ts", "utf8");
+const snap475 = fs.readFileSync("src/store/snapshot.ts", "utf8");
+const add475 = fs.readFileSync("src/store/meteradd.ts", "utf8");
+ok("[475] 坏体回 4xx 而不是静默 200", (meter475.split('if (!d) return Response.json({ ok: false, err: "bad body" }, { status: 400 });').length - 1) === 3, "三个写入口（add/seed/set）都要拦住坏体");
+ok("[475] 空体仍当没有增量", meter475.includes('if (!text.trim()) return {};'), "没增量的心跳不能被判成坏体");
+ok("[475] 快照读取走严格版并留痕", snap475.includes('kvGetStrict<UsageSnap>(env, USAGE_SNAP_KEY)') && (snap475.split('cnt("snapReadFail")').length - 1) === 2, "解密失败静默返回 null 会让用量恢复整条链路失效");
+ok("[475] 首用时间取更早的非零值", snap475.includes("function earlierOf(a: unknown, b: unknown): number") && snap475.includes("first: earlierOf(v && v.first, old && old.first)"), "用 || 会把真正的首用时间覆盖成 DO 重建那天");
+ok("[475] 日计数校验日期格式", add475.includes('const d0 = /^\\d{4}-\\d{2}-\\d{2}$/.test(rawDay) ? rawDay : todayText;'), "畸形日期串会把握手体整表换掉并让日计数永久停写");
+const do475 = mkDO();
+// DO 的 fetch 要 Request 对象：传字符串时 `req.url` 是 undefined，会在 new URL 处抛
+const bad475 = await do475.m.fetch(new Request("https://meter/add", { method: "POST", body: "{oops" }));
+eq("[475] 坏 JSON 的 /add 返回 400", bad475.status, 400);
+const empty475 = await do475.m.fetch(new Request("https://meter/add", { method: "POST", body: "" }));
+eq("[475] 空体的 /add 仍返回 200", empty475.status, 200);
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

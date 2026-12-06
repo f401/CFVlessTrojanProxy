@@ -329,6 +329,8 @@ export class MeterEndpoints {
    */
   private async add(req: Request): Promise<Response> {
     const d = await this.readBody(req);
+    // 坏体一律 4xx：调用方靠状态码决定 ack 还是回滚，回 200 会把「没送到」当成「已入库」
+    if (!d) return Response.json({ ok: false, err: "bad body" }, { status: 400 });
     // 快照只覆盖「就地累加」的字段：事实表按时间戳幂等、用量/日计数/节点快照整体替换，
     // 连接观测是加法合并（行在表里就地累加）—— 所以 `cl` 必须深拷，否则回滚回不去。
     const snap = this.ledger.snapshot();
@@ -351,6 +353,8 @@ export class MeterEndpoints {
    */
   private async seed(req: Request): Promise<Response> {
     const d = await this.readBody(req);
+    // 坏体一律 4xx：调用方靠状态码决定 ack 还是回滚，回 200 会把「没送到」当成「已入库」
+    if (!d) return Response.json({ ok: false, err: "bad body" }, { status: 400 });
     const usage = this.ledger.usage;
     // 三个维度都为 0 才算「空」：只看字节会让「只建过连接」的用户永远回填不上
     if ((usage.up || 0) + (usage.down || 0) + (usage.conns || 0) !== 0) return this.json();
@@ -383,6 +387,8 @@ export class MeterEndpoints {
    */
   private async set(req: Request): Promise<Response> {
     const d = await this.readBody(req);
+    // 坏体一律 4xx：调用方靠状态码决定 ack 还是回滚，回 200 会把「没送到」当成「已入库」
+    if (!d) return Response.json({ ok: false, err: "bad body" }, { status: 400 });
     const usage = this.ledger.usage;
     const cur = (usage.up || 0) + (usage.down || 0);
     const want = (Number(d.up) || 0) + (Number(d.down) || 0);
@@ -493,14 +499,27 @@ export class MeterEndpoints {
    * @param {Request} req 请求
    * @returns {Promise<MeterBody>} 解析结果，非法时为空对象
    */
-  private async readBody(req: Request): Promise<MeterBody> {
+  private async readBody(req: Request): Promise<MeterBody | null> {
+    let text = "";
     try {
-      const j = await req.json();
-      if (j && typeof j === "object" && !Array.isArray(j)) return j as MeterBody;
+      text = await req.text();
     } catch (e) {
-      // 客户端可能发空体或截断的 JSON：当成「没有任何增量」而不是 500
+      // 读体本身失败（连接断了）：这时候连「有没有增量」都不知道，只能让调用方重发
+      return null;
     }
-    return {};
+    // 空体是合法的「没有任何增量」：没有增量的心跳也会发一次，不能当错误
+    if (!text.trim()) return {};
+    try {
+      const j = JSON.parse(text);
+      if (j && typeof j === "object" && !Array.isArray(j)) return j as MeterBody;
+      // 合法但不是对象（`null` / 数组 / 裸数字）当「没有增量」：这是历史契约，
+      // 有单测钉着；只有**解析失败**（截断、坏字节）才算没送到
+      return {};
+    } catch (e) {
+      // 坏 JSON 必须报错：以前返回 {} 再回 200，调用方（pend.flush）会 ack 掉这一批，
+      // 用量与事实就永久少一块，且账面上没有任何失败痕迹
+    }
+    return null;
   }
 
   /**

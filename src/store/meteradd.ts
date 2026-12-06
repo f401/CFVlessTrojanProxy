@@ -61,7 +61,11 @@ export class MeterAdd {
    */
   private dayCounter(m: AddTarget, d: MeterBody): void {
     if (!d.c || typeof d.c !== "object" || Array.isArray(d.c)) return;
-    const d0 = String(d.c.d || new Date().toISOString().slice(0, 10));
+    // 上报方给的日子必须形如 2026-12-06：整套「只进不退」靠字典序比较，
+    // 一个带时刻的畸形串（2026-12-06T10:20:30Z）会把握手体整表换成它，此后正常日期全被判成「旧」
+    const rawDay = String(d.c.d || "");
+    const todayText = new Date().toISOString().slice(0, 10);
+    const d0 = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay : todayText;
     // 只接受"今天"或更新的一天：旧的 isolate 可能带着昨天的计数晚到，
     // 不能让它把全局日计数回滚到昨天，更不能把旧数加进今天。
     if (!m.dayCounter || !m.dayCounter.d || d0 > m.dayCounter.d) m.dayCounter = { d: d0 };

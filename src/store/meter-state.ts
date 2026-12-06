@@ -151,10 +151,10 @@ export class MeterState implements FactTables {
   /**
    * 把分片里读出的账本逐项装回内存。
    *
-   * 五件账本整体替换（存储里的就是上一次落盘的完整值），只有用量做增量合并 ——
-   * 它有「老值里有、存储里没有」的字段（`dU`/`dD` 是当日增量），覆盖会丢当天口径。
-   * 七张事实表整张替换：旧格式（裸数字、缺 `at`）由各自的读取端兼容
-   * （见 `src/route/verdict.ts` 与 `factsOut`），这里不做形状修补。
+   * 分片（`f1`/`f2`/`f3`）只承载七张事实表；用量、日计数、节点快照、错误环、连接环
+   * 都住在 `a` 里，由 `restoreShard()` 之外的路径装回 —— 下面 `c/g/s/e/cl` 五个分支
+   * 是为旧格式分片留的兼容兜底，正常路径不命中（别按它们排查「用量为什么没合并」）。
+   * 七张事实表整张替换：旧格式（裸数字、缺 `at`）由各自的读取端兼容，这里不做形状修补。
    * @param {MeterStore} parts 存储读出的账本（键是落盘格式）
    * @returns {void}
    */
@@ -163,7 +163,7 @@ export class MeterState implements FactTables {
     if (parts.g && typeof parts.g === "object") this.dayCounter = parts.g as CounterDoc;
     if (parts.s && typeof parts.s === "object") this.nodeSnapshots = Object.assign(Object.create(null), parts.s);
     if (Array.isArray(parts.e)) this.errors = parts.e as ErrItem[];
-    // 用量做增量合并而不是覆盖：`dU`/`dD` 是当日增量，覆盖会丢当天的口径。
+    // 连接环是数组，整段替换；用量/日计数由 `a` 那条路径负责合并（见上面的说明）。
     if (Array.isArray(parts.cl)) this.connRing = parts.cl as ClRec[];
     if (parts.vt && typeof parts.vt === "object") this.vt = parts.vt;
     if (parts.hl && typeof parts.hl === "object") this.hl = parts.hl;
@@ -172,7 +172,7 @@ export class MeterState implements FactTables {
     if (parts.dead && typeof parts.dead === "object") this.dead = parts.dead;
     if (parts.blk2 && typeof parts.blk2 === "object") this.blk2 = parts.blk2;
     if (parts.dns && typeof parts.dns === "object") this.dns = parts.dns;
-    // 七张事实表整张替换：旧格式（裸数字、缺 `at`）由读取端兼容，这里不修补形状。
+    // 七张事实表的形状修补在读取端做（旧格式可能没有 `at`），这里只装回原样。
   }
 
   /**

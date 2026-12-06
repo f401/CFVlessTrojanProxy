@@ -3,7 +3,7 @@ import { USAGE_MEMORY } from "./usage-memory";
 import { RTT_MAX, SC } from "../core/const";
 import { eachLimit } from "../core/util";
 import { cnt } from "../core/counter";
-import { kvGet, kvGetStrict, kvGetStrictCached, kvSet } from "./kv";
+import { kvGetStrict, kvGetStrictCached, kvSet } from "./kv";
 import { doFetch, meterGet, METER_CLIENT } from "./meter-client";
 
 /* 快照：用量灾备（KV）+ 合成快照 */
@@ -45,8 +45,12 @@ export const SNAP = new SnapshotState();
  */
 export async function usageSnapGet(env: Env) {
   try {
-    return (await kvGet<UsageSnap>(env, USAGE_SNAP_KEY)) || null;
+    // 用严格版：`kvGet` 连解密失败（kek 轮换/被写空）也返回 null，而这条路径正是
+    // 「DO 重建后靠快照恢复用量」的唯一来源 —— 静默返回 null 会让恢复整条链路失效且计数为 0
+    return (await kvGetStrict<UsageSnap>(env, USAGE_SNAP_KEY)) || null;
   } catch (e) {
+    // 与 loadPrevUsageSnap 同一个口径：读不到必须留痕，否则「用量越用越不记」查不到源头
+    cnt("snapReadFail");
     return null;
   }
 }
@@ -129,6 +133,21 @@ function rotateWindow(list: UserRec[], cap: number, prevIdx: number) {
 }
 
 /**
+ * 功能：取两个时间戳里更早的非零值（首次使用时间的合并口径）。
+ * @param a 时间戳（DO 现值，可能是 0 或 undefined）
+ * @param b 时间戳（上一份快照值）
+ * @returns 更早的非零时间戳；两者都没有时返回 0
+ */
+function earlierOf(a: unknown, b: unknown): number {
+  const left = Number(a) || 0;
+  const right = Number(b) || 0;
+  // 只有一个有值就用它：0 表示「还没记过」，不能当成「1970 年更早」
+  if (!left) return right;
+  if (!right) return left;
+  return Math.min(left, right);
+}
+
+/**
  * 功能：把任意读数夹成非负整数（用量 / 连接数都只能往前涨）。
  * @param x 任意读数（DO 返回值、旧快照值都可能缺字段）
  * @returns 非负整数；非法值一律当 0
@@ -172,7 +191,9 @@ async function mergeOneUsage(
     up,
     down,
     conns,
-    first: (v && v.first) || (old && old.first) || 0,
+    // 首次使用时间取更早的那个：DO 被重建后 `/add` 会先写 now，
+    // 用 `||` 会把快照里真正的首用时间覆盖成重建那天，而快照是恢复 DO 的唯一来源
+    first: earlierOf(v && v.first, old && old.first),
     d: today,
     dU,
     dD,
@@ -501,4 +522,3 @@ export async function getSnap(env: Env, fresh?: boolean) {
   SNAP.cache = { v: out, t: Date.now() };
   return out;
 }
-
