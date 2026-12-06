@@ -160,8 +160,12 @@ async function loadAll(){
   const saved = rows.filter(r => r.saved);
   const regions = [...new Set(saved.map(r => r.cc))].join(',');
   $('#nodesField').value = saved.map(r => r.id).join(',');
-  const rf = document.querySelector('input[name=regions]');
-  if (rf && regions) rf.value = regions;
+  // 服务端为每个已存地区发一个隐藏 input；querySelector 只改第一个，清空或改名都会残留旧值。
+  // 先全删再补一个（空串也补），让本次勾选成为唯一权威。
+  document.querySelectorAll('input[name=regions]').forEach(el => el.remove());
+  const rf = document.createElement('input');
+  rf.type = 'hidden'; rf.name = 'regions'; rf.value = regions;
+  $('#saveForm').appendChild(rf);
   $('#saveForm').submit();
  };
  // 探测：一次最多 12 条，串行提交，结束后重新加载事实（事实列只由服务端写）

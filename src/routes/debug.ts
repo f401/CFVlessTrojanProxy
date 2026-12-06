@@ -453,7 +453,12 @@ export async function debug(c: DebugCtx): Promise<Response> {
   const { env, url } = c;
   // &do=1：先把本 isolate 学的强证据写回 DO，再把 DO 里的合并回来，
   // 这样从任意边缘读都能看到「刚刚在别的 isolate 学到的封锁」。
-  if (url.searchParams.get("do") === "1" && env.METER) await debugFlushEvidence(env);
+  // 写回是 DO 写操作（/meter/add）：必须过 adminOnly，不能让任何 UUID 用户借只读诊断触发。
+  // 读分支（?cl=1&do=1 等）仍对普通用户开放，只是跳过这次写回。
+  const doWrite = url.searchParams.get("do") === "1" && env.METER;
+  // adminOnly 返回 null 才是通过；返回 Response 是拒绝。这里只允许管理员触发写回，
+  // 非管理员落到下面的读分支（不写回），而不是直接吃 403 —— 诊断读接口对 UUID 用户仍开放。
+  if (doWrite && (await adminOnly(c)) === null) await debugFlushEvidence(env);
   // 顺序即语义：逐个问分支要不要接手，第一个命中的就是答案
   for (const step of debugSteps()) {
     const hit = await step(c);

@@ -6960,10 +6960,10 @@ export async function case275({ fs, ok, W }) {
     };
     return { meter, adds };
   };
-  const run370 = async (meter) => {
+  const run370 = async (meter, admin = true) => {
     const url = new URL("https://sim.example.com/u/debug?do=1");
-    const request = new Request(url.toString());
-    const ctx = { request, url, env: { METER: meter, uuid: "do371-uuid" }, id: "do371-uuid", exec: { waitUntil() {}, passThroughOnException() {} } };
+    const request = new Request(url.toString(), admin ? { headers: { "x-admin-key": "#audit370-admin" } } : undefined);
+    const ctx = { request, url, env: { METER: meter, uuid: "do371-uuid", adminKey: "#audit370-admin" }, id: "do371-uuid", exec: { waitUntil() {}, passThroughOnException() {} } };
     try { await W.debug(ctx); } catch { /* 后续诊断分支缺 env 绑定，忽略 */ }
   };
 
@@ -6987,8 +6987,15 @@ export async function case275({ fs, ok, W }) {
     ok("[370] 失败后不记 sent", !W.VT_SYNC.sent.has(key370), "sent 不该有该行");
   }
 
-  W.VT.clear();
-  W.VT_SYNC.pending.clear();
+  // 非管理员不得借 ?do=1 触发 DO 写（诊断读分支仍开放）
+  {
+    const { meter, adds } = setup370(200);
+    W.vtDelta();
+    await run370(meter, false);
+    ok("[370] 非管理员 ?do=1 不写回 DO", adds.length === 0, "普通 UUID 用户竟然触发了 /meter/add");
+  }
+
+  W.VT.clear();  W.VT_SYNC.pending.clear();
   W.VT_SYNC.sent.clear();
   W.VT_SYNC.coolUntil = 0;
   W.VT_SYNC.loaded = false;

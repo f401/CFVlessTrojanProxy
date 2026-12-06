@@ -355,10 +355,16 @@ export class RegionsView {
     if (opRaw === "probe" || opRaw === "fam" || opRaw === "requality" || opRaw === "socks" || opRaw === "sitecheck" || opRaw.startsWith("nodecheck:")) return this.probe(f);
     const cur = this.c.auth;
     if (cur.ok === false) return new Response("用户表暂时读不到（KV 故障），请稍后重试", { status: 503 });
-    const regions = f.getAll("regions").map(String);
+    // 客户勾选写进 nodes（逗号分隔）才是本次权威；pinnedNodes 隐藏输入只是无 JS 时的旧值兜底。
+    // 若照旧读隐藏输入，新勾的节点永远存不上（勾 3 个，存进去的还是上一次的旧值）。
+    const nodeField = f.getAll("nodes").map(String).join(",");
+    // 同一地区可能被多个隐藏输入重复提交，先去重去空：清空全部勾选必须真的清空
+    const regions = [...new Set(f.getAll("regions").map(String).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean))];
     const topN = Number(f.get("topN")) || 3;
     const targetHost = String(f.get("targetHost") || "");
-    const pinnedNodes = f.getAll("pinnedNodes").map(String);
+    const pinnedNodes = nodeField
+      ? [...new Set(nodeField.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 400)
+      : f.getAll("pinnedNodes").map(String);
     const chosen = regionConfigList(cur, this.c.id, regions, topN, targetHost, pinnedNodes);
     if (!chosen.ok) return new Response(chosen.err, { status: 404 });
     await saveUsers(this.c.env, chosen.list);

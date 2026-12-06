@@ -4415,6 +4415,12 @@ const geocc465 = rp465.slice(rp465.indexOf('searchParams.get("geocc")'));
 ok("[465] geocc 分支带管理员门禁", geocc465.slice(0, 400).includes("adminOnly(this.c)"), "任何合法 UUID 用户都能刷 16 次子请求端点");
 ok("[465] 批注与实现一致", !rp465.includes("管理员触发，16 次子请求；补完面板立刻能按国家分组\n") || geocc465.slice(0, 400).includes("deny"), "");
 
+// [466] 面板保存契约：客户端勾选取 nodes 字段为权威，regions 隐藏输入不许残留旧值
+const saveSrv466 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+const saveCli466 = fs.readFileSync("src/views/client/regions.js", "utf8");
+ok("[466] 服务端从 nodes 字段取勾选", saveSrv466.includes('const nodeField = f.getAll("nodes")') && saveSrv466.includes("pinnedNodes = nodeField"), "");
+ok("[466] regions 先去重拆分，清空能生效", saveSrv466.includes('flatMap((x) => x.split(","))'), "");
+ok("[466] 客户端先删全部 regions 隐藏输入再补一个", saveCli466.includes("querySelectorAll('input[name=regions]').forEach(el => el.remove())") && saveCli466.includes("rf.value = regions"), "");
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
 
