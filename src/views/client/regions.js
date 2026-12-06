@@ -74,6 +74,12 @@ function update(){refreshCounts();render();}
  const KIND_TEXT = {residential:'住宅', mobile:'移动', business:'企业', hosting:'机房'};
  const ALIVE_TEXT = {ok:'可访问', '403':'被拒 403', timeout:'超时', none:'未测', no:'不转发'};
  let loadedTotal = 0, loading = false;
+ // 页面口令：配了 pageKey 的部署上，任何不带 ?k= 的请求都会被 403（表单 action 已由服务端带 k，
+ // 但客户端自己发的 fetch/POST 过去只拿 location.pathname，于是整页「加载失败 + 空表」）
+ const KQ = (() => { const m = location.search.match(/[?&]k=([^&]*)/); return m ? '&k=' + m[1] : ''; })();
+ const api = (qs) => location.pathname + qs + KQ;
+ // 已保存的节点：无 JS 时的隐藏域只覆盖当前页，?data=1 的 cfg.pinned 才是全量权威
+ let pinSeed = new Set();
 // 行对象上的族值：只有 4/6 才算有结论，0 与 undefined 都当未知
 function famNumOf(r){ const f = Number(r && r.family); return f === 4 || f === 6 ? f : 0; }
 
@@ -85,11 +91,12 @@ function famNumOf(r){ const f = Number(r && r.family); return f === 4 || f === 6
   const fam = Number(at(F.fam, 'family') || 0);
   const reachRaw = Number(at(F.reach, 'reach'));
   const rtt = Number(at(F.rtt, 'ms'));
+  const id = String(at(F.id, 'id') || '');
   return {
-   id: String(at(F.id, 'id') || ''),
+   id,
    cc: String(at(F.cc, 'cc') || ''),
    country: (countriesByCode.get(String(at(F.cc, 'cc') || '')) || (String(at(F.cc, 'cc') || '') || '未知地区')),
-  bucket: (String(at(F.id, 'id') || '').split(':')[0].split('.').slice(0, 2).join('.') || 'unknown') + '.x',
+   bucket: (id.split(':')[0].split('.').slice(0, 2).join('.') || 'unknown') + '.x',
    family: fam,
    kind: KIND_TEXT[kindRaw] || (kindRaw === 'unknown' || !kindRaw ? '未知' : kindRaw),
    quality: lvl === 'good' ? '良好' : lvl === 'normal' ? '一般' : lvl === 'bad' ? '风险' : '未测',
@@ -98,13 +105,14 @@ function famNumOf(r){ const f = Number(r && r.family); return f === 4 || f === 6
    // 服务端把结论压成一个数：1 = 可用、-1 = 不通、0 = 未测（见 region-panel.ts 的 dataView 注释）
    reach: reachRaw === 1 ? '可访问' : reachRaw === -1 ? '不通' : '未测',
    // 中继只转发 CF 托管站点：族已知（v4）就说明它是「中继」，非 CF 站点一律不转发；族未知时不敢下结论
-   other: fam === 4 ? '不转发' : '未测',
+   // 与 region-panel.ts 的 probeQuality 同口径：探过且连不上是「不通」，不是「未测」
+   other: reachRaw === -1 ? '不通' : fam === 4 ? '不转发' : '未测',
    // 延迟列：没有样本必须是 null（渲染判 null 才画「—」），0 与 undefined 都不行
    ms: rtt > 0 ? rtt : null,
    hole: Number(at(F.dead, 'hole') || 0) === 1,
    fail: Number(at(F.deadCount, 'fail') || 0),
    judged: Number(at(F.deadAt, 'judged') || 0) > 0 ? new Date(Number(at(F.deadAt, 'judged'))).toLocaleString() : '',
-   saved: false, test: false,
+   saved: pinSeed.has(id), test: false,
   };
  }
  /* 后台现探的补写：每 2 秒问一次 op=fam，最多 3 次；仍无结论就标「未知（探测超时）」 */
@@ -113,7 +121,7 @@ function pollFam(r, tries = 3){
   setTimeout(async () => {
     try {
       const body = new URLSearchParams({ op: 'fam', key: r.id });
-      const resp = await fetch(location.pathname, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+      const resp = await fetch(api(''), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
       const data = await resp.json();
       const fam = Number(data.fam || 0);
       if (fam === 4 || fam === 6) { r.family = fam; r.other = '不转发'; delete r.famNote; render(); saveProbeCache(); return; }
@@ -124,7 +132,9 @@ function pollFam(r, tries = 3){
 async function loadAll(){
   if (loading) return;
   loading = true;
-  const base = location.pathname + '?data=1&n=200&from=';
+  const base = api('?data=1&n=200&from=');
+  // 隐藏域兜底：服务端为已存节点发了一个 pinnedFallback 输入（JS 未加载时就是靠它提交）
+  if (!pinSeed.size) pinSeed = new Set([...document.querySelectorAll('input[name="pinnedFallback"]')].map((el) => el.value).filter(Boolean));
   let from = 0, all = [];
   try {
    for (;;) {
@@ -132,6 +142,10 @@ async function loadAll(){
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const part = await resp.json();
     loadedTotal = Number(part.total || 0);
+    // cfg.pinned 是这次请求里用户配置的权威副本：不打它，页面永远显示「已保存 0 个」，
+    // 而保存按钮又会按「已勾选」重算 regions/nodes ⇒ 点一次保存就把已存配置清空
+    if (part.cfg && Array.isArray(part.cfg.pinned)) pinSeed = new Set(part.cfg.pinned);
+    if (part.cfg && part.cfg.targetHost && !$('#targetHost').value) $('#targetHost').value = String(part.cfg.targetHost);
     // 池子里同一 ip:port 可能重复出现：按 id 只留第一条，否则表格里同一节点刷屏
    const seen = new Set(all.map((r) => r.id));
    for (const a of part.rows || []) {
@@ -157,6 +171,8 @@ async function loadAll(){
  }
  // 保存：把勾选写进表单再提交（服务端 op=save 的逻辑与分页视图完全一致）
  $('#save').onclick = () => {
+  // 一行都没加载到就别提交：此时「已勾选」是空集，提交等于把已存地区与节点全清空
+  if (!rows.length) { toast('还没加载到节点，已取消保存（避免清空已存配置）'); return; }
   const saved = rows.filter(r => r.saved);
   const regions = [...new Set(saved.map(r => r.cc))].join(',');
   $('#nodesField').value = saved.map(r => r.id).join(',');
@@ -184,7 +200,7 @@ async function loadAll(){
     const r = list[i];
     try {
      const body = new URLSearchParams({ op: 'requality', key: r.id, json: '1' });
-     const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+     const resp = await fetch(api(''), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
      const out = await resp.json();
      // 质量/可达/延迟就地写回：探测过的行立刻从「未测」变成结论
      if (out && out.ok) {
@@ -214,7 +230,7 @@ async function loadAll(){
   if (r.hole) return;
   try {
    const body = new URLSearchParams({ op: 'requality', key: r.id, json: '1' });
-   const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+   const resp = await fetch(api(''), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
    const data = resp.ok ? await resp.json().catch(() => null) : null;
    // 把服务端结论写回这一行：只弹 toast 的话，质量列会一直停在「未测」（7.534）
    if (data) {
@@ -263,7 +279,7 @@ async function loadAll(){
  async function postProbe(extra){
   const body = new URLSearchParams(Object.assign({ op: 'probe' }, extra));
   try {
-   const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+   const resp = await fetch(api(''), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
    toast(resp.ok ? '已提交探测' : '探测失败：HTTP ' + resp.status);
    return resp.ok;
   } catch (e) {
@@ -276,7 +292,7 @@ async function loadAll(){
   if (!site) { toast('请先在「指定网站探测」里填站点'); return; }
   const body = new URLSearchParams({ op: 'sitecheck', site });
   try {
-   const resp = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+   const resp = await fetch(api(''), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
    const text = (await resp.text()).trim();
    const first = text.split('\n')[0] || ('HTTP ' + resp.status);
    toast(resp.ok ? first : '检查失败：' + first);
@@ -285,9 +301,9 @@ async function loadAll(){
   }
  }
  /** 补选本区：补到「每区上限」，跳过黑洞与已选（重复点击幂等）。 */
- function pickGroup(cc){const cap=Math.max(0,Number($('#topN').value)||0);const group=rows.filter(r=>(r.cc||r.bucket||UNKNOWN)===cc&&!r.hole);const have=group.filter(r=>r.saved).length;let room=Math.max(0,cap-have);for(const r of group){if(!room)break;if(r.saved)continue;r.saved=true;room--;}update();}
+ function pickGroup(cc){const cap=Math.max(0,Number($('#topN').value)||0);const group=rows.filter(r=>(r.cc||UNKNOWN)===cc&&!r.hole);const have=group.filter(r=>r.saved).length;let room=Math.max(0,cap-have);for(const r of group){if(!room)break;if(r.saved)continue;r.saved=true;room--;}update();}
  /** 取消本区保存勾选。 */
- function cancelGroup(cc){for(const r of rows){if((r.cc||r.bucket||UNKNOWN)===cc&&r.saved)r.saved=false;}update();}
+ function cancelGroup(cc){for(const r of rows){if((r.cc||UNKNOWN)===cc&&r.saved)r.saved=false;}update();}
  document.addEventListener('click', e => {
   // 地区多选：点 chip 切换成员；「全部地区」清空。7.519 换新界面时漏了这个处理器
   const chip = e.target.closest('[data-cc]');
@@ -316,7 +332,8 @@ async function loadAll(){
    const nodes = (picked.length ? picked : rows.filter(r => !r.hole).slice(0, 12)).map(r => r.id).join(',');
    postProbe({ site, nodes });
   } else if (b.dataset.act === 'check-site') {
-   checkSiteNow(site);
+   // 先认「连通性检查」自己的框，再退回「指定网站探测」：两个框语义不同，不能互相顶替
+   checkSiteNow((($('#checkSite') && $('#checkSite').value.trim()) || site));
   }
  });
  $('#jsonBtn').onclick = () => {
@@ -341,7 +358,7 @@ async function loadAll(){
   });
   // 清空分三档：本页可见 / 当前地区筛选 / 全部；测试勾选只有本页与全部两档
   const clearFlag = (role, scope) => {
-   const pick = scope === 'all' ? rows : scope === 'page' ? shown() : rows.filter((r) => regionSel.has(r.cc || 'ZZ'));
+   const pick = scope === 'all' ? rows : scope === 'page' ? shown() : rows.filter((r) => regionSel.has(r.cc || UNKNOWN));
    if (!pick.length) { toast('当前范围内没有可取消的勾选'); return; }
    for (const r of pick) r[role] = false;
    update();

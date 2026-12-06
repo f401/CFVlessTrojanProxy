@@ -99,11 +99,21 @@ export class RegionsView {
   }
 
 
-  /** 功能：JSON 输出（?format=json 显式请求，?limit= 可收窄）；@param rows 展示行；@param target 站点；@returns JSON 响应 */
-  private jsonView(rows: RegionNodeRow[], target: string): Response {
+  /**
+   * 功能：JSON 输出（?format=json 显式请求，?limit= 可收窄）。
+   * @param rows 本次要输出的行（可能是截断后的一段）
+   * @param target 站点
+   * @param total 截断前的总行数（响应里要如实带上，否则调用方以为拿到了全池）
+   * @returns JSON 响应
+   */
+  private jsonView(rows: RegionNodeRow[], target: string, total: number): Response {
     const keys = rows.map((r) => r.key);
     const text = JSON.stringify({ // 紧凑序列化：带缩进的 650 KB 光 stringify 就吃满免费版 CPU
       nodes: rows,
+      // 截断必须自证：`?format=json` 默认只回 200 行，没有这两个字段时调用方会把 12% 当全量
+      total,
+      limitedTo: rows.length,
+      truncated: rows.length < total,
       coverage: COVERAGE.stats(keys),
       target,
       sample: Object.keys(nsOf(keys.slice(0, 32), 32)).length, // 只算前 32 个（nsOf 会算分，整池太贵）
@@ -118,7 +128,9 @@ export class RegionsView {
     const me = this.c.auth.list.find((x) => x.id === this.c.id);
     const cov = COVERAGE.stats(rows.map((r) => r.key));
     const socks = SOCKS.snap();
-    return html(renderRegionsPage({ rows, target, page, pages, total, userId: this.c.id,
+    // 没有 ?site= 时回填用户存过的 targetHost：不回填就是「换个浏览器打开 → 输入框空 → 保存即抹掉」
+    const shown = target || String(me?.targetHost || "");
+    return html(renderRegionsPage({ rows, target: shown, page, pages, total, userId: this.c.id,
       pageKey: this.c.pageKey || "", regions: me?.regions || [], pinnedNodes: me?.pinnedNodes || [],
       topN: me?.regionTopN || 3, coveredCount: cov.probed, socksCount: socks.n, socksOk: socks.ok }));
   }
@@ -149,6 +161,9 @@ export class RegionsView {
     const cfg = {
       targetHost: String(me?.targetHost || target || ""),
       topN: Number(me?.regionTopN || 3),
+      // 已保存的节点：面板按它回填勾选。不带这一项时客户端只能显示「已保存 0 个」，
+      // 而保存按钮按勾选重算 nodes/regions ⇒ 点一次保存就把已存配置清空
+      pinned: (me?.pinnedNodes || []).slice(0, 400),
     };
     const body = slice.map((r) => [
       r.key,
@@ -361,7 +376,10 @@ export class RegionsView {
     // 同一地区可能被多个隐藏输入重复提交，先去重去空：清空全部勾选必须真的清空
     const regions = [...new Set(f.getAll("regions").map(String).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean))];
     const topN = Number(f.get("topN")) || 3;
-    const targetHost = String(f.get("targetHost") || "");
+    // 表单没带目标站（换了浏览器 / 清过草稿 / JS 未加载）时保留已存值：
+    // 空串无条件覆盖会让「地区节点名带目标站延迟」这个功能静默失效
+    const typed = String(f.get("targetHost") || "").trim();
+    const targetHost = typed || String(this.c.auth.list.find((x) => x.id === this.c.id)?.targetHost || "");
     const pinnedNodes = nodeField
       ? [...new Set(nodeField.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 400)
       : f.getAll("pinnedNodes").map(String);
@@ -416,19 +434,20 @@ export class RegionsView {
       // 需要全量的调用方显式写 ?limit=0，面板走 HTML 分页不受影响。
       const rawLimit = this.c.url.searchParams.get("limit");
       const limit = rawLimit === null ? 200 : Math.max(0, Number(rawLimit) || 0);
-      const jkey = target + "|" + limit;
+      const jkey = target + "|" + limit + "|" + rows.length;
       const nowJson = Date.now();
       const hitJson = REGION_CACHE.freshJson(jkey, nowJson);
       // 序列化结果同样缓存 30 秒：行缓存省掉了重建，但 650 KB 的 stringify 与覆盖率统计每次都要重算
       if (hitJson !== null) {
         return new Response(hitJson, { headers: { "content-type": "application/json;charset=utf-8" } });
       }
-      const respJson = this.jsonView(decoratePanelRows(limit > 0 ? rows.slice(0, limit) : rows, target), target);
+      const respJson = this.jsonView(decoratePanelRows(limit > 0 ? rows.slice(0, limit) : rows, target), target, rows.length);
       const bodyJson = await respJson.text();
       REGION_CACHE.json = { t: nowJson, key: jkey, text: bodyJson };
       return new Response(bodyJson, { headers: respJson.headers });
     }
-    // 全池可达 1600 条：服务端分页，避免一次性渲染数 MB HTML；JSON 仍返回全量
+    // 全池可达 1600 条：服务端分页，避免一次性渲染数 MB HTML；JSON 默认 200 行（见上面的 limit），
+    // 全量要显式 `?limit=0` —— 响应里的 total/limitedTo/truncated 就是给调用方看的截断证据
     const size = 40, pages = Math.max(1, Math.ceil(rows.length / size));
     const page = Math.min(pages, Math.max(1, Number(this.c.url.searchParams.get("page")) || 1));
     return this.htmlView(decoratePanelRows(rows.slice((page - 1) * size, page * size), target), target, page, pages, rows.length);

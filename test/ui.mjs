@@ -60,7 +60,9 @@ const second = await (await W.regions(context('?page=2'))).text();
 check('5 rows on second page', (second.match(/<tr data-node=/g) || []).length === 5);
 check('first-page selection preserved on second page', second.includes(`type="hidden" name="pinnedNodes" value="${keys[0]}"`));
 const json = await (await W.regions(context('?format=json'))).json();
-check('JSON contract keys unchanged', Object.keys(json).sort().join(',') === 'coverage,nodes,s5,sample,target');
+// 第 28 轮有意扩了契约：默认只回 200 行，必须自带 total/limitedTo/truncated，
+// 否则调用方会把 12% 当全量（旧键集合 coverage,nodes,s5,sample,target 全部保留）
+check('JSON contract keys unchanged', Object.keys(json).sort().join(',') === 'coverage,limitedTo,nodes,s5,sample,target,total,truncated');
 check('JSON includes all 45 fixture nodes', json.nodes.length === 45);
 check('read-only GET did not change user selection', me.pinnedNodes.join(',') === [keys[0],offPageKey].join(','));
 W.ISOLATE.colo = 'FIXTURE';

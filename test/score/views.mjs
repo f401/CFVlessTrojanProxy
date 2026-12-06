@@ -1675,7 +1675,8 @@ export async function case317({ ok, W, regionsSource }) {
   ok("[417] 状态表有 JSON 结果缓存", typeof W.REGION_CACHE === "object" && "json" in W.REGION_CACHE);
   const tools417 = regionsSource();
   ok("[417] 命中缓存就不再序列化", tools417.includes("REGION_CACHE.freshJson(jkey, nowJson)") && tools417.includes("hitJson !== null"));
-  ok("[417] 缓存键含站点与条数上限", tools417.includes("const jkey = target + \"|\" + limit;"));
+  // 键里还要带池子总数：total 进了响应体，池子变了而键不变就会把旧的 total/truncated 发出去
+  ok("[417] 缓存键含站点、条数上限与池子总数", tools417.includes("const jkey = target + \"|\" + limit + \"|\" + rows.length;"));
   ok("[417] 序列化后写回缓存", tools417.includes("REGION_CACHE.json = { t: nowJson, key: jkey, text: bodyJson };"));
   ok("[417] body 读掉后用同 headers 重新组装", tools417.includes("return new Response(bodyJson, { headers: respJson.headers });"));
 }
