@@ -183,11 +183,15 @@ export interface SocksRow {
 }
 
 /**
- * 功能：公共 SOCKS5 代理池 —— 抓列表、实测验证、按延迟挑一条给数据面用。
+ * 功能：公共 SOCKS5 代理池 —— 抓列表、实测握手、给面板与手动钉住提供可用出口。
  *
  * 为什么独立于 `POOL_MEMORY.rows`：那是 CF 网络里的 proxyip 中继，只肯转发 CF 托管站点；
  * 这里是通用出口（能到任意站点），拨号要先做 SOCKS5 握手，两者不能混在一张表里。
  * 状态放 isolate 内存：这些是「这台机器此刻的实测结果」，按硬约束不写 KV/seed。
+ *
+ * **本池不参与自动选路**：数据面只有 `?s5=<ip:port>` 手动钉住时才会用它（`SOCKS.markFail`
+ * 记一次失败，`socks5Open` 直连那条代理），自动拨号链（`SEL.current` → `openAlt`）从不查这张表。
+ * 因此这里的能力是「诊断 + 手动出口」，不要误读成「自动兜底出口」。
  */
 export class SocksPool {
   /** 已验证可用的公共 SOCKS5 代理（key = host:port） */
@@ -201,6 +205,8 @@ export class SocksPool {
   private lastAt = 0;
   /** 每个来源最近一次被取用的时刻（来源轮转用） */
   private lastSrc: Record<string, number> = Object.create(null);
+  /** 验证游标：每次从上一轮的下一格开始挑，避免永远是插入序前几条被验、后面的永不见天日 */
+  private verifyAt = 0;
 
   /**
    * 功能：抓全部来源并合并去重（不做验证，验证是 `verify` 的事）。
@@ -260,9 +266,15 @@ export class SocksPool {
       cnt("s5RefillSkipped");
       return this.rows.size;
     }
-    // 整表替换：上一轮的陈旧条目留着会让「可用数」虚高
+    // 按 key 合并而不是整表替换：新列表里还在的代理必须继承验证结论（okAt/rttMs/fails），
+    // 否则每轮刷新都把「哪些代理真的能握手」清零，面板永远显示 0 条可用、verify 每轮白验一遍。
+    // 已经不出现的 key 照旧丢弃 —— 它们的验证结论对下一轮没有意义。
+    const prev = new Map(this.rows);
     this.rows.clear();
-    for (const [k, v] of seen) this.rows.set(k, v);
+    for (const [k, v] of seen) {
+      const old = prev.get(k);
+      this.rows.set(k, old ? { ...v, okAt: old.okAt, rttMs: old.rttMs, fails: old.fails } : v);
+    }
     this.lastAt = now;
     this.lastSrc = stat;
     cnt("s5Refill", seen.size);
@@ -278,14 +290,22 @@ export class SocksPool {
    */
   async verify(gate: BudgetedIO, n = SOCKS_VERIFY_MAX): Promise<{ ok: number; bad: number }> {
     const now = Date.now();
+    const all = [...this.rows.values()];
+    // 从游标处环形切：以前总是从插入序第一条开始筛，前 12 条之外的代理永远轮不到验证，
+    // 而列表每轮都在变，等于永远只验同一小撮。
+    const start = all.length ? this.verifyAt % all.length : 0;
+    const ring = [...all.slice(start), ...all.slice(0, start)];
     const cand: SocksRow[] = [];
-    for (const r of this.rows.values()) {
+    for (const r of ring) {
       // 冷却中的跳过：连续失败过的代理这一轮别再花名额
       if (r.fails >= SOCKS_MAX_FAIL && now - r.at < SOCKS_COOL_MS) continue;
       if (r.okAt > 0 && now - r.okAt < SOCKS_COOL_MS) continue; // 刚验过的不用重验
       cand.push(r);
       if (cand.length >= n) break;
     }
+    // 游标推进「本轮看过多少格」，而不是「验证成功几条」：全是冷却中也要往前走，
+    // 否则池子里一旦出现一批持续失败的条目，游标会卡在同一格上。
+    if (all.length) this.verifyAt = (start + Math.min(cand.length + 1, all.length)) % all.length;
     let ok = 0;
     let bad = 0;
     for (const r of cand) {
@@ -310,22 +330,6 @@ export class SocksPool {
     cnt("s5Ok", ok);
     cnt("s5Bad", bad);
     return { ok, bad };
-  }
-
-  /**
-   * 功能：挑一条已验证可用、最近没失败的代理（延迟最低优先）。
-   * @param now 当前时间
-   * @returns {SocksRow | null} 可用条目或 null
-   */
-  pick(now = Date.now()): SocksRow | null {
-    let best: SocksRow | null = null;
-    for (const r of this.rows.values()) {
-      if (r.okAt <= 0) continue;
-      if (now - r.okAt > SOCKS_TTL_MS) continue; // 验证结果也过期
-      if (r.fails >= SOCKS_MAX_FAIL) continue;
-      if (!best || r.rttMs < best.rttMs) best = r;
-    }
-    return best;
   }
 
   /**

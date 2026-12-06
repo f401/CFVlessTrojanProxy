@@ -1715,11 +1715,18 @@ export async function case319({ W, ok, eq, fs, regionsSource }) {
   const snap = pool.snap();
   eq("[418] 快照条目数", snap.rows.length, 2);
   eq("[418] 未验证的不算可用", snap.ok, 0);
-  eq("[418] 未验证的不会被选中", pool.pick(), null);
+  // 池子只服务「面板展示 + ?s5= 手动钉住」，自动选路从不问它 —— pick() 因此已删除，
+  // 这里改成锁住「不许再长出自动挑路入口」，别让死代码以另一种形式回来。
+  ok("[418] 公共代理池不提供自动挑路入口", typeof pool.pick === "undefined");
   eq("[418] 池内端口解析正确", snap.rows.map((r) => r.port).sort((a, b) => a - b).join(","), "1080,9050");
   // ④ 记一次失败后 fails 增长（推进冷却的依据）
   pool.markFail("1.2.3.4:1080");
   eq("[418] markFail 记一次失败", pool.snap().rows.find((r) => r.h === "1.2.3.4").fails, 1);
+  // 再抓同一份列表：真实现按 key 合并，fails 必须带过去（整表替换会把它清零，验证结论全丢）
+  globalThis.fetch = async () => new Response("1.2.3.4:1080\n5.6.7.8:9050\n");
+  await pool.refill({});
+  globalThis.fetch = origFetch;
+  eq("[418] 刷新保留验证结论", pool.snap().rows.find((r) => r.h === "1.2.3.4").fails, 1);
   eq("[418] 池子上限", W.SOCKS_MAX, 400);
   // ⑤ 三处接线必须在：会话解析、路由分支、面板数据源
   const ses418 = fs.readFileSync("src/proxy/session.ts", "utf8");

@@ -4540,5 +4540,24 @@ eq("[470] 连续两次失败才进冷却", W.SOURCES.cooling(srcStat470), true);
 eq("[470] 连续两次失败才计入坏源数", W.SOURCES.stat().bad, badBefore470 + 1);
 W.SOURCES.note(srcStat470, true);
 eq("[470] 成功一次立刻清空计数", W.SOURCES.cooling(srcStat470), false);
+// ---- [471] 公共 SOCKS 池：刷新必须合并验证结论，验证必须轮转游标，pick() 已无调用者 ----
+// 假预算对象：refill 只调 budget.fetch(src)，返回一段「ip:port」文本即可（不碰网络）。
+const socksSrc471 = (txt) => ({ fetch: async () => new Response(txt) });
+const selSrc471 = fs.readFileSync("src/px/selector.ts", "utf8");
+const list471 = "1.2.3.4:1080\n5.6.7.8:1080";
+const socks471 = new W.SocksPool();
+const n471 = await socks471.refill({}, socksSrc471(list471));
+eq("[471] 刷新读入两条公共代理", n471, 2);
+// 记一次失败，再刷新同一份列表：合并实现会把 fails=1 带过去，整表替换会归零。
+socks471.markFail("1.2.3.4:1080");
+eq("[471] markFail 记在池子里", socks471.snap().rows.find((r) => r.h === "1.2.3.4").fails, 1);
+await socks471.refill({}, socksSrc471(list471));
+eq("[471] 刷新后验证结论仍在（不是整表重建）", socks471.snap().rows.find((r) => r.h === "1.2.3.4").fails, 1);
+// 列表里消失的 key 必须丢掉：旧结论对下一轮没有意义，留着会让可用数虚高。
+await socks471.refill({}, socksSrc471("9.9.9.9:1080"));
+eq("[471] 消失的条目不再占位", socks471.snap().n, 1);
+ok("[471] 公共代理池不再暴露 pick（无生产调用者）", typeof W.SOCKS.pick === "undefined");
+ok("[471] 验证从游标处环形切", selSrc471.includes("this.verifyAt % all.length"));
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);
