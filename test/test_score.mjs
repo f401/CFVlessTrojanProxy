@@ -4745,5 +4745,23 @@ ok("[476] 60 次零字节收尾的中继落到 0.3 以下", hp476b.score("8.8.8.
 for (let i = 0; i < 60; i += 1) W.HEALTH.note("8.8.8.31:443", 0, false);
 eq("[476] 零字节的中继被否决", W.vetoRelay("", "8.8.8.31"), true);
 
+
+// ---------------------------------------------------------------- [477] 写入闸门的规则集与顺序（顺序就是语义）
+const cf477 = fs.readFileSync("src/facts/commitfact.ts", "utf8");
+ok("[477] 写入闸门只写 dead 与 ps（eg/blk 各有唯一写入口）", cf477.includes('type FactKind = "dead" | "ps";'), "同一份观测有两个写入口就会互相覆盖");
+// 判「代码里不再读它」，不判「全文不含这个词」——注释里必须留着这段历史，否则下一个人会重新加回来
+ok("[477] 已删掉没有生产者的 echoFam 分支", !cf477.includes("o.echoFam"), "7.107 起 eg 只由响应自证推导");
+ok("[477] 规则注释里的序号与实际分支一致", cf477.indexOf("// 1) 中继自身坏了") < cf477.indexOf("// 4) tiny 响应"), "注释顺序与代码顺序必须同源");
+// 顺序类的行为锚：这些组合同时满足两条规则，只有先命中的那条能写事实
+const T477 = 1700000000000;
+const P477 = (x) => ({ kind: "relay", host: "x.com", relay: "45.136.117.194", at: T477, ...x });
+const D477 = (x) => ({ kind: "direct", host: "x.com", at: T477, ...x });
+const big477 = [D477({ down: 45290, status: 200 })];
+eq("[477] 中继证书错 + tiny 同时成立 → 写 dead 不写封锁证据", W.commitFact(P477({ err: "x509", down: 737, status: 403 }), { bigTypical: 45000, peers: big477 }).write.kind, "dead");
+eq("[477] 429 + tiny 同时成立 → 退避（两类事实都不写）", W.commitFact(P477({ down: 737, status: 429 }), { bigTypical: 45000, peers: big477 }).reason, "R_429_BACKOFF");
+eq("[477] 4xx + tiny + 无对照 → 站点级优先", W.commitFact(P477({ down: 737, status: 403 }), { bigTypical: 45000 }).reason, "R_SITE_LEVEL");
+eq("[477] 5xx 有字节 → ps 成功（腿通、站坏）", W.commitFact(P477({ down: 5000, status: 502 }), { bigTypical: 45000 }).write.kind, "ps");
+eq("[477] 零字节永远是 R_NO_BYTES", W.commitFact(P477({ down: 0 }), {}).reason, "R_NO_BYTES");
+
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

@@ -270,8 +270,12 @@ export async function case055({ W, eq }) {
   const D = (x) => ({ kind: "direct", host: "x.com", at: T, ...x });
   const K = "x.com|45.136.117.194";
   const V = [
-    ["回显 v4 写 eg", R({ echoFam: 4, down: 620 }), {}, "ok", "eg"],
-    ["回显太小不算", R({ echoFam: 4, down: 20 }), {}, "R_ECHO_SMALL"],
+    // 回显写 eg 的分支已在 7.561 删除（全仓没有生产者）：eg 只由响应自证推导
+    ["中继坏 + 同时够 tiny → dead 优先于封锁证据", R({ err: "tls", down: 700, status: 403 }), { bigTypical: 45000, peers: [D({ down: 45290 })] }, "ok", "dead"],
+    ["429 + 同时够 tiny → 退避优先", R({ down: 700, status: 429 }), { bigTypical: 45000, peers: [D({ down: 45290 })] }, "R_429_BACKOFF"],
+    ["节流优先于 dead", R({ err: "x509", down: 0 }), { lastWrite: { [K]: T - 1000 } }, "R_THROTTLED"],
+    ["5xx 有字节 → 记 ps（站点坏不代表腿坏）", R({ down: 5000, status: 502 }), { bigTypical: 45000 }, "ok", "ps"],
+    ["4xx 无对照 → 站点级优先于 tiny", R({ down: 700, status: 403 }), { bigTypical: 45000 }, "R_SITE_LEVEL"],
     ["tiny + 有整页对照 → B 级证据（不写事实）", R({ down: 737, status: 403 }), { bigTypical: 45000, peers: [D({ down: 45290 })] }, "R_TINY_PEER"],
     ["403 tiny 且无对照 → 站点级", R({ down: 737, status: 403 }), { bigTypical: 45000 }, "R_SITE_LEVEL"],
     ["200 tiny 且对照不够大", R({ down: 737, status: 200 }), { bigTypical: 45000, peers: [D({ down: 5000 })] }, "R_NO_BIG_PEER"],
@@ -297,7 +301,7 @@ export async function case055({ W, eq }) {
     eq(name, pass, true);
     if (pass) okN += 1;
   }
-  eq("19 条向量与原型逐条一致", okN, V.length);
+  eq("22 条向量与原型逐条一致", okN, V.length);
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */

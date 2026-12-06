@@ -40,8 +40,6 @@ export interface FactObs {
   down?: number;
   /** HTTP 状态码（0 表示没拿到状态行） */
   status?: number;
-  /** 回显探测到的出口族：4 或 6（只有这种观测能直接写 `eg`） */
-  echoFam?: number;
   /** 连接层错误类型：x509 / tls / reset / timeout */
   err?: string;
 }
@@ -58,8 +56,14 @@ export interface FactCtx {
   lastWrite?: Record<string, number>;
 }
 
-/** 可以写的事实种类 */
-type FactKind = "eg" | "dead" | "blk" | "ps";
+/**
+ * 本函数能写的事实种类。
+ *
+ * 只有两种：`dead`（中继自身连不上）与 `ps`（站点×中继拿到了完整响应）。
+ * `eg` 由 `src/facts/egfacts.ts` 从响应自证推导，`blk` 由 `src/route/blkfacts.ts` 的三批
+ * 投票决定 —— 它们都不该出现这里，否则同一条观测会有两个写入口。
+ */
+type FactKind = "dead" | "ps";
 
 /** 一条待写事实 */
 interface FactWrite {
@@ -112,9 +116,13 @@ export function factKey(o: FactObs): string {
  * 功能：把一条观测翻译成「写什么事实」或「为什么弃权」。
  *
  * 规则顺序是硬约定（先命中先返回），因为同一份观测可能同时满足多条规则：
- * 0) 节流 → 1) 回显写 `eg` → 2) 连接层坏写 `dead` → 3) 429 只退避 →
- * 4) 4xx 且同窗口无整页 → 站点级（弃权）→ 5) tiny 且中继腿且有两批 → `blk` →
- * 6) 拿到完整响应 → `ps`（成功计数）→ 7) 零字节（弃权）。
+ * 0) 节流 → 1) 连接层坏写 `dead` → 2) 429 只退避 →
+ * 3) 4xx 且同窗口无整页 → 站点级（弃权）→ 4) tiny（B 级证据，弃权）→
+ * 5) 拿到完整响应 → `ps`（成功计数）→ 6) 零字节（弃权）。
+ *
+ * 为什么不在这里写 `eg`：出口族由 `src/facts/egfacts.ts` 从**响应自证**推导（回显 IP 字面量、
+ * 或对小站点的一次成功取族），不经过本函数。这里曾有一条 `echoFam` 分支，但全仓没有任何
+ * 生产者（7.107 改成响应推导后就断了）—— 留着它会让人以为 `eg` 还有第二条写入路径（v7.561 删）。
  * @param {FactObs} o 一条观测
  * @param {FactCtx} ctx 上下文（默认空对象）
  * @returns {FactOut} 决策结果
@@ -130,29 +138,22 @@ export function commitFact(o: FactObs, ctx: FactCtx = {}): FactOut {
   const lw = ctx.lastWrite ? ctx.lastWrite[key] : 0;
   if (lw && now - lw < WRITE_GAP) return { reason: "R_THROTTLED" };
 
-  // 1) 回显观测：唯一能直接写 `eg` 的证据（族判断只看回显到的 IP 字面量）
-  if (o.echoFam) {
-    if (down < 64) return { reason: "R_ECHO_SMALL" };
-    if (o.echoFam !== 4 && o.echoFam !== 6) return { reason: "R_ECHO_FAM" };
-    return { write: { kind: "eg", key, at: now, j: { fam: o.echoFam, at: now } }, reason: "ok" };
-  }
-
-  // 2) 中继自身坏了（证书/连接/TLS）→ dead，且不再往下判封锁：
+  // 1) 中继自身坏了（证书/连接/TLS）→ dead，且不再往下判封锁：
   //    这类中继会把「403」变成「连接失败」，判成封锁只会让池子越来越薄。
   if (o.err === "x509" || o.err === "tls" || o.err === "reset" || o.err === "timeout") {
     if (o.kind !== "relay") return { reason: "R_DEAD_DIRECT" }; // 直连的坏是 CF 边缘的坏，不归中继
     return { write: { kind: "dead", key: String(o.relay), at: now, j: { why: o.err, at: now } }, reason: "ok" };
   }
 
-  // 3) 429：只退避，不写任何事实（限流与封锁是两件事）
+  // 2) 429：只退避，不写任何事实（限流与封锁是两件事）
   if (status === 429) return { reason: "R_429_BACKOFF" };
 
-  // 4) 站点级 4xx：同窗口没有任何通道拿到整页 → 是站点在拒绝所有人，分不清站点还是通道，弃权
+  // 3) 站点级 4xx：同窗口没有任何通道拿到整页 → 是站点在拒绝所有人，分不清站点还是通道，弃权
   const peers = sameWindow(o, ctx);
   const bigPeer = peers.some((p) => (p.down || 0) >= BIG_PEER);
   if (!bigPeer && status >= 400 && status < 500) return { reason: "R_SITE_LEVEL" };
 
-  // 5) tiny 响应 = 候选封锁证据：只有中继腿可写（直连腿出口身份不可归属）
+  // 4) tiny 响应 = 候选封锁证据：只有中继腿可写（直连腿出口身份不可归属）
   if (isTiny(o, bigTypical)) {
     if (o.kind !== "relay") return { reason: "R_DIRECT_NEVER" };
     if (!bigPeer) return { reason: "R_NO_BIG_PEER" };
@@ -164,10 +165,10 @@ export function commitFact(o: FactObs, ctx: FactCtx = {}): FactOut {
     return { reason: "R_TINY_PEER" };
   }
 
-  // 6) 其余「拿到完整响应」→ `ps` 成功计数（tiny 的负样本由上层单独登记，见 §5.1 D14）
+  // 5) 其余「拿到完整响应」→ `ps` 成功计数（tiny 的负样本由上层单独登记，见 §5.1 D14）
   if (down > 0) return { write: { kind: "ps", key, at: now, j: { ok: 1, at: now } }, reason: "ok" };
 
-  // 7) 零字节：没有任何可用证据
+  // 6) 零字节：没有任何可用证据
   return { reason: "R_NO_BYTES" };
 }
 
