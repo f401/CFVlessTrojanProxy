@@ -5057,5 +5057,25 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   ok("[487] stamp 承担 node 写入", region487.includes("stamp(conn, { node:") && fallback487.includes("stamp(st, { node:"), "散落的写入点正是上次漏写 cf 的根因");
   ok("[487] 门禁覆盖 node 字段", arch487.includes("const nodeWrite = src.match(/\\.node\\s*=(?!=)/m)"), "没有门禁时新的直写点会悄悄回来");
 }
+/* [488] 第 43 轮：tfb 连通观测按 host:port 写（面板/订阅读同形）；缓存注释口径；首帧僵尸字段退场 */
+{
+  const tfb488 = fs.readFileSync("src/route/tfb.ts", "utf8");
+  const rm488 = fs.readFileSync("src/route/read-models.ts", "utf8");
+  const sub488 = fs.readFileSync("src/views/sub-common.ts", "utf8");
+  const proto488 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
+  const sess488 = fs.readFileSync("src/proxy/session.ts", "utf8");
+  // D359：写端必须用 row.relay（host:port），判定的裸 ip 不能混进观测键
+  ok("[488] tfb 观测按 host:port 写", tfb488.includes("CONN_OBS.note(ISOLATE.colo, row.relay, host,"), "裸 ip 写入会让面板/订阅的 r.key 永远命中不了");
+  ok("[488] tfb 判定仍按裸 ip", tfb488.includes("VT.setState(host, ip === \"direct\" ? \"d\" : \"r:\" + ip, 2, 1)"), "判定键是 r:<ip>，不能跟着改成 host:port");
+  ok("[488] 面板按 r.key(host:port) 读", rm488.includes("CONN_OBS.get(coloNow, r.key, \"@reach\", now)") && rm488.includes("CONN_OBS.rttOf(coloNow, r.key, target, now)"), "读写同形才看得见 tfb 结果");
+  ok("[488] 订阅也按 host:port 读", sub488.includes("CONN_OBS.rttOf(ISOLATE.colo || \"\", `${n.h}:${n.p}`"), "这是写端必须带端口的反证");
+  // D360：注释寿命与实现一致
+  ok("[488] 缓存注释写 30 秒", rm488.includes("JSON 文本缓存（30 秒") && !rm488.includes("JSON 文本缓存（5 秒"), "注释写 5 秒、实现 30000ms 会误导维护");
+  // D361：FirstFrame.bad 僵尸字段退场（src 内零消费），注释改为实情
+  eq("[488] FrameResult 失败分支不再声明 bad", proto488.split("bad: boolean").length - 1, 0);
+  eq("[488] FirstFrame.read 不再赋 bad", proto488.split("bad: true").length - 1, 0);
+  ok("[488] 注释写明失败一律 400", proto488.includes("失败一律由调用方回 400 并记 noAuth"), "协议错与鉴权失败不做分流，别再留假契约");
+  ok("[488] parseHead 不读 bad", !sess488.includes("r.bad"), "会话层从没消费过这个字段");
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

@@ -6615,7 +6615,8 @@ ok("[361] 会话文件瘦到 340 行以内", lines361 <= 340, lines361 + " 行")
   // 行为面：破坏性首帧给出「协议错」而不是抛；合法首帧给出目标
   const ff361 = new W.FirstFrame();
   const bad361 = ff361.read(new Uint8Array([0x05, 0x00, 0x00]), { uuids: new Set(["u1"]), trojan: new Map(), list: [] });
-  ok("[361] 坏首帧回 { ok:false, bad:true }", bad361.ok === false && bad361.bad === true, JSON.stringify(bad361));
+  ok("[361] 坏首帧回 { ok:false, err }", bad361.ok === false && typeof bad361.err === "string", JSON.stringify(bad361));
+  ok("[361] 首帧失败不再带没人读的 bad 字段", !("bad" in bad361), "假仪表比没有仪表更糟：注释承诺的分流从未实现");
   const u361 = new TextEncoder();
   const pwd361 = new TextEncoder().encode("pw361");
   // Trojan 首帧 = 56 字节 hex 摘要 + CRLF + CMD(0x01) + ATYP(0x03) + 域名 + 端口

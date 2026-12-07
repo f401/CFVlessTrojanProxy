@@ -210,10 +210,10 @@ export function parseTrojan(u8: Uint8Array, auth: Auth): ParseResult {
 // 危险端口：邮件滥发、数据库、远程桌面、SMB 等
 
 
-/** 首帧解析的结构化结果：成功给出目标与偏移，失败给出原因与「该不该回 400」 */
+/** 首帧解析的结构化结果：成功给出目标与偏移，失败只给出原因（一律由调用方回 400 并记 noAuth） */
 export type FrameResult =
   | { ok: true; id: string; host: string; port: number; proto: string; ver?: number; udp: boolean; udpTrojan: boolean; offset: number }
-  | { ok: false; err: string; bad: boolean };
+  | { ok: false; err: string };
 
 /**
  * 功能：把首帧（VLESS / Trojan 头）解析成目标或失败原因 —— **纯函数式**，不做 I/O、不动账本、不关连接。
@@ -247,12 +247,13 @@ export class FirstFrame {
    * 功能：解析首帧。
    * @param u8 首帧内容
    * @param users 用户表（鉴权与 Trojan 密码摘要都在里面）
-   * @returns 目标或失败原因；`bad` 为真表示该回 400（协议错），否则是按 1011 关
+   * @returns 目标或失败原因；失败一律由调用方回 400 并记 noAuth —— 协议错与鉴权失败不做分流，
+   * 因为两者对客户端都只能回同一个 400，硬分流只会制造一座假仪表（parseHead 里读不到 bad）。
    */
   read(u8: Uint8Array, users: Auth): FrameResult {
     // 与 `kindOf()` 用同一判据：只有「56 hex + CRLF」才是 Trojan
     const hard = this.kindOf(u8) === "vless" ? parseVLESS(u8, users) : parseTrojan(u8, users);
-    if (hard.ok === false) return { ok: false, err: hard.err, bad: true };
+    if (hard.ok === false) return { ok: false, err: hard.err };
     return {
       ok: true,
       id: hard.id,

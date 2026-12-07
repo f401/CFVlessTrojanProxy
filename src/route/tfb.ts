@@ -169,7 +169,11 @@ export async function runTfb(c: RouteCtx, host: string, n: number, list = "", ca
     // 直连行没有节点 IP，跳过（它没有可展示的节点）；族按 IP 字面量判定。
     if (ip && ip !== "direct") {
       const family = ip.includes(":") ? IpFamily.IPv6 : IpFamily.IPv4;
-      CONN_OBS.note(ISOLATE.colo, ip, host, Number(row.status || 0), Number(row.ms || 0), family, Date.now());
+      // 节点键必须和面板/订阅的读取端同形：CONN_OBS 的键是 `${colo}|${node}|${site}`，
+      // 而 read-models.ts 的 r.key 与 sub-common.ts 的 `${n.h}:${n.p}` 都是带端口的 host:port。
+      // 此前这里写裸 ip（`1.2.3.4`），于是 tfb 探到的目标站延迟/可达永远显示「未测」——
+      // 只有逐节点重探（region-panel.ts 直接写 host:port）才看得见。row.relay 已被 relayAddr 规范过。
+      CONN_OBS.note(ISOLATE.colo, row.relay, host, Number(row.status || 0), Number(row.ms || 0), family, Date.now());
     }
     if (verdict === "chan" && row.status === 403 && mayBlock) VT.setState(host, ip === "direct" ? "d" : "r:" + ip, 2, 1);
     // 正证据同样按 2xx/3xx 记（存真实状态码：判定表的 stateOf 本来就把 2xx/3xx 归成 ok）

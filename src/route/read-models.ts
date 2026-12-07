@@ -41,7 +41,7 @@ type Payload = Record<string, unknown>;
 export class RegionPageCache {
   /** 节点行缓存（30 秒）：站点相关列在渲染前才补算 */
   rows: { t: number; rows: RegionNodeRow[] } | null = null;
-  /** JSON 文本缓存（5 秒）：同一份结果不重复序列化 */
+  /** JSON 文本缓存（30 秒，与 freshJson 的 30000ms 一致）：同一份结果不重复序列化 */
   json: { t: number; key: string; text: string } | null = null;
   /** 功能：在寿命内返回基础行，站点投影由调用方复制。@param now 当前时间。@returns 行或 null */
   freshRows(now: number): RegionNodeRow[] | null {

@@ -797,7 +797,7 @@ export async function case280({ readView, fs, ok, W, eq }) {
   // 连通性写入：runTfb 把每条通道的状态码/耗时写进 CONN_OBS（纯内存，零额外额度）
   const tfbSrc375 = fs.readFileSync("src/route/tfb.ts", "utf8");
   ok("[375] tfb 引入 CONN_OBS 与 IpFamily", tfbSrc375.includes('import { CONN_OBS } from "../px/regions"') && tfbSrc375.includes("IpFamily.IPv6"));
-  ok("[375] 每条通道写连通性观测", tfbSrc375.includes("CONN_OBS.note(ISOLATE.colo, ip, host"));
+  ok("[375] 每条通道写连通性观测（按 host:port 与面板同形）", tfbSrc375.includes("CONN_OBS.note(ISOLATE.colo, row.relay, host"));
   ok("[375] 直连行跳过（无可展示节点）", tfbSrc375.includes('ip !== "direct"'));
 
   // 行为：note 后能按 colo|node|site 读到目标站延迟
