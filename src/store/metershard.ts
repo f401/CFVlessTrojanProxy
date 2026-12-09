@@ -143,7 +143,15 @@ export async function saveState(env: Env | null, st: MiniStore, parts: MeterStor
   if (estSize(env, whole) <= VALUE_MAX) {
     // `fs: 0` = 事实就在这个值里（没有分片）。删残片失败时靠这个 0 把残留分片判成过期的
     await st.put("a", await seal(env as Env, { ...whole, fs: 0 }));
-    for (const k of SHARD_KEYS) await st.delete(k);
+    for (const k of SHARD_KEYS) {
+      try {
+        await st.delete(k);
+      } catch (e) {
+        // `fs: 0` 已经让旧分片在恢复时判成残片，删不掉也不会被读回；若把异常往上抛，
+        // /add 会回滚内存并让 pend 重发同一批增量，而 `a` 早已落盘 ⇒ 用量双计
+        cnt("shardPruneFail");
+      }
+    }
     return 0;
   }
   // 削体积必须作用在**副本**上：`fitBag` 是就地删除，如果直接削活表，下面任一片 `put` 失败、

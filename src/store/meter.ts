@@ -49,15 +49,25 @@ export class Meter {
     // 否则回滚/落盘都要绕回外壳，端点的失败语义就说不清。
     this.endpoints = new MeterEndpoints(this.ledger, () => this.save(), this);
     this.state.blockConcurrencyWhile(async () => {
-      // 用户表与账本分开存（`u` / `uv` 两个键）：它由面板低频改写、体积与账本无关，
-      // 混进按体积拆片的 `a` 里会出现「用户表把账本挤出分片」这种互相牵连的故障
+      // 用户表单独存 `u`（与按体积拆片的 `a` 隔离）。7.567 起表与版本在同一个值里，
+      // 一次 put 就是一次提交；老布局 `u`=数组 + `uv`=版本号仍按原样读，平滑升级。
       const ub = await this.state.storage.get("u");
       if (ub) {
-        const list = await unseal<UserRec[]>(env, ub);
-        if (Array.isArray(list)) this.users = list;
+        const rec = await unseal<UserRec[] | { list: UserRec[]; ver: number }>(env, ub);
+        if (Array.isArray(rec)) {
+          // 老布局：表与版本分两个键；第二步失败过时版本可能落后，这是历史数据的固有口径
+          this.users = rec;
+          const oldVer = await this.state.storage.get("uv");
+          if (typeof oldVer === "number") this.usersVer = oldVer;
+        } else if (rec && typeof rec === "object" && Array.isArray(rec.list) && Number.isFinite(rec.ver)) {
+          // 新布局：版本随表一起解出来，绝不再看可能残留的旧 `uv`（两个真源只认一个）
+          this.users = rec.list;
+          this.usersVer = rec.ver;
+        }
+      } else {
+        const uv = await this.state.storage.get("uv");
+        if (typeof uv === "number") this.usersVer = uv;
       }
-      const uv = await this.state.storage.get("uv");
-      if (typeof uv === "number") this.usersVer = uv;
       // 单键存储：每次 /add 只写 1 行。
       // 以前是 c/g/s/e 四个键 = 4 行，SQLite DO 的「行写入」额度（免费 10 万/天）
       // 会被吃掉 4 倍；一个持续活跃的 isolate 就要 3.4 万行/天。
@@ -153,7 +163,9 @@ export class Meter {
    * 功能：整体替换托管用户表并落盘（`/meter/usu` 用）。
    *
    * 用「整体替换」而不是增删改三条路径：面板本来就整表提交，多几条路径只多几种
-   * 「两条路径算出不同表」的可能。版本号在同一事务里 +1，读端因此不会读到半张表。
+   * 「两条路径算出不同表」的可能。DO storage 没有事务，所以表和版本号放进同一个值，
+   * 一次 put 原子提交；分写两个键时第二步失败会留下「新表配旧版本」，Worker 缓存
+   * 据此认为副本仍新，永远拉不到修正后的表。
    *
    * 顺序是「先落盘、后改内存」：落盘可能失败（Durable Object 单值上限 128 KB，
    * 而用户表随 `pinnedNodes` / `regions` 增长没有天然上界）。7.474 之前是先改内存
@@ -165,17 +177,23 @@ export class Meter {
    */
   async replaceUsers(list: UserRec[]): Promise<number> {
     const next = Array.isArray(list) ? list : [];
-    const sealed = await seal(this.env, next);
-    // 超限就直接拒绝：让存储自己抛错的话，报错发生在某个不可预期的 PUT 里，
-    // 调用方只知道「500」，不知道是表太大还是存储坏了。
-    if (sealed.length > VALUE_MAX) throw new Error(`users table too large: ${sealed.length} > ${VALUE_MAX}`);
-    // 版本号从 1 起：`0` 留给「这份 DO 从来没写过用户表」，读取方据此区分
+    // 版本号从 1 起：0 留给「这份 DO 从来没写过用户表」，读取方据此区分
     // 「权威表是空的」与「权威表还没初始化」—— 后者必须回落 KV 镜像，否则
     // 脚本重建（522 恢复的常规手段）之后所有托管用户会一起消失。
     const nextVer = Math.max(1, this.usersVer + 1);
+    const sealed = await seal(this.env, { list: next, ver: nextVer });
+    // 超限就直接拒绝：让存储自己抛错的话，报错发生在某个不可预期的 PUT 里，
+    // 调用方只知道「500」，不知道是表太大还是存储坏了。
+    if (sealed.length > VALUE_MAX) throw new Error(`users table too large: ${sealed.length} > ${VALUE_MAX}`);
     await this.state.storage.put("u", sealed);
-    await this.state.storage.put("uv", nextVer);
-    // 两步都成功之后才认账：失败时内存仍是旧表，读端看到的与存储一致
+    // 老键 `uv` 留着也不影响读（新布局只认 `u` 里的 ver），清理失败不能把一次
+    // 已成功提交反过来判成写失败 —— 那会让内存回滚到旧表，重启却又读到新表。
+    try {
+      await this.state.storage.delete("uv");
+    } catch (e) {
+      cnt("uvPruneFail");
+    }
+    // 落盘成功之后才认账：失败时内存仍是旧表，读端看到的与存储一致
     this.users = next;
     this.usersVer = nextVer;
     return nextVer;

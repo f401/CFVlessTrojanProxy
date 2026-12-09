@@ -80,6 +80,8 @@ export class Counter {
   "dayDoFail",
   "shardBad",
   "shardOrphan",
+  // 单键提交成功后删残片失败：只留痕，不能回滚这次已落盘的用量（见 metershard.ts）
+  "shardPruneFail",
     "capSet",
     "capNoise",
     "rehab",
@@ -141,6 +143,8 @@ export class Counter {
     
   "usersSaveBig",
   "usersSaveFail",
+  // 用户表新布局提交成功后删旧 uv 失败：留痕即可（新布局不再读这个键）
+  "uvPruneFail",
   "usersCacheHit",
   "usersCacheMiss",
   "usersCacheFail",

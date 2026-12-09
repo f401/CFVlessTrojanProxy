@@ -5077,5 +5077,84 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   ok("[488] 注释写明失败一律 400", proto488.includes("失败一律由调用方回 400 并记 noAuth"), "协议错与鉴权失败不做分流，别再留假契约");
   ok("[488] parseHead 不读 bad", !sess488.includes("r.bad"), "会话层从没消费过这个字段");
 }
+/* [489] 第 45 轮：康复撤 pending / 用户表单键提交 / 删残片失败不双计 / VT 重发封顶 */
+{
+  // D362：行被容量淘汰后 forget() 为 false，但 pending 仍必须撤掉
+  const deadSrc489 = fs.readFileSync("src/facts/deadfacts.ts", "utf8");
+  const note489 = deadSrc489.slice(deadSrc489.indexOf("note(ip: string"));
+  ok("[489] 康复无条件 unpend", note489.indexOf("this.unpend(ip)") < note489.indexOf("if (this.forget(ip))"), "先 forget 再 unpend 会在容量淘汰后漏撤证据");
+  W.DEAD.clear();
+  const t489 = Date.now();
+  for (let i = 0; i < 260; i++) {
+    const ip = "10.0." + Math.floor(i / 256) + "." + (i % 256);
+    W.DEAD.note(ip, false, t489);
+    W.DEAD.note(ip, false, t489);
+  }
+  const evicted489 = "10.0.0.0";
+  ok("[489] 首行已被容量淘汰", W.DEAD.size() <= 256);
+  W.DEAD.note(evicted489, true, t489);
+  const delta489 = W.DEAD.delta().map((r) => r.i);
+  eq("[489] 康复行不再上报", delta489.includes(evicted489), false, "旧代码 forget 返回 false 就跳过 unpend，作废证据仍会同步出去");
+  W.DEAD.clear();
+
+  // D363：表与版本同值提交，重启读回一致；老布局 u+uv 仍可读
+  const store489 = new Map();
+  let restore489;
+  const state489 = {
+    storage: {
+      get: async (k) => store489.get(k),
+      put: async (k, v) => { store489.set(k, v); },
+      delete: async (k) => { store489.delete(k); },
+      list: async () => new Map(store489),
+      setAlarm: async () => {},
+      deleteAlarm: async () => {},
+    },
+    blockConcurrencyWhile: (fn) => { restore489 = fn(); },
+  };
+  const m489 = new W.Meter(state489, { kek: "" });
+  await restore489;
+  await m489.replaceUsers([{ id: "11111111-1111-1111-1111-111111111111", pwd: "", note: "a", enabled: true, managed: true }]);
+  const rec489 = JSON.parse(store489.get("u"));
+  eq("[489] 用户表单键带版本", rec489.ver, 1);
+  eq("[489] 用户表单键带表", rec489.list.length, 1);
+  eq("[489] 旧 uv 键已清理", store489.has("uv"), false);
+  restore489 = undefined;
+  const m2_489 = new W.Meter(state489, { kek: "" });
+  await restore489;
+  eq("[489] 重启后表一致", m2_489.listUsers().length, 1);
+  eq("[489] 重启后版本一致", m2_489.usersVersion(), 1);
+  store489.clear();
+  store489.set("u", JSON.stringify([{ id: "22222222-2222-2222-2222-222222222222", pwd: "", note: "b", enabled: true, managed: true }]));
+  store489.set("uv", 7);
+  restore489 = undefined;
+  const m3_489 = new W.Meter(state489, { kek: "" });
+  await restore489;
+  eq("[489] 老布局表可读", m3_489.listUsers().length, 1);
+  eq("[489] 老布局版本可读", m3_489.usersVersion(), 7);
+
+  // D364：单键已落盘后删残片失败不能让调用方判成写失败（否则 pend 重发 ⇒ 双计）
+  const st489 = {
+    put: async () => {},
+    delete: async (k) => { if (k.startsWith("f")) throw new Error("prune failed"); },
+  };
+  let threw489 = false;
+  let fs489 = -1;
+  try {
+    fs489 = await W.saveState(null, st489, { c: {}, g: {}, s: {}, e: [], cl: [] });
+  } catch (e) {
+    threw489 = true;
+  }
+  eq("[489] 删残片失败不抛", threw489, false);
+  eq("[489] 删残片失败仍返回单键", fs489, 0);
+  ok("[489] 删残片失败有计数", (W.COUNTER.values.shardPruneFail || 0) > 0);
+
+  // D365：pending 异常膨胀时重发也要受 60 行上限
+  W.VT_SYNC.pending.clear();
+  W.VT_SYNC.sent.clear();
+  for (let i = 0; i < 61; i++) W.VT_SYNC.pending.set("s" + i + ".com|r:1.1.1.1", { s: 2, t: Date.now() + 100000 });
+  eq("[489] pending 重发封顶 60", W.vtDelta().length, 60);
+  W.VT_SYNC.pending.clear();
+  W.VT_SYNC.sent.clear();
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

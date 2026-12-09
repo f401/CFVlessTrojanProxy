@@ -22,6 +22,9 @@ export function vtDelta(): VtRow[] {
   // 待发项记的是 `{ s, t }` 而不是只记到期时间：以前只存到期时间、重发时硬写 `s: 2`，
   // 于是一条 state=3（dead，硬排除）的证据在重试后会被降级成「blocked」，从硬排除变软降权。
   for (const [k, p] of VT_SYNC.pending) {
+    // 上限也在重发循环里判：pending 异常膨胀时，光靠下面新证据循环那道闸门
+    // 挡不住一批 60+ 行（车身超限会让整批上报失败，证据永远同步不出去）
+    if (out.length >= 60) break;
     const bar = k.indexOf("|");
     if (bar <= 0 || p.t <= now) continue;
     out.push({ k, s: p.s, t: p.t });
