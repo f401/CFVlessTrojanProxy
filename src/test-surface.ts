@@ -27,7 +27,8 @@ export { aesKey, b64d, b64e, seal, unseal } from "./store/crypto";
 export { factsOut, freshTop } from "./store/factout";
 export { MeterState } from "./store/meter-state";
 export { MeterEndpoints } from "./store/meter";
-export { FirstFrame, parseVLESS, parseTrojan, loadUsers, saveUsers, regionConfigList, normAtyp, readAddr, UserIndex, UserCache, USERS } from "./proxy/protocol";
+export { FirstFrame, parseVLESS, parseTrojan, loadUsers, saveUsers, normAtyp, readAddr, UserIndex, UserCache, USERS } from "./proxy/protocol";
+export { regionConfig, regionConfigList } from "./route/region-config";
 // 用户表副本（7.469）：单测要能直接验证「听到更大的版本号就让副本失效」
 export { DOH_ENDPOINTS, DNS as DNS_CACHE, DnsCache, checkTarget, isPrivateHost, isV4Literal, nat64FromV4 } from "./proxy/dial";
 export { isPxHost, pxHostList } from "./core/hostmem";
@@ -148,12 +149,13 @@ export {
   DebugProbe,
   DebugTf,
 } from "./routes/debug-nets";
-export { renderStatsHtml } from "./views/panel";
-export { PanelView, renderHtml, renderTemplate } from "./views/panel";
+export { renderStatsHtml } from "./views/stats";
+export { PanelView, renderHtml } from "./views/panel";
+export { fmtBytes, escapeHtml, renderTemplate } from "./views/format";
 export { statsNodeRows } from "./nodes/stats-rows";
 export { randomPwd } from "./edge/auth";
 
-export { renderAdmin, renderAdminHint, renderLogin } from "./routes/admin";
+export { renderAdmin, renderAdminHint, renderLogin } from "./views/admin";
 export { RATE_LIMIT, RateLimiter, adminAuthed, sha256Hex, sessionToken } from "./edge/auth";
 export { html, CSP_STATIC, SEC_HEADERS } from "./edge/respond";
 export { UploadStream, WS_UP_QUEUE_MAX, wsToStream } from "./proxy/ws-in";

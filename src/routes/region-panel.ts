@@ -23,8 +23,9 @@ import { CONNECT_MS } from "../core/util";
 import { BudgetedIO } from "../core/budgeted-io";
 import type { UserCtx } from "../edge/respond";
 import { renderRegionsPage, levelBadge, kindLabel, ccTag } from "../views/regions";
-import type { RegionNodeRow } from "../views/regions";
-import { regionConfigList, saveUsers } from "../proxy/protocol";
+import type { RegionNodeRow } from "../route/read-models";
+import { saveUsers } from "../proxy/protocol";
+import { regionConfig, regionConfigList, type RegionConfig } from "../route/region-config";
 import { runTfb } from "../route/tfb";
 
 
@@ -122,17 +123,12 @@ export class RegionsView {
     return new Response(text, { headers: { "content-type": "application/json;charset=utf-8" } });
   }
 
-  /** 功能：渲染自助面板 HTML；@param rows 展示行；@param target 站点；@returns HTML 响应 */
-  private htmlView(rows: RegionNodeRow[], target: string, page: number, pages: number, total: number): Response {
-    // 查询编排只组装当前用户的只读数据；HTML 与安全转义由视图层负责。
-    const me = this.c.auth.list.find((x) => x.id === this.c.id);
-    const cov = COVERAGE.stats(rows.map((r) => r.key));
-    const socks = SOCKS.snap();
-    // 没有 ?site= 时回填用户存过的 targetHost：不回填就是「换个浏览器打开 → 输入框空 → 保存即抹掉」
-    const shown = target || String(me?.targetHost || "");
-    return html(renderRegionsPage({ rows, target: shown, page, pages, total, userId: this.c.id,
-      pageKey: this.c.pageKey || "", regions: me?.regions || [], pinnedNodes: me?.pinnedNodes || [],
-      topN: me?.regionTopN || 3, coveredCount: cov.probed, socksCount: socks.n, socksOk: socks.ok }));
+  /** 功能：渲染自助面板 HTML；@param rows 展示行；@param cfg 本次配置快照；@returns HTML 响应 */
+  private htmlView(rows: RegionNodeRow[], cfg: RegionConfig, page: number, pages: number, total: number): Response {
+    // 页面表单和行投影使用同一站点，避免漏传查询参数时只回显站点却不显示已有延迟。
+    return html(renderRegionsPage({ rows: decoratePanelRows(rows, cfg.targetHost), target: cfg.targetHost,
+      page, pages, total, userId: this.c.id, pageKey: this.c.pageKey || "", regions: cfg.regions,
+      pinnedNodes: cfg.pinned, topN: cfg.topN }));
   }
 
   /**
@@ -148,25 +144,15 @@ export class RegionsView {
    * - `reach` 1=可用 / -1=不通 / 0=未测；`blk` >1 表示封锁代价倍数。
    *
    * @param rows 全量展示行（已按可用度排好序）
-   * @param target 当前目标站（补延迟/成功率用）
+   * @param cfg 本次配置快照（含用于显示延迟的目标站）
    * @returns 紧凑 JSON 段
    */
-  private dataView(rows: RegionNodeRow[], target: string): Response {
+  private dataView(rows: RegionNodeRow[], cfg: RegionConfig): Response {
     const q = this.c.url.searchParams;
-    const from = Math.max(0, Number(q.get("from")) || 0);
-    const n = Math.min(300, Math.max(1, Number(q.get("n")) || 200));
-    const slice = decoratePanelRows(rows.slice(from, from + n), target);
-    // 用户配置：面板首次加载据此回填输入框与每区上限（与 htmlView 同一个来源）
-    const me = this.c.auth.list.find((x) => x.id === this.c.id);
-    const cfg = {
-      // 与 `htmlView` 的 `const shown = target || String(me?.targetHost || "")` 保持同一优先级：
-      // 反过来的话首屏输入框按 ?site= 回填、随后被 ?data=1 改回存值，保存下去的目标站与屏幕上的不一致。
-      targetHost: String(target || me?.targetHost || ""),
-      topN: Number(me?.regionTopN || 3),
-      // 已保存的节点：面板按它回填勾选。不带这一项时客户端只能显示「已保存 0 个」，
-      // 而保存按钮按勾选重算 nodes/regions ⇒ 点一次保存就把已存配置清空
-      pinned: (me?.pinnedNodes || []).slice(0, 24),
-    };
+    const from = Math.min(rows.length, Math.max(0, Math.trunc(Number(q.get("from"))) || 0));
+    const n = Math.min(300, Math.max(1, Math.trunc(Number(q.get("n"))) || 200));
+    // 先切页再补站点数据，不为本段以外的节点重复查表。末段 n 必须报告实际返回数。
+    const slice = decoratePanelRows(rows.slice(from, from + n), cfg.targetHost);
     const body = slice.map((r) => [
       r.key,
       r.country,
@@ -377,20 +363,7 @@ export class RegionsView {
     if (opRaw === "probe" || opRaw === "fam" || opRaw === "requality" || opRaw === "socks" || opRaw === "sitecheck" || opRaw.startsWith("nodecheck:")) return this.probe(f);
     const cur = this.c.auth;
     if (cur.ok === false) return new Response("用户表暂时读不到（KV 故障），请稍后重试", { status: 503 });
-    // 客户勾选写进 nodes（逗号分隔）才是本次权威；pinnedNodes 隐藏输入只是无 JS 时的旧值兜底。
-    // 若照旧读隐藏输入，新勾的节点永远存不上（勾 3 个，存进去的还是上一次的旧值）。
-    const nodeField = f.getAll("nodes").map(String).join(",");
-    // 同一地区可能被多个隐藏输入重复提交，先去重去空：清空全部勾选必须真的清空
-    const regions = [...new Set(f.getAll("regions").map(String).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean))];
-    const topN = Number(f.get("topN")) || 3;
-    // 表单没带目标站（换了浏览器 / 清过草稿 / JS 未加载）时保留已存值：
-    // 空串无条件覆盖会让「地区节点名带目标站延迟」这个功能静默失效
-    const typed = String(f.get("targetHost") || "").trim();
-    const targetHost = typed || String(this.c.auth.list.find((x) => x.id === this.c.id)?.targetHost || "");
-    const pinnedNodes = nodeField
-      ? [...new Set(nodeField.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 24)
-      : f.getAll("pinnedNodes").map(String);
-    const chosen = regionConfigList(cur, this.c.id, regions, topN, targetHost, pinnedNodes);
+    const chosen = regionConfigList(cur, this.c.id, f, "self");
     if (!chosen.ok) return new Response(chosen.err, { status: 404 });
     await saveUsers(this.c.env, chosen.list);
     // 保存后的跳转仍需页面口令，否则配置成功却落到 403；保留无口令部署的原地址。
@@ -416,7 +389,7 @@ export class RegionsView {
     // JSON 只回原始行、不带补码出来的国家名：冷 isolate 上这张表要发一次 ip-api 子请求（实测 3 并发 42% 吃 503）
     const wantJson = this.c.url.searchParams.get("format") === "json";
     if (!wantJson) await ensureIsoCountries(this.c.budget);
-    const target = (this.c.url.searchParams.get("site") || "").slice(0, 256);
+    const target = (this.c.url.searchParams.get("site") || "").trim().slice(0, 253);
     const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
     // 面板走这条：分段取回紧凑数组，客户端自己分组/筛选/渲染（一次给 1600 行实测被 1102 杀掉，见下）
     if (this.c.url.searchParams.get("geocc") === "1") {
@@ -435,12 +408,15 @@ export class RegionsView {
       }
       return Response.json({ ok: true, filled });
     }
-    if (this.c.url.searchParams.get("data") === "1") return this.dataView(rows, target);
-    if (this.c.url.searchParams.get("format") === "json") {
+    // 原始 JSON 仅按显式站点查询；用户页和分段目录共用已保存的默认站点。
+    const data = this.c.url.searchParams.get("data") === "1";
+    if (wantJson && !data) {
       // 默认只回前 200 行：全量 1600 行序列化后仍近 400KB，3 并发实测 98% 被 1102 杀掉；
       // 需要全量的调用方显式写 ?limit=0，面板走 HTML 分页不受影响。
       const rawLimit = this.c.url.searchParams.get("limit");
-      const limit = rawLimit === null ? 200 : Math.max(0, Number(rawLimit) || 0);
+      // 仅显式的 0 请求全量。空白、负数和非数字沿用默认页长，避免无意生成超大响应。
+      const limit = rawLimit === "0" ? 0 : rawLimit && /^[1-9]\d*$/.test(rawLimit)
+        ? Math.min(rows.length || 1, Number(rawLimit)) : 200;
       const jkey = target + "|" + limit + "|" + rows.length;
       const nowJson = Date.now();
       const hitJson = REGION_CACHE.freshJson(jkey, nowJson);
@@ -455,9 +431,12 @@ export class RegionsView {
     }
     // 全池可达 1600 条：服务端分页，避免一次性渲染数 MB HTML；JSON 默认 200 行（见上面的 limit），
     // 全量要显式 `?limit=0` —— 响应里的 total/limitedTo/truncated 就是给调用方看的截断证据
+    const me = this.c.auth.list.find((x) => x.id === this.c.id);
+    const cfg = regionConfig(me, target);
+    if (data) return this.dataView(rows, cfg);
     const size = 40, pages = Math.max(1, Math.ceil(rows.length / size));
-    const page = Math.min(pages, Math.max(1, Number(this.c.url.searchParams.get("page")) || 1));
-    return this.htmlView(decoratePanelRows(rows.slice((page - 1) * size, page * size), target), target, page, pages, rows.length);
+    const page = Math.min(pages, Math.max(1, Math.trunc(Number(this.c.url.searchParams.get("page"))) || 1));
+    return this.htmlView(rows.slice((page - 1) * size, page * size), cfg, page, pages, rows.length);
   }
 }
 

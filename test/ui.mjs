@@ -40,10 +40,18 @@ check('40 rows on first page', (html.match(/<tr data-node=/g) || []).length === 
 check('page count unchanged', html.includes('第 1/2 页'));
 check('cross-page pinned node preserved', html.includes(`type="hidden" name="pinnedNodes" value="${offPageKey}"`));
 check('off-page country preserved', html.includes('type="hidden" name="regions" value="ZZ"'));
-check('preserved values deduplicated', (html.match(new RegExp(`name="pinnedNodes" value="${keys[0].replaceAll('.', '\\.') }"`, 'g')) || []).length === 1);
-const action = html.match(/<form method="post" action="([^"]+)" id="saveForm"/)[1].replaceAll('&amp;', '&');
+// 脚本与无脚本是两个独立表单。标签属性顺序不影响浏览器提交。
+const scriptForm = html.match(/<form\b(?=[^>]*\bid="saveForm")[^>]*>[\s\S]*?<\/form>/)?.[0] || '';
+const fallback = html.match(/<noscript>[\s\S]*?<form\b[^>]*>[\s\S]*?<\/form>/)?.[0] || '';
+function attr(tag, name) {
+  return tag.match(new RegExp('\\b' + name + '="([^"]*)"'))?.[1]?.replaceAll('&amp;', '&') ?? '';
+}
+const action = attr(scriptForm.split('>')[0], 'action');
+check('script POST action and explicit form fields', action && attr(scriptForm, 'method') === 'post' &&
+  ['nodes', 'regions'].every(name => scriptForm.includes('name="' + name + '"')));
+check('fallback POST action', fallback && attr(fallback, 'action') === action);
 check('POST retains case-sensitive pageKey', new URL(action, context().url).searchParams.get('k') === 'MiXeD & key');
-const next = html.match(/<a [^>]*href="([^"]+)"[^>]*data-show="1"[^>]*>下一页/)[1].replaceAll('&amp;', '&');
+const next = attr(html.match(/<a\b[^>]*>下一页<\/a>/)?.[0] || '', 'href');
 check('pagination retains pageKey', new URL(next, context().url).searchParams.get('k') === 'MiXeD & key');
 check('no unresolved include directives', !html.includes('<!-- @include'));
 check('no unresolved template variables', !/\{\{\w+\}\}/.test(html));
@@ -52,10 +60,6 @@ check('result announces status', html.includes('aria-live="polite"'));
 check('shared visual tokens delivered', html.includes('--surface:'));
 check('dirty state delivered', html.includes('id="saveState"'));
 check('no sticky table header', !/th\s*\{[^}]*position\s*:\s*sticky/.test(html));
-for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-  try { new vm.Script(script[1]); check('browser script syntax', true); }
-  catch { check('browser script syntax', false); }
-}
 const second = await (await W.regions(context('?page=2'))).text();
 check('5 rows on second page', (second.match(/<tr data-node=/g) || []).length === 5);
 check('first-page selection preserved on second page', second.includes(`type="hidden" name="pinnedNodes" value="${keys[0]}"`));
@@ -70,16 +74,26 @@ W.CONN_OBS.note('FIXTURE', keys[0], 'fixture.test', 200, 123, W.IpFamily.IPv4, D
 const siteData = await (await W.regions(context('?format=json&site=fixture.test'))).json();
 check('site projection includes measured RTT', siteData.nodes.find(row => row.key === keys[0]).rtt === 123);
 check('site projection leaves shared base row unchanged', W.REGION_CACHE.rows.rows.find(row => row.key === keys[0]).rtt === null);
+me.targetHost = 'fixture.test';
+const defaultSite = await (await W.regions(context('?data=1'))).json();
+check('saved site drives RTT as well as the form', defaultSite.cfg.targetHost === me.targetHost &&
+  defaultSite.rows.find(row => row[0] === keys[0])[9] === 123);
+const overrideSite = await (await W.regions(context('?data=1&site=alternate.test'))).json();
+check('explicit site overrides saved RTT', overrideSite.cfg.targetHost === 'alternate.test' &&
+  overrideSite.rows.find(row => row[0] === keys[0])[9] === -1);
+me.targetHost = '';
 // 将第一页完整表单模拟提交；后端应保存两页的选择，而不只是当前页。
 let stored;
 const form = new FormData();
-const saveFormHtml = html.match(/<form method="post"[^>]*id="saveForm">([\s\S]*?)<\/form>/)[1];
+const saveFormHtml = fallback;
 for (const match of saveFormHtml.matchAll(/<input\b([^>]+)>/g)) {
   const attrs = match[1], name = attrs.match(/name="([^"]+)"/), value = attrs.match(/value="([^"]*)"/);
   if (!name || !value) continue;
   if (/type="checkbox"/.test(attrs) && !/\bchecked\b/.test(attrs)) continue;
   form.append(name[1], value[1].replaceAll('&amp;', '&'));
 }
+const sentPins = [...form.getAll('pinnedNodes'), ...form.getAll('pinnedFallback')].filter(Boolean);
+check('one copy of each checked pin', sentPins.length === 2 && sentPins.includes(keys[0]) && sentPins.includes(offPageKey));
 const postCtx = context();
 // 7.483 起用户表只存计量 DO：POST 保存走 `https://meter/usu`，所以桩要把请求体里的 users 接住
 postCtx.env = {
@@ -94,18 +108,68 @@ postCtx.env = {
     }),
   },
 };
-postCtx.request = new Request(postCtx.url, { method: 'POST', body: form });
-const post = await W.regions(postCtx);
-check('POST still redirects with 303', post.status === 303);
-check('POST redirect retains pageKey', new URL(post.headers.get('location'), postCtx.url).searchParams.get('k') === 'MiXeD & key');
-const saved = Array.isArray(stored) ? stored.find(user => user.id === userId) : stored?.users?.find(user => user.id === userId);
-check('POST retains both pinned nodes', saved?.pinnedNodes?.length === 2);
-check('POST retains off-page country', saved?.regions?.includes('ZZ'));
-// 静态展开器拒绝穿越与未知资源，不依赖某一个模板路径布局。
+async function submit(body) {
+  stored = undefined;
+  postCtx.request = new Request(postCtx.url, { method: 'POST', body });
+  const post = await W.regions(postCtx);
+  check('POST redirects with 303', post.status === 303);
+  check('redirect retains pageKey', new URL(post.headers.get('location'), postCtx.url).searchParams.get('k') === 'MiXeD & key');
+  const saved = (Array.isArray(stored) ? stored : stored?.users)?.find(user => user.id === userId);
+  check('the saved record exists', !!saved);
+  return saved || {};
+}
+const saved = await submit(form);
+check('POST retains both pinned nodes', sentPins.every(id => saved.pinnedNodes?.includes(id)) && saved.pinnedNodes?.length === 2);
+check('POST retains off-page country', saved.regions?.includes('ZZ'));
+Object.assign(me, { targetHost: 'original.example', regionTopN: 7 });
+const segment = await (await W.regions(context('?data=1&from=40&n=200'))).json();
+check('last segment reports actual bounds', segment.total === 45 && segment.from === 40 && segment.n === 5 && segment.rows.length === 5);
+check('independent configuration in data', segment.cfg.regions.join() === me.regions.join() &&
+  segment.cfg.pinned.join() === me.pinnedNodes.join() && segment.cfg.topN === 7 && segment.cfg.targetHost === me.targetHost);
+const postFields = fields => submit(new URLSearchParams({ op: 'save', ...fields }));
+const cleared = await postFields({ nodes: '', pinnedNodes: offPageKey, targetHost: '' });
+check('empty nodes override stale fallback', !cleared.pinnedNodes?.length);
+check('empty target clears old site', !cleared.targetHost);
+check('omitted preferences and topN survive', cleared.regions?.join() === me.regions.join() && cleared.regionTopN === 7);
+const noRegions = await postFields({ regions: '' });
+check('explicit empty regions only clears preferences', !noRegions.regions?.length && noRegions.targetHost === me.targetHost &&
+  noRegions.pinnedNodes?.join() === me.pinnedNodes.join() && noRegions.regionTopN === 7);
+const capped = await postFields({ regions: 'us,US,JP', nodes: [keys[0], ...keys].join(','), topN: '4.9' });
+check('normalized selections before cap', capped.regions?.join() === 'US,JP' && capped.pinnedNodes?.join() === keys.slice(0,24).join() && capped.regionTopN === 4);
+form.set('pinnedFallback', ''); form.delete('pinnedNodes'); form.set('regions', '');
+const emptyFallback = await submit(form);
+check('uncheck all without script', !emptyFallback.pinnedNodes?.length && !emptyFallback.regions?.length);
+const pages = {
+  panel: W.renderHtml({}, context().url, userId, 'edge.example.com', 'fixture', null),
+  stats: W.renderStatsHtml({}, userId, {}, {}, [], []),
+  admin: W.renderAdmin(context().url, auth, {}),
+  login: W.renderLogin('fixture'),
+  hint: W.renderAdminHint(), regions: html,
+};
+check('panel without usage has no undefined fields', !pages.panel.includes('undefined'));
+for (const [name, page] of Object.entries(pages)) {
+  check(name + ' expanded HTML', /<!doctype html>/i.test(page) && !/@include|\{\{\w+\}\}/.test(page));
+  for (const [, js] of page.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) {
+    new vm.Script(js, { filename: name + '.js' });
+    check(name + ' compiled browser script', true);
+  }
+}
+// 每一个页面的构建产物必须与源码展开结果一致，且满足后续构建的单行资源约定。
 const helper = path.join(root, 'tools/view-assets.cjs');
 if (fs.existsSync(helper)) {
   const { expandHtml } = require(helper);
-  check('expanded source equals built template contract', expandHtml(path.join(root, 'src/views/html/regions.html')).includes('id="saveState"'));
+  const dir = path.join(root, 'src/views/html');
+  const expected = fs.readdirSync(dir).filter(name => name.endsWith('.html'));
+  const lines = fs.readFileSync(path.join(root, 'dist/_worker.js'), 'utf8').split(/\r?\n/);
+  const assets = new Set();
+  for (const line of lines) {
+    const match = line.match(/^var [\w$]+ = ((["'])<!doctype html>.*\2);$/i);
+    if (match) assets.add(vm.runInNewContext(match[1], {}, { timeout: 1000 }));
+  }
+  for (const name of expected) {
+    const expanded = expandHtml(path.join(dir, name), path.join(root, 'src/views'));
+    check(name + ' built as one intact text asset', assets.has(expanded));
+  }
 } else check('build-time asset expansion available', false);
 const client = path.join(root, 'src/views/client/regions.js');
 const js = fs.existsSync(client) ? fs.readFileSync(client, 'utf8') : html;

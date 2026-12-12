@@ -1,24 +1,47 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>统计 {{idShort}}</title>
-<style>
-<!-- @include ../assets/stats.css -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>用量统计 · {{idShort}}</title>
+  <style>
 <!-- @include ../assets/theme.css -->
-</style>
-<h2>用量</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
-<tr><th>今日</th><td>{{today}}</td></tr>
-<tr><th>上行</th><td>{{up}}</td></tr>
-<tr><th>下行</th><td>{{down}}</td></tr>
-<tr><th>合计</th><td>{{totalRow}}</td></tr>
-<tr><th>连接数</th><td>{{conns}}</td></tr>
-<tr><th>首次</th><td>{{first}}</td></tr>
-<tr><th>最近</th><td>{{last}}</td></tr>
-</table></div>
-{{bar}}
-<h2>实测 RTT（按入口）</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table><tr><th>入口标签</th><th>机房</th><th>RTT</th><th>样本</th><th>成功率</th></tr>{{rttRows}}</table></div>
-<h2>节点评分（延迟 + 失败率 + 实测吞吐）</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table><tr><th>节点</th><th>地区</th><th>探测延迟</th><th>实测吞吐</th><th>成功率</th><th>评分</th></tr>{{nodeRows}}</table></div>
-<h2>最近错误</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table><tr><th>时间</th><th>内容</th></tr>{{errRows}}</table></div>
+<!-- @include ../assets/summary.css -->
+<!-- @include ../assets/stats.css -->
+  </style>
+</head>
+<body class="stats-page">
+<main class="shell">
+  <header class="topbar"><a class="brand" href="{{backLink}}"><span class="brand-mark" aria-hidden="true"></span><span><span class="eyebrow">ProxyX</span><strong>用量统计</strong></span></a>
+    <div class="top-actions"><span class="account">{{idShort}}</span><a class="button" href="{{backLink}}">返回面板</a></div>
+  </header>
+  <section class="summary">
+    <p class="eyebrow">累计流量</p><h1>{{totalRow}}</h1>
+    {{bar}}
+    <dl class="totals">
+      <div><dt>今日流量</dt><dd>{{today}}</dd></div>
+      <div><dt>上行</dt><dd>{{up}}</dd></div>
+      <div><dt>下行</dt><dd>{{down}}</dd></div>
+      <div><dt>连接数</dt><dd>{{conns}}</dd></div>
+    </dl>
+  </section>
+  <div class="period"><span>首次连接 <b>{{first}}</b></span><span>最近连接 <b>{{last}}</b></span><span>时间均为 UTC</span></div>
+  <section><h2>实测 RTT</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="各入口往返延迟">
+      <table><thead><tr><th>入口标签</th><th>机房</th><th>RTT</th><th>样本</th><th>成功率</th></tr></thead><tbody>{{rttRows}}</tbody></table>
+    </div>
+  </section>
+  <section><h2>节点评分</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="节点质量">
+      <table><thead><tr><th>节点</th><th>地区</th><th>探测延迟</th><th>实测吞吐</th><th>成功率</th><th>评分</th></tr></thead><tbody>{{nodeRows}}</tbody></table>
+    </div>
+  </section>
+  <section><h2>最近错误</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="最近错误">
+      <table><thead><tr><th>时间（UTC）</th><th>内容</th></tr></thead><tbody>{{errRows}}</tbody></table>
+    </div>
+  </section>
+</main>
 </body>
+</html>

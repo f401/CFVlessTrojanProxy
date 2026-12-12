@@ -1,0 +1,343 @@
+.empty {
+  padding: 42px 18px;
+  text-align: center;
+  color: var(--muted);
+}
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 88px;
+  z-index: 20;
+  max-width: min(460px, calc(100vw - 32px));
+  transform: translateY(8px);
+  opacity: 0;
+  pointer-events: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 11px 15px;
+  box-shadow: var(--shadow);
+  transition:
+    opacity 0.16s,
+    transform 0.16s;
+}
+.toast.show {
+  transform: translateY(0);
+  opacity: 1;
+}
+dialog {
+  width: min(820px, calc(100vw - 28px));
+  max-height: 82vh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 22px 80px #0005;
+}
+dialog::backdrop {
+  background: #10161299;
+}
+.dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+}
+dialog pre {
+  max-height: 70vh;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  font:
+    11px/1.6 'IBM Plex Mono',
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.no-script {
+  padding-top: 50px;
+}
+.no-script .table-scroll,
+.no-script .tw {
+  overflow: auto;
+}
+.no-script .tw table {
+  min-width: 850px;
+}
+.no-script .pagination {
+  border: 0;
+}
+@media (max-width: 1050px) {
+  .regions-page {
+    --region-row: minmax(190px, 1.4fr) 50px 68px 65px 78px 75px 60px 48px 48px 65px;
+  }
+  .column-head,
+  .row {
+    gap: 5px;
+    padding-inline: 10px;
+  }
+  .gactions button {
+    font-size: 11px;
+  }
+}
+@media (max-width: 860px) {
+  .regions-page .shell {
+    padding-inline: 12px;
+  }
+  .column-head {
+    display: none;
+  }
+  .ghead {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .agg {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 6px;
+    padding: 14px 12px;
+  }
+  .row > div:first-child {
+    grid-column: 1/-1;
+  }
+  .host {
+    font-size: 14px;
+  }
+  .row > [data-label] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .row > [data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 100%;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .checkcell,
+  .probe {
+    display: flex;
+    min-height: 38px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .checkcell::after {
+    content: attr(title);
+  }
+  .checkcell:has(:checked) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .actionbar {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .action-buttons {
+    justify-content: flex-end;
+  }
+  .gactions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 500px) {
+  .settings {
+    gap: 11px;
+    padding: 12px;
+  }
+  .setting-probe {
+    grid-column: 1/-1;
+  }
+  .toolbar {
+    padding: 10px;
+  }
+  .toolbar-main {
+    flex-wrap: wrap;
+  }
+  .search-field {
+    flex-basis: 100%;
+  }
+  .toolbar-main .button {
+    flex: 1;
+  }
+  .overview-copy > p:last-child {
+    max-width: 330px;
+  }
+  .filter-row,
+  .country-row {
+    margin-inline: -2px;
+  }
+  .ghead {
+    gap: 6px;
+  }
+  .gactions button {
+    padding-inline: 6px;
+  }
+  .action-summary {
+    width: 100%;
+  }
+  .pagination {
+    gap: 8px;
+  }
+  .toast {
+    right: 12px;
+    bottom: 116px;
+  }
+}
+@media (max-width: 600px) {
+  .action-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .action-buttons .button {
+    min-height: 38px;
+    font-size: 12px;
+    padding: 5px 3px;
+  }
+  .clear-menu summary {
+    display: flex;
+    gap: 3px;
+  }
+  .clear-options .button {
+    padding-inline: 12px;
+  }
+  .row {
+    scroll-margin-block: 12px 120px;
+  }
+}
+.preference-panel {
+  padding: 16px;
+  margin: 0 0 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.preference-heading,
+.preference-options,
+.preference-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.preference-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.preference-heading h2,
+.preference-heading p {
+  margin: 0;
+}
+.preference-heading p,
+.preference-option small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.preference-option {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.preference-option:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.preference-option input {
+  margin: 0;
+}
+.preference-options {
+  max-height: 180px;
+  overflow: auto;
+  padding: 4px;
+}
+.no-script input {
+  max-width: 100%;
+}
+.no-script .tw {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+.no-script .cb {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#loadState:empty {
+  display: none;
+}
+.results-foot,
+.resultbar {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (min-width: 1060px) and (min-height: 730px) {
+  .toolbar {
+    position: sticky;
+    top: 6px;
+    z-index: 4;
+  }
+  .row {
+    scroll-margin-block: 175px 90px;
+  }
+}
+@media (max-width: 1050px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, 0.6fr);
+  }
+  .results {
+    overflow: auto;
+  }
+  .setting-field {
+    min-width: 0;
+  }
+}
+@media (max-width: 600px) {
+  .setting-probe {
+    grid-column: 1/-1;
+  }
+  .settings {
+    grid-template-columns: minmax(0, 1fr) 104px;
+  }
+  .toolbar-main {
+    flex-wrap: wrap;
+  }
+  .search-field {
+    flex-basis: 100%;
+  }
+  .action-buttons {
+    width: 100%;
+  }
+  .preference-option {
+    padding: 8px;
+  }
+  .resultbar,
+  .results-foot,
+  .pagination {
+    width: 100%;
+    min-width: 0;
+  }
+  .preference-heading .eyebrow {
+    display: none;
+  }
+}

@@ -11,6 +11,8 @@ const common = {
   bundle: true,
   format: "esm",
   target: "es2022",
+  // 下游按单行读取 HTML 资源。保留源文件的可读排版，用带换行转义的字符串交付。
+  supported: { "template-literal": false },
   platform: "neutral",
   external: ["cloudflare:sockets"],
   keepNames: true,

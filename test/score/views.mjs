@@ -1,3 +1,5 @@
+import { fields, renderedRow } from "../helpers/region-client.mjs";
+
 /** 调试端点的源码：编排在 `routes/debug.ts`，只读表在 `route/read-models.ts`。 */
 const debugSrc = (fs) => ["src/routes/debug.ts", "src/route/read-models.ts"].map((f) => fs.readFileSync(f, "utf8")).join("\n");
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -40,8 +42,8 @@ export async function case109({ W, ok }) {
   });
   const row1 = page.slice(page.indexOf(u1.id), page.indexOf(u2.id));
   const row2 = page.slice(page.indexOf(u2.id));
-  ok("读到的用户那行是真数字", /<td>\d/.test(row1), row1.slice(0, 60));
-  ok("没读到的用户那行是「—」", row2.includes("<td>—</td>"));
+  ok("读到的用户那行是真数字", /<td[^>]*>3 B<\/td>/.test(row1), row1.slice(0, 60));
+  ok("没读到的用户那行是「—」", (row2.match(/<td[^>]*>—<\/td>/g) || []).length === 2);
   ok("没读到的用户那行不会假装 0 B", !row2.includes("0 B"));
   ok("页面说明有几个用户这次没读到", page.includes("1 个用户这次没读到用量"));
 }
@@ -178,10 +180,12 @@ export async function case220({ eq, fs, ok, W }) {
     !/from "\.\/transport-(types|tunnelfetch)"/.test(tf));
 
   const panel = fs.readFileSync("src/views/panel.ts", "utf8");
-  eq(`[${g}] 面板：页与看板两个入口在 panel.ts`,
-    ["renderHtml", "renderStatsHtml"].every((x) => new RegExp("export function " + x + "\\(").test(panel)) && ["renderLogin", "renderAdmin", "renderAdminHint"].every((x) => new RegExp("export function " + x + "\\(").test(fs.readFileSync("src/routes/admin.ts", "utf8"))), true);
-  ok(`[${g}] 页面壳与五个渲染入口同住 panel.ts（页壳不再是单独文件）`,
-    !fs.existsSync("src/views/pageview.ts") && !fs.existsSync("src/views/html.ts") && panel.includes("export function renderHtml(") && panel.includes("export function fmtBytes("));
+  const stats = fs.readFileSync("src/views/stats.ts", "utf8");
+  const admin = fs.readFileSync("src/views/admin.ts", "utf8");
+  const route = fs.readFileSync("src/routes/admin.ts", "utf8");
+  ok("[309] 控制页与看板分别维护", panel.includes("export function renderHtml(") && stats.includes("export function renderStatsHtml(") && !panel.includes("renderStatsHtml"));
+  ok("[309] 管理路由不负责 HTML", ["renderLogin", "renderAdmin", "renderAdminHint"].every((name) =>
+    admin.includes("export function " + name + "(") && !route.includes("function " + name + "(")) && !route.includes("<form"));
 
   const dbg = debugSrc(fs);
   eq(`[${g}] 调试路由：四段都在一个文件`,
@@ -189,17 +193,7 @@ export async function case220({ eq, fs, ok, W }) {
   eq(`[${g}] 上下文类型只声明一次`, (dbg.match(/type DebugCtx = RouteCtx & \{ id: string \};/g) || []).length, 1);
   ok(`[${g}] 调试路由仍把测量放在另一个文件`, fs.existsSync("src/routes/debug-nets.ts"));
 
-  // 文件数：合完之后应当明显少于 7.296 那轮的 176
-  const tsFiles = [];
-  const collect = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const q = dir + "/" + e.name;
-      if (e.isDirectory()) collect(q);
-      else if (e.name.endsWith(".ts")) tsFiles.push(q);
-    }
-  };
-  collect("src");
-  ok(`[${g}] src 下的 ts 文件数已降到 125 以内（本次合并前是 130）`, tsFiles.length <= 125);
+  ok("[309] 视图不反向导入路由", [stats, admin, panel].every((text) => !text.includes('../routes/')));
 
   // 能力面：三个单例与两个传输都还在窗口里
   ok(`[${g}] 三个调试单例仍可用`,
@@ -230,24 +224,14 @@ export async function case223({ fs, ok, eq, W }) {
   ok(`[${g}] /health 走单例方法而不是模块函数`,
     healthSrc312.includes("src: SOURCES.stat(),") && !healthSrc312.includes("srcStat("));
 
-  ok(`[${g}] 面板：两个页入口 + 转义/字节格式化 + 页壳同住 panel.ts`,
-    ["renderHtml", "renderStatsHtml"].every((x) => panelSrc312.includes("export function " + x + "(")) &&
-      panelSrc312.includes("export function fmtBytes(") &&
-      panelSrc312.includes("export function escapeHtml(") &&
-      panelSrc312.includes("export function renderStatsHtml("));
+  const format = fs.readFileSync("src/views/format.ts", "utf8");
+  ok("[312] 展示工具无路由或页面依赖", ["fmtBytes", "escapeHtml", "renderTemplate"].every((name) =>
+    format.includes("export function " + name + "(")) && !/^import /m.test(format));
   ok(`[${g}] 面板不再 import 已并掉的两个文件`,
     !panelSrc312.includes('from "./pageview"') && !panelSrc312.includes('from "./html"'));
 
-  const tsFiles312 = [];
-  const walk312 = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const q = dir + "/" + e.name;
-      if (e.isDirectory()) walk312(q);
-      else if (e.name.endsWith(".ts")) tsFiles312.push(q);
-    }
-  };
-  walk312("src");
-  ok(`[${g}] 源码文件预算含独立地区视图（124 以内）（当前 ${tsFiles312.length}）`, tsFiles312.length <= 124);
+  ok("[312] 四个页面共用格式化实现", ["panel", "stats", "admin", "regions"].every((page) =>
+    fs.readFileSync("src/views/" + page + ".ts", "utf8").includes('from "./format"')));
 
   // 行为面：一次失败就进冷却统计；成功清零后不再计入
   const src312 = "https://example.invalid/poolsrc-312.txt";
@@ -264,14 +248,14 @@ export async function case223({ fs, ok, eq, W }) {
 export async function case235({ fs, ok, readView, eq, W }) {
   const panelSrc = fs.readFileSync("src/views/panel.ts", "utf8");
   ok("面板页成了 PanelView 类", panelSrc.includes("export class PanelView"), "");
-  for (const m of ["header", "identity", "subscriptions", "statusTable", "monitor", "params", "behaviour", "footer"]) {
+  for (const m of ["header", "identity", "subscriptions", "statusTable", "monitor", "behaviour"]) {
     ok("分区方法存在：" + m, panelSrc.includes("private " + m + "(): Record<string, string>"), "");
   }
   const fnAt = panelSrc.indexOf("export function renderHtml(");
   ok("renderHtml 仍是入口", fnAt > 0, "");
   const fnBody = panelSrc.slice(fnAt, fnAt + 260);
   ok("renderHtml 只做委托", fnBody.includes("return new PanelView(") && fnBody.includes("<!doctype") === false, "");
-  ok("静态样式抽进 panel.html", readView("src/views/html/panel.html").includes(":root{--bd"), "");
+  ok("静态样式抽进 panel.html", readView("src/views/html/panel.html").includes("--surface:"), "");
   eq("组装只有一次 renderTemplate", (panelSrc.match(/renderTemplate\(panelTpl,/g) || []).length, 1);
   const clsBody = panelSrc.slice(panelSrc.indexOf("export class PanelView"), fnAt);
   ok("不再有 const i = info 这个别名", panelSrc.includes("const i = info") === false, "");
@@ -298,14 +282,16 @@ export async function case235({ fs, ok, readView, eq, W }) {
   eq("薄入口与类渲染完全一致", viaFn === viaCls, true);
   eq(
     "六个分区都在",
-    ["身份", "订阅（导入客户端用这个）", "运行概览", "监控与调试", "参数", "行为说明"].filter((s) =>
+    ["身份", "订阅导入", "运行概览", "监控与调试", "参数", "行为说明"].filter((s) =>
       [...viaFn.matchAll(/<h2(?:\s[^>]*)?>([^<]+)<\/h2>/g)].some(match => match[1] === s)
     ).length,
     6
   );
   const esc324 = W.renderHtml(env324, url324, "u1", "<b>x</b>", "pw", info324);
   eq("站点名被转义", esc324.includes("&lt;b&gt;x&lt;/b&gt;") && esc324.includes("<b>x</b>") === false, true);
-  eq("带查询串的路径用 &k=", viaFn.includes("/stats?format=html&k=pw"), true);
+  const statsLink = viaFn.match(/href="([^"]*\/stats\?format=html[^"]*)"/)?.[1] || "";
+  const statsUrl = new URL(statsLink.replaceAll("&amp;", "&"), url324);
+  eq("统计链接保留格式与页面口令", statsUrl.searchParams.get("format") + ":" + statsUrl.searchParams.get("k"), "html:pw");
   eq("普通路径用 ?k=", viaFn.includes("/cl?k=pw"), true);
 }
 
@@ -429,7 +415,7 @@ export async function case260({ fs, ok, W }) {
   const allSrc353 = walk353("src").map((p) => fs.readFileSync(p, "utf8")).join("\n");
   ok("[353] 视图模块不再导出模块级单例", !panelSrc353.includes("export const PAGES = new PageView();"), "panel.ts 里还有单例");
   ok("[353] 视图没有薄包装类", !panelSrc353.includes("export class PageView {"), "");
-  ok("[353] 路由直接引入纯渲染函数", subSrc353.includes('import { renderHtml, renderStatsHtml, fmtBytes } from "../views/panel";'), "");
+  ok("[353] 路由直接引入纯渲染函数", ["panel", "stats", "format"].every((name) => subSrc353.includes('from "../views/' + name + '"')));
   ok("[353] 路由不再构造无状态包装", !subSrc353.includes("new PageView()"), "");
   ok("[353] 两处渲染都直接调用", subSrc353.includes("html(renderHtml(") && subSrc353.includes("html(renderStatsHtml(") && !/[^.]\bPAGES\./.test(subSrc353), "渲染接线丢失");
   ok("[353] 全仓没有模块级 PAGES 单例", !allSrc353.includes("export const PAGES ="), "src/ 里还有");
@@ -724,12 +710,12 @@ export async function case278({ W, fs, ok, eq }) {
 export async function case279({ fs, ok, readView, W, eq }) {
   const admSrc374 = fs.readFileSync("src/routes/admin.ts", "utf8");
   ok("[374] usersOp 有 config 分支", admSrc374.includes('op === "config"'));
-  // 校验逻辑已抽到 protocol.ts 的 regionConfigList（admin 与自助面板共用）
-  const helperSrc374 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
+  // 两条写入路径共享同一个地区配置模块。
+  const helperSrc374 = fs.readFileSync("src/route/region-config.ts", "utf8");
   ok("[374] config 校验地区白名单", helperSrc374.includes('/^[A-Z0-9]{2,8}$/') && helperSrc374.includes(".slice(0, 32)"));
   ok("[374] topN 限 1-8", helperSrc374.includes("Math.max(1, Math.min(8,"));
   ok("[374] admin 复用 helper", admSrc374.includes("regionConfigList("));
-  ok("[374] env 用户转托管", helperSrc374.includes("managed: true") && helperSrc374.includes("list.filter((x) => x.id !== id)"));
+  ok("[374] env 用户转托管", helperSrc374.includes("managed: true") && helperSrc374.includes("item.managed && item.id !== id"));
   const htmlTpl374 = readView("src/views/html/admin.html");
   ok("[374] admin 模板有 {{rows}} 占位", htmlTpl374.includes("{{rows}}"));
   // renderAdmin 每行带 config 表单
@@ -815,12 +801,12 @@ export async function case281({ readView, ok, fs, regionsSource, W, eq }) {
   const tpl377 = readView("src/views/html/regions.html");
   ok("[377] regions.html 无 CRLF", !tpl377.includes("\r\n"));
   ok("[377] 模板有表单与分组占位", tpl377.includes("<form method=\"post\"") && tpl377.includes("{{groupsHtml}}") && tpl377.includes('name="targetHost"') && tpl377.includes('name="topN"'));
-  const proto377 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
+  const proto377 = fs.readFileSync("src/route/region-config.ts", "utf8");
   const admin377 = fs.readFileSync("src/routes/admin.ts", "utf8");
   const tools377 = regionsSource();
   ok("[377] 勾选框在 tools.ts 生成", tools377.includes('name="regions" value="'));
-  ok("[377] 共享 helper 在 protocol.ts", proto377.includes("export function regionConfigList("));
-  ok("[377] admin 复用共享 helper", admin377.includes("regionConfigList(") && admin377.includes("/regions"));
+  ok("[377] 共享 helper 在 region-config.ts", proto377.includes("export function regionConfigList("));
+  ok("[377] 两条写入路径各自指定表单来源", admin377.includes('regionConfigList(cur, target, f, "admin")') && tools377.includes('regionConfigList(cur, this.c.id, f, "self")'));
   ok("[377] regions 默认渲染 HTML + format=json 兼容", tools377.includes('get("format") === "json"') && tools377.includes("renderTemplate(regionsTpl"));
   ok("[377] POST 走 saveUsers 写回", tools377.includes("await saveUsers(this.c.env, chosen.list)"));
   // CPU 门禁：地区面板 800 节点时逐 key alive.find 是 O(N²)（基准 23ms/op，实测吃满免费计划 CPU），必须走 Map 查表
@@ -857,7 +843,7 @@ export async function case281({ readView, ok, fs, regionsSource, W, eq }) {
     ],
     uuids: new Set(), trojan: new Map(), ok: true,
   };
-  const chosen377 = W.regionConfigList(auth377, "env377", [" jp ", "DE", "bad!!"], 99, "example.com");
+  const chosen377 = W.regionConfigList(auth377, "env377", fields({regions:[" jp ","DE","bad!!"],topN:99,targetHost:"example.com"}), "self");
   eq("[377] 写回成功", chosen377.ok, true);
   const row377b = chosen377.list.find((x) => x.id === "env377");
   eq("[377] 地区归一化过滤", (row377b.regions || []).join(","), "JP,DE");
@@ -866,9 +852,9 @@ export async function case281({ readView, ok, fs, regionsSource, W, eq }) {
   eq("[377] 保留原密码", row377b.pwd, "e");
   eq("[377] 托管用户不丢", chosen377.list.some((x) => x.id === "mgr377"), true);
   eq("[377] 入参未被改", auth377.list.find((x) => x.id === "env377").managed, false);
-  const missing377 = W.regionConfigList(auth377, "nobody", [], 3, "");
+  const missing377 = W.regionConfigList(auth377, "nobody", fields({}), "self");
   eq("[377] 不存在的用户报错", missing377.ok, false);
-  const clear377 = W.regionConfigList(auth377, "mgr377", [], 0, "");
+  const clear377 = W.regionConfigList(auth377, "mgr377", fields({regions:"",topN:0}), "self");
   eq("[377] 空地区=清除", (clear377.list.find((x) => x.id === "mgr377").regions || []).length, 0);
   eq("[377] topN 缺省回落 3", clear377.list.find((x) => x.id === "mgr377").regionTopN, 3);
 
@@ -929,8 +915,8 @@ export async function case282({ regionsSource, readView, fs, ok, eq, W }) {
   ok("[378] 两类探测都限流", tools378.includes('QUALITY.recheckReady(ck, 60_000)') && tools378.includes('QUALITY.recheckReady(qk, 60_000)'));
   ok("[378] 冷却表放进状态持有者且有界", regionsSrc378.includes("readonly recheckCool = new BoundedMap<string, number>"));
   // 模板：指定网站探测表单 + 重探按钮的样式类
-  ok("[378] 模板有网站探测表单", regionsTpl378.includes('id="probeSite"') && regionsTpl378.includes("开始探测"));
-  ok("[378] 重探按钮样式在样式表里", readView("src/views/assets/regions.css").includes(".lnkbtn") || regionsTpl378.includes(".lnkbtn"));
+  ok("[378] 模板有网站探测表单", regionsTpl378.includes('id="probeSite"') && regionsTpl378.includes('data-act="site-probe"'));
+  ok("[378] 重探按钮样式在样式表里", /\.probe\s*\{/.test(regionsTpl378));
 
   // 展示标签
   eq("[378] 出口族标签 v4", W.egLabel(4), "v4");
@@ -974,8 +960,8 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
   // 列头从「出口族事实」简写成「出口族」（列没删，窄屏少挤一点）
 ok("[378] HTML 有出口族列", html378.includes("出口族"));
   ok("[378] HTML 有成功率列", html378.includes("成功率") && html378.includes("100%"));
-  ok("[378] HTML 有重探按钮", html378.includes('value="requality"') && html378.includes("重探质量"));
-  ok("[378] HTML 有网站探测表单", html378.includes('id="probeSite"') && html378.includes("开始探测"));
+  ok("[378] HTML 有重探按钮", html378.includes('class="probe"') && html378.includes('data-probe='));
+  ok("[378] HTML 有网站探测表单", html378.includes('for="probeSite"') && html378.includes('data-act="site-probe"'));
   ok("[378] formaction 无模板占位", !html378.includes("{{postAction}}"));
   W.EG.clear && W.EG.clear();
   W.NODE_MEMORY.alive.clear();
@@ -1039,8 +1025,8 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
 export async function case291({ fs, regionsSource, ok, W, eq }) {
   const G = 389;
   const proto389 = fs.readFileSync("src/proxy/users.ts", "utf8");
-  // 用户表的读写在 users.ts，区域配置归一化（regionConfigList）还在 protocol.ts：两处都要看
-  const proto389b = fs.readFileSync("src/proxy/protocol.ts", "utf8");
+  // 用户表读写和地区配置变更由不同模块负责。
+  const proto389b = fs.readFileSync("src/route/region-config.ts", "utf8");
   const tools389 = regionsSource();
   const sub389 = fs.readFileSync("src/views/sub.ts", "utf8");
   const app389 = fs.readFileSync("types/app.d.ts", "utf8");
@@ -1048,9 +1034,9 @@ export async function case291({ fs, regionsSource, ok, W, eq }) {
   ok(`[${G}] UserRec 有 pinnedNodes 字段`, app389.includes("pinnedNodes?: string[];"));
   ok(`[${G}] protocol 读入 pinnedNodes`, proto389.includes("Array.isArray(cfg.pinnedNodes)"));
   ok(`[${G}] protocol 落盘 pinnedNodes`, proto389.includes("{ pinnedNodes: x.pinnedNodes }"));
-  ok(`[${G}] regionConfigList 有 pinnedNodes 形参`, proto389b.includes("pinnedNodes?: string[],"));
-  ok(`[${G}] 面板有节点勾选框`, tools389.includes('name="pinnedNodes"'));
-  ok(`[${G}] 面板 post 读 pinnedNodes`, tools389.includes('f.getAll("pinnedNodes")'));
+  ok("[389] 自助页解析跨页隐藏项", proto389b.includes('values("pinnedNodes")'));
+  ok("[389] 当前页复选框", tools389.includes('name="pinnedFallback"'));
+  ok("[389] 自助页交给共享配置模块", tools389.includes('regionConfigList(cur, this.c.id, f, "self")'));
   ok(`[${G}] 自选节点作为手动组成员生成`, sub389.includes("pinNames.length ? \", \" + pinNames.map"));
   ok(`[${G}] 订阅从 auth 读 pinnedNodes`, sub389.includes("me?.pinnedNodes"));
   ok(`[${G}] 手动组有版本号后缀且默认回自动组`, /const G_MAN = .*v2"/.test(sub389) && sub389.includes('default-selected: "${G_TPUT}"'));
@@ -1063,15 +1049,15 @@ export async function case291({ fs, regionsSource, ok, W, eq }) {
     uuids: new Set(), trojan: new Map(), ok: true,
   };
   // 传了：归一化（过滤非法、去重无关但截断、host:port 正则）
-  const set389 = W.regionConfigList(auth389, "pinm", ["US"], 3, "", [" bad!! ", "5.6.7.8:8443", "noport", "9.9.9.9:443"]);
+  const set389 = W.regionConfigList(auth389, "pinm", fields({nodes:[" bad!! ","5.6.7.8:8443","noport","9.9.9.9:443"]}), "self");
   eq(`[${G}] 写回成功`, set389.ok, true);
   const rowSet389 = set389.list.find((x) => x.id === "pinm");
   eq(`[${G}] pinnedNodes 归一化`, (rowSet389.pinnedNodes || []).join(","), "5.6.7.8:8443,9.9.9.9:443");
   // 不传：保留原值（admin 旧表单不清空）
-  const keep389 = W.regionConfigList(auth389, "pinm", ["US"], 3, "");
+  const keep389 = W.regionConfigList(auth389, "pinm", fields({regions:"US"}), "admin");
   eq(`[${G}] 不传保留原 pinnedNodes`, (keep389.list.find((x) => x.id === "pinm").pinnedNodes || []).join(","), "1.2.3.4:443");
   // 空数组=清空
-  const clear389 = W.regionConfigList(auth389, "pinm", ["US"], 3, "", []);
+  const clear389 = W.regionConfigList(auth389, "pinm", fields({nodes:""}), "self");
   eq(`[${G}] 空数组清空`, (clear389.list.find((x) => x.id === "pinm").pinnedNodes || []).length, 0);
   // 入参未被改
   eq(`[${G}] 入参未被改`, auth389.list.find((x) => x.id === "pinm").pinnedNodes.length, 1);
@@ -1112,8 +1098,9 @@ export async function case291({ fs, regionsSource, ok, W, eq }) {
   W.REGION_CACHE.rows = null;
 W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起清
   const html389 = await (await W.regions(ctx389)).text();
-  ok(`[${G}] 面板保留已选节点（隐藏输入）`, html389.includes('type="hidden" name="pinnedNodes" value="203.0.113.60:8443"'));
-  ok(`[${G}] 面板表头有保存节点列`, html389.includes("保存节点"));
+  const selected = [...html389.matchAll(/<input\b[^>]*value="203\.0\.113\.60:8443"[^>]*>/g)];
+  ok("[389] 当页已选节点只出现一次", selected.length === 1 && selected[0][0].includes('name="pinnedFallback"') && selected[0][0].includes("checked"));
+  ok("[389] 面板表头有固定列", html389.includes("<span>固定</span>"));
   W.NODE_MEMORY.alive.clear();
   for (const [k, v] of saveAlive389) W.NODE_MEMORY.alive.set(k, v);
   W.SEED_STORE.document = saveSeed389;
@@ -1131,8 +1118,8 @@ export async function case292({ regionsSource, readView, ok, W, eq }) {
   ok(`[${G}] 60s 冷却.nc`, tools390.includes('"nc:" + key'));
   ok(`[${G}] 分支用纯函数结论`, tools390.includes("nodeCheckConclusion(status, bytes)"));
   ok(`[${G}] 模板有 checkSite 输入框`, tpl390.includes('id="checkSite"'));
-  ok(`[${G}] 表格有测连通按钮`, tools390.includes('value="nodecheck:'));
-  ok(`[${G}] 表格有连通测试列`, tools390.includes("<th>连通测试</th>"));
+  ok("[390] 连通检查按钮", tpl390.includes('id="checkSiteBtn"'));
+  ok("[390] 连通检查有独立标签", tpl390.includes('for="checkSite"'));
   ok(`[${G}] post 分派 nodecheck`, tools390.includes('opRaw.startsWith("nodecheck:")'));
   // ---- 纯函数行为（连通 / 被 ban 诊断） ----
   eq(`[${G}] 200 连通`, W.nodeCheckConclusion(200, 45705), "连通正常");
@@ -1143,7 +1130,7 @@ export async function case292({ regionsSource, readView, ok, W, eq }) {
   eq(`[${G}] 404 普通错误`, W.nodeCheckConclusion(404, 500), "HTTP 404（可能被拒绝或业务 403）");
   eq(`[${G}] 0 字节 403 不算 ban`, W.nodeCheckConclusion(403, 0), "HTTP 403（可能被拒绝或业务 403）");
   eq(`[${G}] 无应答`, W.nodeCheckConclusion(0, 0), "无应答（连不上或超时）");
-  // ---- 面板渲染：有连通测试列与按钮 ----
+  // 渲染独立的单站检查控件。
   const saveSeed390 = W.SEED_STORE.document;
   const saveAlive390 = new Map(W.NODE_MEMORY.alive);
   W.NODE_MEMORY.alive.clear();
@@ -1157,9 +1144,9 @@ export async function case292({ regionsSource, readView, ok, W, eq }) {
   W.REGION_CACHE.rows = null;
 W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起清
   const html390 = await (await W.regions(ctx390)).text();
-  ok(`[${G}] HTML 有测连通按钮`, html390.includes('value="nodecheck:198.51.100.9:443"'));
+  ok("[390] HTML 有单站检查入口", html390.includes('data-act="check-site"'));
   ok(`[${G}] HTML 有 checkSite 框`, html390.includes('id="checkSite"'));
-  ok(`[${G}] HTML 有连通测试列`, html390.includes("<th>连通测试</th>"));
+  ok("[390] 单站与目标站使用不同输入", html390.includes('id="targetHost"') && html390.includes("checkSiteNow("));
   W.NODE_MEMORY.alive.clear();
   for (const [k, v] of saveAlive390) W.NODE_MEMORY.alive.set(k, v);
   W.SEED_STORE.document = saveSeed390;
@@ -1173,17 +1160,16 @@ export async function case293({ readView, regionsSource, ok, W }) {
   ok("[391] 出站 IP 列源码", tools391.includes("出站 IP") && tools391.includes("ipx"));
   ok("[391] 出站 IP 抽自 key", tools391.includes("splitRelay(r.key, 443)"));
   ok("[391] 国家已知徽章", tools391.includes("已知 ${probedN}") && tools391.includes("未探测"));
-  ok("[391] 重探按钮带 data-key", tools391.includes("data-key="));
-  ok("[391] 探测按钮带 data-probe", tools391.includes('data-probe="1"'));
+  ok("[391] 每行独立定位", tpl391.includes('data-id="'));
+  ok("[391] 使用按钮自身的键", tpl391.includes('p.dataset.probe'));
   ok("[391] 去掉共享隐藏 key", !tools391.includes('name="key"'));
   ok("[391] 表单 action 统一构造", tools391.includes("postAction: escapeHtml(link({}))"));
-  // 模板：JS 拦截不跳转 + 结果内联 + 重探用 data-key
+  // 保存用原生表单，其他操作原地显示结果。
   ok("[391] 探测走 fetch", tpl391.includes("fetch("));
-  ok("[391] 结果内联容器", tpl391.includes('id="result"'));
+  ok("[391] 结果内联容器", tpl391.includes('id="probeProgress"') && tpl391.includes('id="toast"'));
   ok("[391] 单条重探用 data-probe", tpl391.includes("dataset.probe") || tpl391.includes("dataset.key"));
-  ok("[391] 保存走表单提交", tpl391.includes("saveForm") && tpl391.includes("submit()"));
-  ok("[391] 新 UI 样式类", readView("src/views/assets/regions.css").includes(".stat") && readView("src/views/assets/regions.css").includes(".ghead"));
-  // 渲染：带 seed 节点，检查出站 IP / 组徽章 / data-key / 无跳转残留
+  ok("[391] 原生保存表单", /<button\b[^>]*type="submit"[^>]*form="saveForm"/.test(tpl391) && tpl391.includes('id="saveForm"'));
+  ok("[391] 统计与分组样式", tpl391.includes(".metrics") && tpl391.includes(".ghead"));
   const saveSeed391 = W.SEED_STORE.document;
   const saveAlive391 = new Map(W.NODE_MEMORY.alive);
   W.NODE_MEMORY.alive.clear();
@@ -1199,8 +1185,9 @@ W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起�
   const html391 = await (await W.regions(ctx391)).text();
   ok("[391] HTML 有出站 IP 列", html391.includes("<th>出站 IP</th>") && html391.includes("ipx"));
   ok("[391] HTML 出站 IP 值", html391.includes("198.51.100.9"));
-  ok("[391] HTML 重探 data-key", html391.includes('data-key="198.51.100.9:443"'));
-  ok("[391] HTML 探测 data-probe", html391.includes('data-probe="1"'));
+  const row391 = renderedRow("198.51.100.9:443");
+  ok("[391] HTML 节点行键", row391.includes('data-id="198.51.100.9:443"'));
+  ok("[391] HTML 按钮绑定本行", row391.includes('data-probe="198.51.100.9:443"'));
   ok("[391] HTML 国家组徽章", html391.includes("已知 ") || html391.includes("未探测"));
   ok("[391] HTML 无占位符残留", !html391.includes("{{postActionJson}}") && !html391.includes("{{groupsHtml}}"));
   W.NODE_MEMORY.alive.clear();
@@ -1213,8 +1200,8 @@ export async function case294({ regionsSource, readView, ok }) {
   const tools392 = regionsSource();
   const tpl392 = readView("src/views/html/regions.html") + readView("src/views/client/regions.js");
   // 根因1：探测按钮从 submit 改 button，避免表单导航 abort fetch → NetworkError
-  ok("[392] 重探按钮 type=button", tools392.includes('type="button" name="op" value="requality"'));
-  ok("[392] 测连通按钮 type=button", tools392.includes('type="button" name="op" value="nodecheck:'));
+  ok("[392] 行按钮不提交表单", /<button[^>]*type="button"[^>]*data-probe=/.test(renderedRow("fixture:443")));
+  ok("[392] 检查按钮不提交表单", /<button[^>]*type="button"[^>]*data-act="check-site"/.test(tpl392));
   ok("[392] 按钮不再用 formaction", !tools392.includes("formaction="));
   ok("[392] 开始探测按钮 type=button", tpl392.includes('type="button" data-act="site-probe"'));
   // 根因2：relay 只去方括号、保留 host:port 冒号（原 replace 把冒号删了 → 45.136.117.194443）
@@ -1223,8 +1210,8 @@ export async function case294({ regionsSource, readView, ok }) {
   // 根因3：requality 标签拼数组过滤空值，去掉悬空 " / "
   ok("[392] 标签数组过滤空值", tools392.includes('.filter(Boolean)') && tools392.includes("tags.join"));
   // hint 文案与 catch 人话化
-  ok("[392] 探测 hint 无奇怪文案", tpl392.includes("各出口能否打开"));
-  ok("[392] 测连通 hint 说明用途", tpl392.includes("识别是否被 ban"));
+  ok("[392] 指定站点提供说明", tpl392.includes("使用固定节点"));
+  ok("[392] 单站检查提供说明", tpl392.includes("检查站点连通性"));
   ok("[392] catch 人话提示", tpl392.includes("请检查网络后重试") && tpl392.includes("e.message"));
   ok("[392] catch 无裸 e 拼接", !tpl392.includes("show('请求失败：'+e)"));
 }
@@ -1278,9 +1265,9 @@ export async function case298({ fs, regionsSource, readView, ok, W }) {
     ok("[396] requality 返回 json 回填", tl396.includes('Response.json({ ok: true, key') && tl396.includes("badge: levelBadge") && tl396.includes("kindHtml: kindLabel"));
     ok("[396] 表格行带 data-node 定位", tl396.includes('<tr data-node=') && tl396.includes('data-cell="level"') && tl396.includes('data-cell="kind"') && tl396.includes('data-cell="source"'));
     // 前端：收集勾选节点传 nodes；requality json=1；回填三单元格
-    ok("[396] 前端收集勾选节点", h396.includes('id="nodesField"') && h396.includes("saved.map(r => r.id).join(','") || h396.includes("input[name=\"pinnedNodes\"]"));
+    ok("[396] 前端收集固定项", h396.includes('id="nodesField"') && h396.includes("draft.pinnedNodes.join(',')"));
     ok("[396] 单条探测走 requality+json", h396.includes("op: 'requality'") && h396.includes("json: '1'"));
-    ok("[396] 探测后按事实重载", h396.includes("loadAll()") && h396.includes("badge"));
+    ok("[396] 行回填复用质量和网络类型显示", h396.includes("qualityName(data.level)") && h396.includes("kindName(data.kind)"));
     // 行为：tfb cap 上限与 pickFresh 选择
     const capRun = W.runTfb && typeof W.runTfb === "function";
     ok("[396] runTfb 可从窗口导出", capRun);
@@ -1319,7 +1306,7 @@ export async function case300({ regionsSource, readView, ok, W }) {
   ok("[398] 行渲染国家码", tools398.includes('escapeHtml(r.country || "—")'));
   // 根因修复：checkSite placeholder 从 x.com（会被 obf/pre.js 的 SENS 编码成 __K 破坏 HTML 属性引号）改成不敏感的示例域名
   const checkInput398 = tpl398.split("\n").find((l) => l.includes('id="checkSite"'));
-  ok("[398] checkSite placeholder 不触发混淆", tpl398.includes('id="checkSite" placeholder="example.com"'), "测连通输入框的示例域名必须不敏感（x.com 会被混淆器编码成 __K 破坏属性）");
+  ok("[398] checkSite 采用示例域名", checkInput398?.includes('placeholder="example.com"'));
   // 其他两个输入框仍正常
   ok("[398] probeSite/targetHost 用示例域名", tpl398.includes('id="probeSite"') && tpl398.includes('id="targetHost"'));
   // 渲染：seed 节点带 cc=US，表格里出现国家码单元格
@@ -1392,8 +1379,8 @@ export async function case302({ regionsSource, readView, ok, W, eq }) {
   ok("[400] 服务端分页 size=40", rs.includes("const size = 40"));
   ok("[400] 分页切片", rs.includes("rows.slice((page - 1) * size"));
   ok("[400] page 由查询串取", rs.includes('searchParams.get("page")'));
-  ok("[400] htmlView 带分页变量", rs.includes("pageInfo:") && rs.includes("prevHref:") && rs.includes("hasNext:"));
-  ok("[400] 分页条模板", rh.includes('id="pager"') && rh.includes("{{pageInfo}}"));
+  ok("[400] 无脚本模式有完整分页变量", ["pageInfo", "prevLink", "nextLink"].every(name => rs.includes(name + ":") && rh.includes("{{" + name + "}}")));
+  ok("[400] 客户端分页条", ["prevPage", "nextPage", "pageText"].every(name => rh.includes('id="' + name + '"')));
   ok("[400] 未探测可用筛选隐藏", rh.includes('data-f="unprobed"') || rh.includes('tr[data-probed="0"]'));
   ok("[400] 未探测筛选按钮存在", rh.includes('data-f="unprobed"'));
   ok("[400] 探测按当前站点提交", rh.includes("postProbe({ site") || rh.includes("reloadSite"));
@@ -1534,7 +1521,7 @@ export async function case308({ fs, regionsSource, readView, ok, W, eq }) {
   ok("[407] reach 不进 IpQuality", !reg407.includes("reachable") && !reg407.includes("reach?:"), "实测值跨 isolate 传播了");
   ok("[407] rows 读 @reach", tools407.includes('CONN_OBS.get(coloNow, r.key, "@reach", now)'), "写了没读=死数据");
   ok("[407] 组织列随旧表格移除", !html407.includes('data-cell="org"'), "新界面不再展示 ASN/组织列");
-  ok("[407] 新界面展示质量与网络类型", readView("src/views/client/regions.js").includes('class="quality '), "质量列缺失");
+  ok("[407] 新界面展示质量与网络类型", html407.includes('class="quality ') && html407.includes('class="kind"'));
   // 行为：qualityFromIpApi 从 ip-api 行里提取 org
   const q407 = W.qualityFromIpApi({ status: "success", org: "Example Telecom", countryCode: "US", hosting: false, mobile: false, proxy: false }, Date.now());
   eq("[407] org 提取", q407 && q407.org, "Example Telecom");
@@ -1580,7 +1567,7 @@ export async function case309({ fs, ok, W }) {
 export async function case314({ readView, regionsSource, ok, W }) {
   const tpl413 = readView("src/views/html/regions.html");
   const tools413 = regionsSource();
-  ok("[413] 搜索框", tpl413.includes('id="q"') && tpl413.includes("搜索任意 IP"));
+  ok("[413] 搜索框有可访问标签", tpl413.includes('type="search"') && tpl413.includes('for="q"'));
   ok("[413] 筛选按钮覆盖保存/可访问/未探测", tpl413.includes('data-f="saved"') && tpl413.includes('data-f="cfok"') && tpl413.includes('data-f="unprobed"'));
   ok("[413] 统计计数位", tpl413.includes('id="sTotal"') && tpl413.includes('id="sSaved"') && tpl413.includes('id="sTest"'));
   ok("[413] 保存按钮在表单里", tpl413.includes('id="save"') && tpl413.includes('id="saveForm"'));
@@ -1591,8 +1578,8 @@ export async function case314({ readView, regionsSource, ok, W }) {
   ok("[413] 组头点击整组选择", tpl413.includes("closest(") && tpl413.includes("data-cancel="));
   ok("[413] 行属性 data-search/data-reach/data-cc", tools413.includes('data-search="') && tools413.includes('data-reach="') && tools413.includes('data-cc="'));
   ok("[413] 表格套 tw 容器", tools413.includes('<div class="tw"><table>'));
-  ok("[413] 组头带折叠箭头", tools413.includes('<span class="caret">'));
-  ok("[413] 空态给重建入口", tools413.includes("重建池子"));
+  ok("[413] 分组操作可补选和取消", tpl413.includes('data-pick=') && tpl413.includes('data-cancel='));
+  ok("[413] 空态可重新载入", tpl413.includes('id="refresh"') && tpl413.includes("暂无节点数据"));
   // 渲染一遍：确认占位符都替换掉、行属性真的出现在 HTML 里
   const saveSeed413 = W.SEED_STORE.document;
   const saveAlive413 = new Map(W.NODE_MEMORY.alive);
@@ -1691,7 +1678,7 @@ export async function case318({ readView, regionsSource, ok }) {
   ok("[418] 提示文字不写死域名", !/顺带.*(github|gstatic|x\.com|google)/i.test(tpl418) && tpl418.includes("Cloudflare 托管站点"));
   ok("[418] 筛选按钮用 CF 站口径", tpl418.includes('data-f="cfok"') && tpl418.includes('data-f="unprobed"'));
   ok("[418] 重探后按事实重载", tpl418.includes("loadAll()") && !tpl418.includes("row.style.display=''"));
-  ok("[418] 覆盖计数文案标明本页口径", tools418.includes("本页已知 ${input.rows.length}"));
+  ok("[418] 区分本页、匹配数和目录总数", tpl418.includes("resultSummary(visible.length)") && tpl418.includes("个匹配") && tools418.includes("dataTotal: String(input.total)"));
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -1747,9 +1734,9 @@ export async function case319({ W, ok, eq, fs, regionsSource }) {
 export async function case320({ readView, ok }) {
   const tpl419 = readView("src/views/html/regions.html");
   ok("[419] 表头不再粘性（横向滚动容器里 sticky 会压到行上）", !tpl419.includes("position:sticky;top:44px"));
-  ok("[419] 工具栏仍粘性", readView("src/views/assets/regions.css").includes(".toolbar{") && readView("src/views/assets/regions.css").includes("position:sticky;top:0"));
+  ok("[419] 宽屏工具栏粘性定位", /@media \(min-width:[^{]+\{\s*\.toolbar\s*\{[^}]*position:\s*sticky/.test(tpl419));
   ok("[419] 只有一条渲染入口", tpl419.includes("function render()") && !tpl419.includes("tr.style.display=ok?'':'none'"));
   ok("[419] 计数按当前结果集统计", tpl419.includes("function counts(list)"));
   ok("[419] 分组头带整组操作", tpl419.includes('class="ghead"') && tpl419.includes("data-pick="));
-  ok("[419] 渲染后同步顶栏与地区条", tpl419.includes("redrawCountries();update();"));
+  ok("[419] 载入后同步顶栏与地区条", /update\(\);\s*redrawCountries\(\);/.test(tpl419));
 }

@@ -31,9 +31,33 @@ import { POOL_MEMORY } from "../px/pool-memory";
 import { QUALITY, COVERAGE, CONN_OBS } from "../px/regions";
 import { SEED_STORE } from "../px/seed";
 import { meterRing, PEND } from "../store/index";
-import type { RegionNodeRow } from "../views/regions";
 import { planView } from "./budget";
 import { POLICY } from "../proxy/policy";
+
+/** 单个节点在浏览器里的展示行 */
+export interface RegionNodeRow {
+  key: string;        // host:port 键（订阅 `?node=` 用这个值）
+  country: string;    // 国家码，空 = 未知地区
+  family: IpFamily;   // v4 / v6
+  alive: boolean;     // 是否在本 isolate 存活表
+  source: string;     // 来源：alive / seed / 两者
+  kind: IpKind;       // 质量种类，unknown = 未探过
+  level: string;      // good / normal / risky
+  proxy: boolean;     // 是否代理
+  vpn: boolean;       // 是否 VPN
+  org: string;        // IP 所属组织（客观属性，随质量表跨 isolate 传播）
+  reach: number;      // 连通实测：1=可用 / -1=黑洞 / 0=未测（本 isolate CONN_OBS，不跨 isolate）
+  probed: boolean;    // 覆盖账本里记过探测
+  rtt: number | null; // 目标站点延迟（毫秒，null = 没测）
+  egFamily: number;   // 出口族事实 4/6/0（0=未知）
+  psOk: number;       // 站点成功率 0..1，-1=无样本
+  dead: boolean;        // 是否被判死（连接层连不上）
+  blkPenalty: number;   // 封锁代价倍数，1=无封锁
+  dnsV6: number;        // DNS 事实 1=有 AAAA/0=无/-1=不知道
+  deadCount?: number;   // 连续失败次数（黑洞行的证据，来自判死表）
+  deadAt?: number;      // 判死时间戳（毫秒）
+  levelKnown?: boolean; // 质量是否真有结论，未测不能显示为一般
+}
 
 /** 一个可直接 `json()` 的响应体（route 层不认识 edge 的响应封装） */
 type Payload = Record<string, unknown>;

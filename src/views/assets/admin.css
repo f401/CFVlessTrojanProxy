@@ -1,17 +1,201 @@
-body{font:15px/1.6 -apple-system,system-ui,sans-serif;margin:0;padding:20px;max-width:1000px;color:#1f2328}
-h1{font-size:18px;margin:0 0 4px}
-.sub{color:#6b7280;font-size:13px;margin-bottom:18px}
-table{border-collapse:collapse;width:100%;font-size:13.5px}
-td,th{border:1px solid #e3e6ea;padding:7px 9px;text-align:left;vertical-align:top}
-th{background:#fafbfc}
-.u{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all}
-.mu{color:#9ca3af}
-tr.off td{opacity:.5}
-button{padding:3px 8px;font-size:12px;margin:1px;border:1px solid #d1d5db;background:#fff;border-radius:4px;cursor:pointer}
-button:hover{background:#f3f4f6}
-.lnk{white-space:nowrap}
-a.btn{display:inline-block;padding:3px 8px;font-size:12px;border:1px solid #d1d5db;border-radius:4px;color:#1f2328;text-decoration:none;background:#fff}
-a.btn:hover{background:#f3f4f6}
-.add{margin:16px 0;padding:12px;border:1px solid #e3e6ea;border-radius:8px;background:#fafbfc}
-input[type=text]{padding:5px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:13px}
-code{background:#f3f4f6;padding:1px 5px;border-radius:4px}
+.add,
+.directory,
+.operations,
+.lnk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.add {
+  padding: 16px;
+  font-size: 14px;
+}
+.add small {
+  margin-left: auto;
+}
+.directory {
+  margin-top: 25px;
+}
+.directory h2 {
+  margin: 0 auto 0 0;
+}
+.directory input,
+.directory select {
+  font-size: 13px;
+  min-width: 0;
+}
+.admin-page table {
+  min-width: 925px;
+}
+.admin-page .table-scroll {
+  max-height: 70vh;
+}
+.admin-page td {
+  vertical-align: middle;
+}
+@media (min-width: 961px) {
+  .admin-page td:first-child {
+    width: 18%;
+  }
+  .admin-page td:nth-child(3) {
+    max-width: 150px;
+    overflow-wrap: anywhere;
+  }
+}
+.admin-page td:nth-child(4),
+.admin-page td:nth-child(5),
+.admin-page td:nth-child(6) {
+  white-space: nowrap;
+}
+.admin-page .lnk {
+  display: table-cell;
+  line-height: 2.7;
+}
+.admin-page td button,
+.lnk a {
+  display: inline-block;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 4px 7px;
+  line-height: 1.6;
+  border-radius: 7px;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.admin-page td button:hover,
+.lnk a:hover {
+  background: var(--accent-soft);
+}
+.admin-page [value='del'] {
+  color: var(--danger);
+}
+.state {
+  border-radius: 20px;
+  padding: 4px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+}
+.off .state {
+  background: var(--canvas);
+  color: var(--muted);
+}
+.configuration {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.configuration label {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.configuration input {
+  min-width: 0;
+  width: 100%;
+}
+.configuration button {
+  justify-self: end;
+}
+.edit {
+  margin-top: 8px;
+}
+.edit summary {
+  color: var(--accent);
+}
+.admin-page p {
+  font-size: 13px;
+}
+#matches:empty {
+  display: none;
+}
+@media (max-width: 660px) {
+  .directory h2 {
+    width: 100%;
+  }
+  .directory input,
+  .add input {
+    flex: 1;
+    min-width: 110px;
+  }
+  .add small {
+    width: 100%;
+  }
+}
+@media (max-width: 960px) {
+  .admin-page .table-scroll {
+    max-height: none;
+    background: transparent;
+    border: 0;
+    overflow: visible;
+  }
+  .admin-page table,
+  .admin-page tbody {
+    display: block;
+    min-width: 0;
+  }
+  .admin-page thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .admin-page tbody tr:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    border-radius: 14px;
+    margin-bottom: 12px;
+  }
+  .admin-page tbody tr td {
+    display: block;
+    padding: 0;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    border: 0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  .admin-page td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font:
+      12px/1.5 system-ui,
+      sans-serif;
+    margin-bottom: 4px;
+  }
+  .admin-page td:first-child,
+  .admin-page td:nth-child(2),
+  .admin-page td:nth-child(n + 7) {
+    grid-column: 1 / -1;
+  }
+  .admin-page tbody tr .lnk {
+    display: flex;
+    gap: 6px;
+  }
+  .admin-page .lnk::before {
+    width: 100%;
+    margin: 0;
+  }
+  .admin-page td button,
+  .admin-page .lnk a {
+    padding: 8px 11px;
+    min-height: 38px;
+  }
+  .admin-page summary {
+    padding-block: 5px;
+  }
+  .admin-page .configuration input {
+    min-width: 0;
+  }
+}

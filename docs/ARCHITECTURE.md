@@ -7,12 +7,13 @@
 ```
 core/     util / state / budget-ledger / budgeted-io / transport
           常量、纯计算、isolate 状态、预算记账与 I/O 接口
+facts/    事实表、增量账本和判定，不执行 I/O
 store/    KV / Meter DO / 增量上报 / 快照 / 加密
 nodes/    stat / score / metrics：节点统计、评分与站点画像
 px/       pool / probe / selector / scan / regions：候选池与探测
 proxy/    protocol / session / dialer / fallback / connection：数据面
-route/    policy / judge / facts：判断与策略，经 core/hook 注入
-views/    sub / panel / regions：订阅与纯页面渲染
+route/    read-models / region-config / ops-rows 等读模型和配置规则
+views/    sub / panel / stats / admin / regions 等订阅和页面渲染模块
           html 骨架、assets 样式、client 脚本在构建时组合
 edge/     auth / respond / types：鉴权、安全头、上下文
 routes/   HTTP 与 cron 编排、输入校验和响应
@@ -24,7 +25,7 @@ index.ts  组装根：HTTP、WebSocket、cron 分发
 
 依赖图当前是**严格单向**的：`core → facts → store → nodes → px → proxy → route → views → edge → routes`。`ALLOW` 表为空；`npm run arch` 会对全部层做循环检查，任何反向边都会失败。
 
-`facts`（7.439 起）只持「带 TTL 的事实表 + 增量账本 + 事务边界」，不许 IO：它是判定与选路的共享事实，`store`/`proxy`/`px`/`route`/`routes` 都允许向下 import 它，所以 `HOOK` 只剩 `decide` 一个槽位（策略要 `proxy` 的 `cfHttpCode`，所以策略本身仍住在 `route`）。
+`facts` 只持有带 TTL 的事实表、增量账本和事务边界。自 7.441 起，策略在 `src/proxy/policy.ts` 中实现，由同层的 `pxhook.ts` 直接引用 `decide()`。`route` 层负责整理展示数据和表单输入。
 
 ## 2 一次请求怎么走
 
@@ -285,7 +286,7 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `SnapshotState`（`SNAP`） | `src/store/snapshot.ts` | 快照模块的本地状态：cache/written/checked/busy 从 `S` 迁入，7.369 起实例单例 |
 | `QualSnapState`（`QUAL_SNAP`） | `src/store/qual-snap.ts` | 出口族+明细 KV 快照的读写闸门（每小时最多各一次）：只存族/国家/网络类型这些跨 isolate 也成立的客观事实，不存任何率统计 |
 | `RelPerfTable` | `src/facts/relperf.ts` | 站点 × 中继的实测性能表（首字节 / 吞吐，只有 ≥1 MB 的样本才记吞吐） |
-| `Prefs` | `src/facts/prefs.ts` | 判定表折成「能打通 / 打不通」两栏，纯静态方法 `of` / `chan` / `json`；7.349 起不再有 `prefsOf`/`chanPref`/`prefsJson` 三个转发函数，7.360 起也不再需要 `PREFS` 实例（`HOOK.chanPref` 槽位注册到 `Prefs.chan`） |
+| `Prefs` | `src/facts/prefs.ts` | 判定表折成「能打通 / 打不通」两栏，纯静态方法 `of` / `chan` / `json`；7.349 起不再有 `prefsOf`/`chanPref`/`prefsJson` 三个转发函数，7.360 起也不再需要 `PREFS` 实例 |
 | `LatObs` | `src/core/obs.ts` | 首字节 / 总耗时 / 抖动三类窗口统计器 |
 | `FirstObs` | `src/core/obs.ts` | 前 N 条连接的端到端质量（只累计、不清零，用于冷启动归因） |
 | `Attacher`（`ProxySession.attacher`） | `src/proxy/attacher.ts` | 上游挂载与补救链：`run()` 只装配，收尾交给 `onClose()`；中转再试一条 / IPv6 兜底 / proxyip 三段各一方法；无字段，7.354 起由 `ProxySession` 自己持有，模块级 `ATTACHER` 已撤 |
@@ -320,11 +321,11 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `DebugTf` | `src/routes/debug-nets.ts` | 判定批与真握手（子请求 + DO CPU，同文件） |
 | `DebugActions` | `src/routes/debug.ts` | 会改状态的诊断操作（refill/cur/restore/seed）：全部先过 `adminOnly`，都会写 KV 或 DO |
 | `RouteTable` | `src/routes/table.ts` | 路径 → 处理器的分发表，纯静态方法（7.360 起无模块级 `ROUTES` 实例） |
-| `SubscriptionView` / `PanelView` | `src/views/sub.ts`、`src/views/panel.ts` | 订阅渲染与控制页分区；页面入口直接调用纯渲染函数，已删除无字段的 PageView 包装；地区纯渲染位于 src/views/regions.ts，CSS/JS 在构建期展开 |
+| `SubscriptionView` / `PanelView` | `src/views/sub.ts`、`src/views/panel.ts` | 订阅与控制页分区。路由只负责请求编排，控制页、用量统计和管理页各自渲染。 |
 | `RegionSubscription`（`REGION_SUB`） | `src/views/sub-common.ts` | 按用户地区配置生成 `?node=` 硬钉订阅条目：从存活表按地区+topN 挑具体节点，Good 优先 / Risky 排除 / Unknown 按 Normal，条目名带质量/族/IP/目标站延迟；无配置时回落原 `?rg=` 地区自动条目（保持 golden 字节不变） |
 | `Meter` | `src/store/meter.ts` | DO 里的用量账本 |
 
-自由函数集中在 `src/core/{util,net,hist,quota,hosts,hostmem,relay-addr,table,enums,types,facts,hook,state,const,counter,lock,latobs,firstobs,node-snapshot,transport}.ts`（编解码 / SHA-224 / WS / 超时 / 并发 / 环境解析 / 协议名 / 错误文本都在 `util.ts` 一个文件里，7.290 起不再拆分；SHA-224 内部按「补位 `sha224Pad()` / 展开 `sha224Words()` / 压缩 `sha224Mix()`」三步各自成函数，7.338 起）、`src/proxy/protocol.ts`、`src/views/{panel,regions,sub-common,sub}.ts`（三种订阅格式与它们的共享 helper 现在都在 sub-common 里）：它们要么是纯计算，要么是字符串渲染，没有状态可装。
+自由函数集中在 `src/core/{util,net,hist,quota,hosts,hostmem,relay-addr,table,enums,types,facts,state,const,counter,lock,latobs,firstobs,node-snapshot,transport}.ts`（编解码 / SHA-224 / WS / 超时 / 并发 / 环境解析 / 协议名 / 错误文本都在 `util.ts` 一个文件里，7.290 起不再拆分；SHA-224 内部按「补位 `sha224Pad()` / 展开 `sha224Words()` / 压缩 `sha224Mix()`」三步各自成函数，7.338 起）、`src/proxy/protocol.ts`、`src/views/{format,panel,stats,admin,regions,sub-common,sub}.ts`（三种订阅格式与它们的共享 helper 现在都在 sub-common 里）：它们要么是纯计算，要么是字符串渲染，没有状态可装。
 
 | `EntryMemory`（`src/core/client-memory.ts`） | `src/core/client-memory.ts` | 入口侧记忆：客户端 IP / 机房的出现次数与命中数，只活在本 isolate |
 | `ErrorMemory`（`src/core/client-memory.ts`） | `src/core/client-memory.ts` | 错误环：本 isolate 最近若干条错误，快照合并时只追加不覆盖 |
@@ -339,6 +340,14 @@ scripts/deploy.sh 一条龙：arch → tsc → bundle → test → golden → ob
 | `KvWriteState` | `src/store/kv.ts` | KV 写计数、配额耗尽标记与冷却时刻 |
 | `MeterClientState` | `src/store/meter-client.ts` | 计量 DO 的调用计数与响应缓存 |
 | `UsageMemory` | `src/store/usage-memory.ts` | 尚未落盘的用量增量（`rows` / `dirtyBytes`），flush 成功后清零 |
+
+## 页面与地区设置
+
+- 路由在 `src/routes/` 处理请求和保存结果。`src/route/read-models.ts` 定义地区节点行和缓存，视图只消费结果。`src/route/region-config.ts` 统一管理页、自助页的配置读写，协议解析不再持有表单规则。
+- `regionConfig` 为 HTML 与分段数据生成相同的配置快照。站点按查询参数、已保存配置的顺序选取，表单、行延迟和浏览器副本均使用该站点。`regionConfigList` 在保存时合并实际提交的字段，省略表示保留，空列表或空站点表示清除。固定节点按 ID 去重后最多保留 24 项。无脚本表单只隐藏跨页值，当页使用复选框。
+- `src/views/format.ts` 只提供格式化、转义和模板插值。`panel.ts`、`stats.ts`、`admin.ts`、`regions.ts` 分别处理控制面板、统计、管理与地区页面。HTML 使用构建期展开的本地 CSS 和 JS，无前端运行时依赖。
+- 地区页由 `region-catalog.js` 校验并整批接收分段结果，`region-rows.js` 负责行投影与展示文案，`region-actions.js` 负责异步行更新，`regions.js` 维护草稿、筛选、分页及 DOM 事件。固定项、临时勾选、地区偏好分别保存，预览和提交共用同一份配置。
+- 改动后依次运行 `node tools/bundle.js`、`node test/mk_test.mjs`、`node test/ui.mjs` 和 `node test/test_score.mjs`。可选的 `node test/ui-browser.mjs` 用本地 Edge 和回环地址夹具验证六个页面、移动端布局和交互。浏览器路径可用 `EDGE_PATH` 指定，截图默认在 `.tmp-sim/regions-review/`，用 `--out` 可指定输出目录。
 
 ## 注释约定
 

@@ -5,7 +5,9 @@ import { TRAFFIC_MEMORY } from "../core/traffic-memory";
 import { P_T, shadowRate } from "../core/util";
 import { dwellOf } from "../px/selector";
 import { SC } from "../core/const";
-import { renderHtml, renderStatsHtml, fmtBytes } from "../views/panel";
+import { renderHtml } from "../views/panel";
+import { renderStatsHtml } from "../views/stats";
+import { fmtBytes } from "../views/format";
 import { effectiveQuota, subHeaders } from "../core/lock";
 import { SubscriptionView, trojanPasswordOf } from "../views/sub";
 import type { SubKind } from "../views/sub";
@@ -168,6 +170,6 @@ export class SubscriptionRoutes {
     const nodeRows = statsNodeRows(alive, nsMap);
     // 错误环只留最近 20 条并倒序：面板上一次刷屏会把更早的挤压掉，那是刻意的
     const errs = ERROR_MEMORY.rows.slice(-20).reverse();
-    return html(renderStatsHtml(env, id, s, learned, nodeRows, errs));
+    return html(renderStatsHtml(env, id, s, learned, nodeRows, errs, this.c.pageKey));
   }
 }

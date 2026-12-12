@@ -1,79 +1,92 @@
-<!doctype html><html lang="zh"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{host}}</title>
-<style>
-<!-- @include ../assets/panel.css -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{host}} · 控制面板</title>
+  <style>
 <!-- @include ../assets/theme.css -->
-</style>
-
-<h1>{{host}}<span class="badge">VLESS + Trojan</span></h1>
-<div class="sub">同一 WebSocket 端点，按首帧自动识别协议 · 出口默认 Cloudflare，失败降级 proxyip · v{{version}}</div>
-
-<nav class="section-nav" aria-label="页面导航"><a href="#identity">身份</a><a href="#subscriptions">订阅导入</a><a href="#overview">运行概览</a><a href="#diagnostics">诊断</a></nav>
-<h2 id="identity">身份</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
-{{idRow}}
-{{pwdRow}}
-<tr><td class="k">WS 路径</td><td class=""><code>/?ed=2560</code></td></tr>
-{{protoRow}}
-</table></div>
-
-<h2 id="subscriptions">订阅（导入客户端用这个）</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
-<tr><th>类型</th><th>链接</th><th>说明</th></tr>
-{{clRow}}
-{{sbRow}}
-{{tyRow}}
-</table></div>
-<div class="note">别名：<code>/pcl</code> = <code>/cl</code>，<code>/psb</code> = <code>/sb</code>，<code>/pty</code> = <code>/ty</code>。
-加 <code>?proto=vless</code> 或 <code>?proto=trojan</code> 只导出单一协议。</div>
-
-<h2 id="overview">运行概览</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
-{{nodeCountRow}}
-{{regionRow}}
-{{coloRow}}
-{{curTputRow}}
-{{curLatRow}}
-{{aliveRow}}
-{{usedRow}}
-{{todayRow}}
-{{expireRow}}
-</table></div>
-
-<h2 id="diagnostics">监控与调试</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
-<tr><th>方法</th><th>链接</th><th>说明</th></tr>
-{{healthRow}}
-{{statsRow}}
-{{statsHtmlRow}}
-{{logsRow}}
-{{poolRow}}
-{{refreshRow}}
-{{debugHostRow}}
-{{debugProbeRow}}
-{{regionsRow}}
-{{connTestRow}}
-</table></div>
-
-<h2>参数</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-label="数据表格"><table>
+<!-- @include ../assets/summary.css -->
+<!-- @include ../assets/panel.css -->
+  </style>
+</head>
+<body class="panel-page">
+<main class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span><span class="eyebrow">ProxyX</span><strong>控制面板</strong></span></div>
+    <div class="top-actions"><span class="badge">v{{version}}</span><a class="button" href="{{statsHref}}">用量统计</a><a class="button primary" href="{{regionsHref}}">地区出口 ↗</a></div>
+  </header>
+  <section class="summary" aria-label="用量摘要">
+    <p class="eyebrow">当前站点</p><h1>{{host}}</h1>
+    <dl class="totals">
+      <div><dt>今日用量</dt><dd>{{today}}</dd></div>
+      <div><dt>累计用量</dt><dd>{{used}} <small>/ {{quota}}</small></dd></div>
+      <div><dt>备用节点</dt><dd>{{available}}</dd></div>
+    </dl>
+  </section>
+  <nav class="section-nav" aria-label="页面导航">
+    <a href="#overview">运行概览</a><a href="#subscriptions">订阅导入</a><a href="#identity">身份</a><a href="#diagnostics">监控与调试</a><a href="#guide">参数说明</a>
+  </nav>
+  <div class="dashboard">
+    <section>
+      <h2 id="overview">运行概览</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="运行概览">
+      <table><tbody>
+        {{nodeCountRow}}
+        {{regionRow}}
+        {{coloRow}}
+        {{curTputRow}}
+        {{curLatRow}}
+        {{expireRow}}
+      </tbody></table>
+    </div>
+    </section>
+    <section>
+      <h2 id="subscriptions">订阅导入</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="订阅格式">
+      <table><thead><tr><th>格式</th><th>地址</th><th>客户端</th></tr></thead>
+        <tbody>{{clRow}}{{sbRow}}{{tyRow}}</tbody></table>
+    </div>
+      <p class="note">右键或长按链接复制订阅地址，在客户端中导入。地址含个人访问信息，请妥善保管。</p>
+    </section>
+  </div>
+  <section>
+    <h2 id="identity">身份</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="连接信息">
+      <table><tbody>
+      {{idRow}}
+      {{pwdRow}}
+      <tr><td class="k">WS 路径</td><td><code>/?ed=2560</code></td></tr>
+      {{protoRow}}
+    </tbody></table>
+    </div>
+  </section>
+  <section>
+    <h2 id="diagnostics">监控与调试</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="监控与调试">
+      <table><thead><tr><th>类型</th><th>入口</th><th>说明</th></tr></thead>
+      <tbody>
+        {{healthRow}}{{statsHtmlRow}}{{statsRow}}{{regionsRow}}{{logsRow}}{{poolRow}}
+        {{refreshRow}}{{debugHostRow}}{{debugProbeRow}}{{connTestRow}}
+      </tbody></table>
+    </div>
+  </section>
+  <details id="guide" class="note">
+    <summary>参数与行为说明</summary>
+    <h2>参数</h2>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="连接参数">
+      <table><tbody>
 <tr><td class="k">?ed=2560</td><td class="">早期数据长度，把首包塞进 WS 握手，省 1 个 RTT</td></tr>
 <tr><td class="k">?proto=</td><td class=""><code>vless</code> / <code>trojan</code> / <code>both</code>（订阅用）</td></tr>
 <tr><td class="k">?rg=</td><td class="">强制地区出口，如 <code>rg=de</code>、<code>rg=nl</code>（数据面用）</td></tr>
 <tr><td class="k">?ip=</td><td class="">入口标签，仅用于 RTT 统计，不影响功能</td></tr>
 <tr><td class="k">?k=</td><td class="">页面口令（配置了 pageKey 才生效）</td></tr>
-</table></div>
-
-<h2>行为说明</h2>
-<div class="note">
-<ul>
-<li><b>默认出口</b>：直连，出口是 Cloudflare 边缘 IP；连不上（Cloudflare 托管站点如 X）才降级到 proxyip。</li>
-<li><b>地区出口</b>：路径带 <code>&amp;rg=xx</code> 时跳过直连，直接用该国 proxyip，出口即该国 IP。</li>
-<li><b>切换策略</b>：<code>{{policy}}</code>，能通就一直用，不主动跳 IP。</li>
-<li><b>鉴权</b>：UUID（VLESS）/ 密码（Trojan），两者共用同一套统计。</li>
-</ul>
-</div>
-
-<div class="sub" style="margin-top:22px">path 里的 <code>ed=2560</code> 不要去掉；换客户端只改订阅链接即可。</div>
-</body></html>
+</tbody></table>
+    </div>
+    <h2>行为说明</h2>
+    <p>切换策略为 {{policy}}。订阅别名 <code>/pcl</code>、<code>/psb</code> 和 <code>/pty</code> 仍可使用。</p>
+  </details>
+</main>
+</body>
+</html>

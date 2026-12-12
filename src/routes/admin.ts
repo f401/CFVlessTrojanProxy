@@ -1,15 +1,13 @@
 import { RATE_LIMIT, adminAuthed, newNonce, randomPwd, sessionToken, sha256Hex } from "../edge/auth";
-import { loadUsers, saveUsers, regionConfigList } from "../proxy/protocol";
+import { loadUsers, saveUsers } from "../proxy/protocol";
+import { regionConfigList } from "../route/region-config";
 import { eachLimit } from "../core/util";
 import { cnt } from "../core/counter";
 import { SC } from "../core/const";
 import { readStats } from "../store/index";
-import { escapeHtml, fmtBytes, renderTemplate } from "../views/panel";
+import { renderAdmin, renderAdminHint, renderLogin } from "../views/admin";
 import { html } from "../edge/respond";
 import type { RouteCtx } from "../edge/respond";
-import adminTpl from "../views/html/admin.html";
-import loginTpl from "../views/html/login.html";
-import adminHintTpl from "../views/html/admin-hint.html";
 
 /**
  * 功能：管理面板的视图对象 —— 把「登出 / 登录提交 / 用户增删改 / 面板渲染」四件事各自成方法。
@@ -126,18 +124,7 @@ export class AdminView {
     // 主动在面板选地区/节点的结果，KV 覆盖 env（UserIndex.fromManaged 最后写）。
     let list = cur.list.filter((x) => x.managed).map((x) => ({ ...x }));
     if (op === "config") {
-      // 用户在面板选地区 → 写回订阅配置。目标用户可能来自 env（managed=false），
-      // 此时复制一份成 managed 写进 KV；同名托管行最后由 fromManaged 覆盖 env。
-      const src = cur.list.find((x) => x.id === target);
-      if (!src) return new Response("用户不存在", { status: 404 });
-      // 归一化/转托管全部交给共享 helper，和 /<uuid>/regions 自助面板同一口径
-      const chosen = regionConfigList(
-        cur,
-        target,
-        String(f.get("regions") || "").split(/[\s,]+/).filter(Boolean),
-        Number(f.get("topN")) || 3,
-        String(f.get("targetHost") || ""),
-      );
+      const chosen = regionConfigList(cur, target, f, "admin");
       if (!chosen.ok) return new Response(chosen.err, { status: 404 });
       list = chosen.list;
     } else if (op === "add") {
@@ -207,124 +194,4 @@ export class AdminView {
  */
 export async function admin(c: RouteCtx): Promise<Response> {
   return new AdminView(c).run();
-}
-
-/* ==================================================================
- * 登录页与管理页的 HTML：从 src/views/panel.ts 搬来。
- * 原因：panel.ts 触到 560 行上限，而这三块只服务 /admin 这一条路由 ——
- * 面板页（PanelView）与用量看板留在 views 层，管理页跟着它的路由走。
- * ================================================================== */
-
-/**
- * 渲染管理面板（用户列表 + 用量 + 增删操作）。
- * @param {URL} url 请求 URL
- * @param {Array<object>} users 用户列表
- * @param {Map<string,object>} statsMap 用量表
- * @returns {string} HTML
- */
-export function renderAdmin(
-  url: URL,
-  users: { list: UserRec[] },
-  statsMap: Record<string, { up: number; down: number; todayUp: number; todayDown: number }>,
-  pageKey = "",
-  statsHead = -1,
-) {
-  // 用 ?k=adminKey 直接打开面板时，表单 POST 也必须带同一个 k
-  const ak = url.searchParams.get("k") || "";
-  const opAction = "/admin/op" + (ak ? "?k=" + encodeURIComponent(ak) : "");
-  const rows = users.list
-    .map((u: UserRec) => {
-      // 没读到用量与「用量为 0」是两件事：前者显示「—」，别编一个 0 出来
-      const s = statsMap[u.id];
-      const has = !!s;
-      const used = has ? fmtBytes((s.up || 0) + (s.down || 0)) : "—";
-      const today = has ? fmtBytes((s.todayUp || 0) + (s.todayDown || 0)) : "—";
-      const dis = u.enabled === false;
-      const ops = u.managed
-        ? `<form method="post" action="${escapeHtml(opAction)}" style="display:inline">
-             <input type="hidden" name="id" value="${u.id}">
-             <button name="op" value="toggle">${dis ? "启用" : "禁用"}</button>
-             <button name="op" value="reset">重置密码</button>
-             <button name="op" value="del" onclick="return confirm('确定删除？')">删除</button>
-           </form>`
-        : `<span class="mu">环境变量${u.regions ? "（已配置地区，编辑后转托管）" : "，不可改"}</span>`;
-      // 地区订阅配置：用户可挑地区/每区节点数/目标站点；env 用户提交后转成托管写回 KV。
-      // 留空 regions=清除选择（回落全部地区的自动挑选）。
-      const cfgForm = `<form method="post" action="${escapeHtml(opAction)}" style="margin-top:5px;font-size:12px">
-        <input type="hidden" name="id" value="${u.id}"><input type="hidden" name="op" value="config">
-        地区 <input type="text" name="regions" size="10" placeholder="US,JP" value="${escapeHtml((u.regions || []).join(","))}">
-        每区 <input type="text" name="topN" size="2" value="${u.regionTopN || 3}">
-        站点 <input type="text" name="targetHost" size="12" placeholder="example.com" value="${escapeHtml(u.targetHost || "")}">
-        <button name="go" value="1">配置</button>
-      </form>`;
-      // 控制页/订阅都要带 pageKey（设了访问口令时）
-      const kq = pageKey ? "?k=" + encodeURIComponent(pageKey) : "";
-      const base = url.origin + "/" + encodeURIComponent(u.id);
-      const panelHref = base + kq;
-      const subClash = base + "/cl" + kq;
-      const subSb = base + "/sb" + kq;
-      const subTy = base + "/ty" + kq;
-      // 地区自助面板：查质量/类型挑地区、勾选后自助写回订阅配置（管理员页保留入口）
-      const regionHref = base + "/regions" + kq;
-      return `<tr class="${dis ? "off" : ""}">
-        <td class="u">${escapeHtml(u.id)}</td>
-        <td class="u">${u.pwd ? `<details class="credential"><summary>查看密码</summary><code>${escapeHtml(u.pwd)}</code></details>` : "<span class='mu'>—</span>"}</td>
-        <td>${escapeHtml(u.note || "")}</td>
-        <td>${dis ? "已禁用" : "正常"}</td>
-        <td>${today}</td>
-        <td>${used}</td>
-        <td class="lnk">
-          <a class="btn" href="${escapeHtml(panelHref)}" target="_blank" rel="noreferrer">打开</a>
-          <button data-copy="${escapeHtml(subClash)}" title="复制 Clash 订阅">cl</button>
-          <button data-copy="${escapeHtml(subSb)}" title="复制 sing-box 订阅">sb</button>
-          <button data-copy="${escapeHtml(subTy)}" title="复制明文链接订阅">ty</button>
-          <a href="${escapeHtml(regionHref)}" target="_blank" rel="noreferrer">地区</a>
-        </td>
-        <td>${ops}${cfgForm}</td>
-      </tr>`;
-    })
-    .join("");
-
-  const total = users.list.filter((x) => x.enabled !== false).length;
-  // 「没读到用量」只能在这批「真的去读了」的人里数：超过 ADMIN_STATS_MAX 的那部分是被刻意
-  // 跳过的（面板不替他们付 DO 往返），把它们算成读取故障会让这个数字永远非零、真故障反而看不出来。
-  const head = statsHead >= 0 ? users.list.slice(0, statsHead) : users.list;
-  const skipped = users.list.length - head.length;
-  const missing = head.filter((u: UserRec) => !statsMap[u.id]).length;
-  const parts: string[] = [];
-  if (missing) parts.push(`${missing} 个用户这次没读到用量（本次预算或 DO 抖动），用量列显示「—」`);
-  if (skipped) parts.push(`另有 ${skipped} 个用户本次未取用量（只取前 ${head.length} 个）`);
-  const missNote = parts.length
-    ? `<div class="mu" style="font-size:12.5px;margin:-10px 0 14px">其中 ${parts.join("；")}</div>`
-    : "";
-
-  return renderTemplate(adminTpl, {
-    userCount: String(users.list.length),
-    enabledCount: String(total),
-    missNote,
-    opAction: escapeHtml(opAction),
-    rows: rows || '<tr><td colspan="8" class="mu">还没有用户</td></tr>',
-    origin: escapeHtml(url.origin),
-  });
-}
-
-/**
- * 渲染登录页。
- * @param {string} nonce 一次性串
- * @param {string} [err] 错误提示
- * @returns {string} HTML
- */
-export function renderLogin(nonce: string, err?: string | null) {
-  return renderTemplate(loginTpl, {
-    nonce: escapeHtml(nonce),
-    errHtml: err ? `<div class="err">${escapeHtml(err)}</div>` : "",
-  });
-}
-
-/**
- * 渲染“未配置 adminKey”的提示页。
- * @returns {string} HTML
- */
-export function renderAdminHint() {
-  return renderTemplate(adminHintTpl, {});
 }

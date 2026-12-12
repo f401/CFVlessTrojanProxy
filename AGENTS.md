@@ -26,7 +26,7 @@ Constraints of the free plan shape most of the design: ≤6 concurrent `connect(
 Dependency direction is enforced by `tools/check-arch.js` (reverse and circular imports both fail):
 
 ```
-core → facts → store → nodes → px → proxy → views → edge → routes
+core → facts → store → nodes → px → proxy → route → views → edge → routes
 ```
 
 | Dir | Responsibility | Key files |
@@ -37,9 +37,9 @@ core → facts → store → nodes → px → proxy → views → edge → route
 | `src/nodes/` | node statistics, scoring, error ring, site profiles | `stat.ts`, `score.ts`, `metrics.ts` |
 | `src/px/` | candidate pool, probing, selector, sampling, rotation, seed IO | `pool.ts`, `probe.ts`, `selector.ts`, `ts.ts` |
 | `src/proxy/` | WS entry, protocol, dialing, connection metering, CF detection | `session.ts`, `connection.ts`, `dialer.ts` |
-| `src/views/` | subscriptions (clash / sing-box / links) and panel HTML | `sub.ts`, `panel.ts` |
+| `src/views/` | subscriptions, page rendering, HTML templates, CSS and client scripts | `sub.ts`, `format.ts`, `panel.ts`, `stats.ts`, `admin.ts`, `regions.ts` |
 | `src/edge/` | auth (`X-Admin-Key` / Bearer / sha256 digest), responses | `auth.ts`, `respond.ts` |
-| `src/route/` | route-layer read models (the policy moved to `src/proxy/` in 7.441) | `budget.ts`, `read-models.ts`, `ops-rows.ts`, `tfb.ts`, `verdictsync.ts` |
+| `src/route/` | route-layer read models and region configuration | `budget.ts`, `read-models.ts`, `region-config.ts`, `ops-rows.ts`, `tfb.ts`, `verdictsync.ts` |
 | `src/routes/` | HTTP routes: health, admin, debug, logs, proxyip, cron | `health.ts`, `cron.ts`, `debug.ts` |
 
 `src/proxy/session.ts` **must not** import `src/route/*` (that creates `proxy → route` reversal plus a cycle). Since 7.439 the fact layer lives below `store`, so proxies/px/store/routes all import it directly. Since 7.441 there is **no injection layer at all**: the policy moved to `src/proxy/policy.ts` and exports `decide()`, which `src/proxy/pxhook.ts` imports directly — a slot nobody registered can no longer silently fall back.
@@ -68,9 +68,11 @@ node tools/bundle.js                # dist/_worker.js + dist/_test.js
 node test/mk_test.mjs               # regenerate test/_bundle.mjs
 node test/test_v3.mjs               # core features (186)
 node test/smoke_v3.mjs              # smoke (30)
-node test/test_score.mjs            # scoring/selection (3580)
+node test/test_score.mjs            # scoring/selection and behavioral regressions
 node test/sim_v3.mjs                # simulation regression (22)
-node test/golden.mjs                # subscription/panel snapshots (8); `write` to update on purpose
+node test/golden.mjs                # subscription snapshots (8); `write` to update on purpose
+node test/ui.mjs                    # HTML and form contracts
+node test/ui-browser.mjs            # local Edge fixtures and screenshots (EDGE_PATH supported)
 
 node tools/sim-select.mjs 8         # routing simulation; read medians, not single runs
 node tools/simrun.mjs --full        # run all routes against a mock KV
@@ -131,8 +133,8 @@ Account-level traps (all have happened):
 ## 9. Current state
 
 - Repo **7.567**; **live 7.567**
-- The panel lists all alive ∪ seed nodes, groups by country, and shows quality badge / IP kind / family / proxy-VPN flags / eg-ps-dead-blk-dns facts / optional per-site RTT (`?site=`). `?format=json` keeps the old JSON contract. POST writes the user's own `regions` / `regionTopN` / `targetHost` through the shared `regionConfigList()` helper in `src/proxy/protocol.ts` (also used by admin `op=config`); GET is read-only over in-memory tables. Specified-site probes and per-node quality rechecks are available by POST and each has a 60 s cooldown. Template lives in `src/views/html/regions.html` (esbuild text loader).
-- Architecture phase is closed: 120 source files, 121 exported classes, 58 module-level singleton names / 59 declarations (`DNS` exists in two layers; `FAM` added in 7.389). `docs/ARCHITECTURE.md` lists every class and who owns it; `docs/命名约定.md` holds the naming rules and the ratcheted singleton admission test (`tools/check-singletons.mjs`).
+- The regions page groups alive ∪ seed nodes by country. The scripted page loads the catalog in 200-row chunks. A separate form supports server pagination without JavaScript. `?format=json` defaults to 200 rows and `limit=0` requests the full list. `src/route/region-config.ts` owns `regionConfig()` and `regionConfigList()`. Both admin and self-service forms preserve missing fields. Only self-service can change pinned nodes. Templates, styles and browser scripts live under `src/views/{html,assets,client}/`.
+- Use `tools/check-arch.js`, `tools/doc-audit.mjs` and `tools/check-singletons.mjs` for current counts. `docs/ARCHITECTURE.md` describes class ownership. `docs/命名约定.md` holds naming rules and the singleton admission list.
 - Deliberately not done: merging the six fact tables (`VT`/`PS`/`EG`/`DNS`/`DEAD`/`BLK`) behind one root object. They appear ~540 times in `tests/` and `tools/`; the only gain is one less global. Rationale is recorded in `docs/命名约定.md`.
 - Open boundaries that only real traffic can answer: long-term benefit of relaying, subrequest / `connect()` exhaustion under load, and the paired `facts=eg` vs `none` gain (+6 ± 10.4 — not significant).
 - Historical audit ledger (defects 1–215 with root causes) lives in `docs/v8实现清单.md` (table H6), not here.

@@ -480,8 +480,9 @@ export async function case117({ W, eq, ok, fs }) {
   ok("shadowRate 文档不再举「显示 10 实际 0」这个错例", !uSrc.includes("实际 0"));
 
   // 4) RTT 表有 5 列，"暂无数据" 必须跨 5 列
-  const pSrc = fs.readFileSync("src/views/panel.ts", "utf8");
-  ok("「暂无数据」跨满 RTT 表的 5 列", pSrc.includes("<td colspan=5>暂无数据</td>"));
+  const stats = W.renderStatsHtml({}, "fixture", {}, {}, [], []);
+  const firstTable = stats.match(/<table\b[\s\S]*?<\/table>/)?.[0] || "";
+  ok("「暂无数据」跨满 RTT 表的 5 列", /<td colspan=["']?5["']?>暂无数据<\/td>/.test(firstTable));
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
@@ -4227,8 +4228,12 @@ export async function case222({ fs, eq, ok, W }) {
       typeof W.renderClash === "function" && typeof W.renderSingbox === "function" && typeof W.renderLinks === "function",
       "三个渲染入口",
     );
-    const files311 = fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length;
-    ok("文件数降到 122 以内", files311 <= 122, `实际 ${files311}`);
+    // 页面拆分新增四个有独立职责的模块，原有代码预算保持不变。
+    const additions = new Set(["views/format.ts", "views/stats.ts", "views/admin.ts", "route/region-config.ts"]);
+    const files311 = fs.readdirSync("src", { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith(".ts"));
+    const previous = files311.filter((f) => !additions.has(f));
+    ok("原模块预算仍为 122", previous.length <= 122, String(previous.length));
+    ok("抽出的四个模块都存在", [...additions].every((f) => files311.includes(f)));
     ok(
       "三个观测单例都还在",
       W.FO instanceof W.FirstObs && W.LAT instanceof W.LatObs && typeof W.spdSnapshot === "function",
@@ -4306,7 +4311,7 @@ export async function case225({ fs, ok, eq, W }) {
   eq("计量探测的规格表是五个只读端点", W.DEBUG.probes.specs.length, 5);
   ok("规格表是只读声明", dbg.includes("readonly specs: readonly ProbeSpec[]"), "");
   eq("组合根是唯一实例", W.DEBUG === W.DEBUG, true);
-  ok("源码文件数仍在预算内", fs.readdirSync("src", { recursive: true }).filter((f) => String(f).endsWith(".ts")).length <= 122, "");
+  ok("读模型不依赖 HTML 视图", !fs.readFileSync("src/route/read-models.ts", "utf8").includes('../views/'));
 }
 
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */

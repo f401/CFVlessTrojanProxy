@@ -98,8 +98,14 @@ const r3 = await mod.fetch(mk(`/${UUID}?k=s3cret`), env2, ctx);
 eq("pageKey 正确 200", r3.status, 200);
 {
   const body = await r3.text();
-  ok("控制页 stats 链接保留 format 参数", body.includes("/stats?format=html&k=s3cret"));
-  ok("控制页 refresh 链接保留 refresh 参数", body.includes("/proxyip?refresh=1&k=s3cret"));
+  // 只检查真实链接，先还原 HTML 属性中的分隔符，再按 URL 语义检查参数。
+  const links = [...body.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(([, href]) =>
+    new URL(href.replaceAll("&amp;", "&"), r3.url || mk(`/${UUID}`).url));
+  const hasLink = (path, name, value) => links.some((url) =>
+    url.origin === "https://a.example.com" && url.pathname === `/${UUID}/${path}` &&
+    url.searchParams.get(name) === value && url.searchParams.get("k") === env2.pageKey);
+  ok("控制页 stats 链接保留 format 参数", hasLink("stats", "format", "html"));
+  ok("控制页 refresh 链接保留 refresh 参数", hasLink("proxyip", "refresh", "1"));
 }
 
 /* 无 uuid 配置：/health 仍然可用（便于全新部署自检），业务路径才 500 */
