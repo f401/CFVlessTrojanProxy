@@ -99,7 +99,7 @@ export class RelayFamilyProbe {
         }
         const todo: string[] = [];
         for (const [ip, key] of alive) {
-            // 已知族的跳过：事实有 6 小时 TTL，重复探只会白烧 connect 名额
+            // 已知族的跳过：事实有 90 分钟复验期（FAM_REVERIFY），重复探只会白烧 connect 名额
             if (EG.famOf(ip) !== 0) continue;
             todo.push(key);
             if (todo.length >= FAM_BATCH) break;
@@ -158,6 +158,7 @@ export class RelayFamilyProbe {
             // 摘除节点也必须作废排行缓存：缓存键按站点存，2 小时内的旧样本会
             // 把这条已摘除的中继继续留在 rank[0]，直到 30 秒缓存自然过期。
             NODE_MEMORY.rankCache.clear();
+            NODE_MEMORY.invalidateRanks(); // 评分器按 generation 缓存，只清 map 不够
             return 0;
         }
         const fam = familyOfText(out.head);

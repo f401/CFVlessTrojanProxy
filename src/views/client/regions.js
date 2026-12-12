@@ -17,7 +17,7 @@ const countries=[['US','美国'],['JP','日本'],['DE','德国'],['SG','新加�
  function matches(r){return filter==='all'||filter==='v4'&&r.family===4||filter==='cfok'&&r.reach==='可访问'||filter==='otherUnknown'&&r.other==='未测'||filter==='otherDead'&&r.other==='不通'||filter==='hole'&&r.hole||filter==='unprobed'&&r.quality==='未测'||filter==='saved'&&r.saved;}
  function counts(list){const probed=list.filter(r=>r.quality!=='未测').length;return `${list.length} 节点　·　v4 ${list.filter(r=>r.family===4).length}　·　已探测 ${probed}　·　黑洞 ${list.filter(r=>r.hole).length}　·　已保存 ${list.filter(r=>r.saved).length}`;}
  function render(){const list=shown(),by=new Map();for(const r of list){const key=r.cc||UNKNOWN;if(!by.has(key))by.set(key,[]);by.get(key).push(r);}const host=$('#rows');if(!list.length){host.innerHTML='<div class="empty">没有符合条件的节点<br><small>试试清除搜索词或筛选条件</small></div>';$('#resultText').textContent='筛选后无结果';$('#visibleText').textContent='0 条';return;}
-  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':(r.famNote||'未知')}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'||r.other==='不通'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button type="button" class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');const noCc=!items[0].cc;return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${noCc?"—":cc}</span><span class="gtitle">${noCc?"未定位 · "+cc:esc(country)+" · "+cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button type="button" data-pick=""${cc}">补选本区至每区上限</button><button type="button" data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
+  host.innerHTML=[...by].map(([cc,items])=>{const country=items[0].country;const itemHtml=items.map(r=>`<div class="row" data-id="${r.id}"><div><div class="hostline"><span class="host" title="${r.id}">${r.id}</span><span class="tags">${r.proxy?'<i class="tag proxy">代理</i>':''}${r.vpn?'<i class="tag vpn">VPN</i>':''}${r.hole?'<i class="tag" style="color:#a8423b;background:#fff0ee">黑洞</i>':''}</span></div>${r.hole?`<div class="hole"><small>连续失败 ${r.fail} 次 · ${r.judged}</small></div>`:''}</div><div class="family">${r.family===4?'IPv4':r.family===6?'IPv6':(r.famNote||'未知')}</div><div class="kind">${r.kind}</div><div class="quality ${r.quality==='未测'?'unknown':''}">${r.quality}</div><div class="fact ${r.reach==='可访问'?'ok':r.reach==='被拒 403'?'bad':r.reach==='超时'?'timeout':'neutral'}"><i class="dot"></i>${r.reach}</div><div class="fact ${r.other==='可访问'?'ok':r.other==='不转发'||r.other==='不通'?'bad':'neutral'}"><i class="dot"></i>${r.other}</div><div class="latency">${r.ms===null?'—':r.ms+' ms'}</div><label class="checkcell" title="勾选为保存节点"><input aria-label="保存节点 ${r.id}" type="checkbox" data-role="saved" ${r.saved?'checked':''}></label><label class="checkcell testcell" title="勾选为测试节点"><input aria-label="测试节点 ${r.id}" type="checkbox" data-role="test" ${r.test?'checked':''}></label><button type="button" class="probe" data-probe="${r.id}" ${r.hole?'disabled title="黑洞节点不参与探测"':''}>探测</button></div>`).join('');const noCc=!items[0].cc;return `<section class="group" data-group="${cc}"><div class="ghead"><span class="flag">${noCc?"—":cc}</span><span class="gtitle">${noCc?"未定位 · "+cc:esc(country)+" · "+cc}</span><span class="agg">${counts(items)}</span><div class="gactions"><button type="button" data-pick="${cc}">补选本区至每区上限</button><button type="button" data-cancel="${cc}">取消本区保存勾选</button></div></div><div class="tablehead"><span>节点 / 标记</span><span>出口族</span><span>网络类型</span><span>网络质量</span><span>CF · ${esc($('#cfHost').value||'未设置')}</span><span>非 CF · ${esc($('#otherHost').value||'未设置')}</span><span>延迟</span><span>保存节点</span><span>测试节点</span><span>单测</span></div>${itemHtml}</section>`;}).join('');
   $('#resultText').innerHTML=`当前结果 <strong>${list.length.toLocaleString()}</strong> 条　·　保存 <strong>${rows.filter(r=>r.saved).length}</strong>　·　测试 <strong>${rows.filter(r=>r.test).length}</strong>`;$('#visibleText').textContent=`${[...by.keys()].length} 个地区组`;
  }
  // 只刷新计数与会话读数：勾选期间不能整表重渲染（重建行会让连续勾选丢目标，滚动位置也会跳）
@@ -99,7 +99,7 @@ function famNumOf(r){ const f = Number(r && r.family); return f === 4 || f === 6
    bucket: (id.split(':')[0].split('.').slice(0, 2).join('.') || 'unknown') + '.x',
    family: fam,
    kind: KIND_TEXT[kindRaw] || (kindRaw === 'unknown' || !kindRaw ? '未知' : kindRaw),
-   quality: lvl === 'good' ? '良好' : lvl === 'normal' ? '一般' : lvl === 'bad' ? '风险' : '未测',
+   quality: lvl === 'good' ? '良好' : lvl === 'normal' ? '一般' : lvl === 'bad' || lvl === 'risky' ? '风险' : '未测',
    proxy: Number(at(F.proxy, 'proxy') || 0) === 1,
    vpn: Number(at(F.vpn, 'vpn') || 0) === 1,
    // 服务端把结论压成一个数：1 = 可用、-1 = 不通、0 = 未测（见 region-panel.ts 的 dataView 注释）
@@ -179,6 +179,9 @@ async function loadAll(){
   // 服务端为每个已存地区发一个隐藏 input；querySelector 只改第一个，清空或改名都会残留旧值。
   // 先全删再补一个（空串也补），让本次勾选成为唯一权威。
   document.querySelectorAll('input[name=regions]').forEach(el => el.remove());
+  // 旧隐藏节点值是「无 JS 时的兜底」，JS 保存时必须一起删：否则清空全部勾选时
+  // nodes 空串会被服务端判成回退，重新把旧节点存回去（永远清不掉最后几个 pin）。
+  document.querySelectorAll('input[name=pinnedNodes]').forEach(el => el.remove());
   const rf = document.createElement('input');
   rf.type = 'hidden'; rf.name = 'regions'; rf.value = regions;
   $('#saveForm').appendChild(rf);
@@ -195,7 +198,8 @@ async function loadAll(){
   let done = 0;
   $('#probeProgress').textContent = '探测中 0 / ' + list.length;
   // 逐节点走 requality：一个子请求换一条真实结论，比「一次 12 个的 TLS 批」快两个数量级
-  (async () => {
+  probeTimer = (async () => {
+   try {
    for (let i = 0; i < list.length; i += 1) {
     const r = list[i];
     try {
@@ -204,11 +208,12 @@ async function loadAll(){
      const out = await resp.json();
      // 质量/可达/延迟就地写回：探测过的行立刻从「未测」变成结论
      if (out && out.ok) {
-      r.quality = out.level === 'good' ? '良好' : out.level === 'normal' ? '一般' : out.level === 'bad' ? '风险' : r.quality;
+      r.quality = out.level === 'good' ? '良好' : out.level === 'normal' ? '一般' : out.level === 'bad' || out.level === 'risky' ? '风险' : r.quality;
       r.reach = out.reachable ? '可访问' : '不通';
       // 「非 CF」列同样要写回：服务端已经给出 other（可达=不转发 / 不可达=未测），批量路径此前把它丢了
       if (typeof out.reachMs === 'number' && out.reachMs > 0) r.ms = out.reachMs;
-      if (out.family === 4 || out.family === 6) r.family = out.family;
+      const famOut = Number(out.family || out.fam || 0);
+      if (famOut === 4 || famOut === 6) r.family = famOut;
       // 网络类型与出口族同样要写回：批量探测此前只写质量/可达，面板一直显示「未测 / 未知」
       if (out.kind && typeof out.kind === 'string') r.kind = out.kind;
       if (out.other) r.other = out.other;
@@ -223,6 +228,7 @@ async function loadAll(){
    }
    saveProbeCache();
    toast('探测完成：' + list.length + ' 个');
+   } finally { probeTimer = null; }
   })();
  }
  // 单条探测走 nodecheck 端点，结果写进该行（不动勾选）
@@ -234,7 +240,7 @@ async function loadAll(){
    const data = resp.ok ? await resp.json().catch(() => null) : null;
    // 把服务端结论写回这一行：只弹 toast 的话，质量列会一直停在「未测」（7.534）
    if (data) {
-    if (data.level) r.quality = data.level === 'good' ? '良好' : data.level === 'normal' ? '一般' : data.level === 'bad' ? '风险' : '未测';
+    if (data.level) r.quality = data.level === 'good' ? '良好' : data.level === 'normal' ? '一般' : data.level === 'bad' || data.level === 'risky' ? '风险' : '未测';
     if (data.kind) r.kind = KIND_TEXT[data.kind] || r.kind;
     if (typeof data.reachable === 'boolean') r.reach = data.reachable ? '可访问' : '不通';
     const famNum = Number(data.family || data.fam || 0);
@@ -371,5 +377,5 @@ async function loadAll(){
  }
  wireBulk();
  loadAll();
- window.review = { get rows() { return rows; }, visible: shown, get region() { return region; }, get filter() { return filter; } };
+ window.review = { get rows() { return rows; }, visible: shown, get region() { return regionSel; }, get filter() { return filter; } };
 })();

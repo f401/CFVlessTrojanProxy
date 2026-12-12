@@ -241,9 +241,9 @@ export async function refillPool(
     SOURCES.note(src, lines >= 0);
   }
   for (const h of EXTRA_HOSTS) {
-    // seen 的键是 "ip:port"：只用 h 去重会判不存在，上游已有同名条目时就插进两条一样的节点。
-    const key = h + ":443";
-    if (!seen.has(key)) seen.set(key, { h, p: 443, src: "builtin" });
+    // 与 takePoolLine 同一上限；seen 键是 "ip:port"，只用 h 去重会漏同 IP 不同端口
+    if (seen.size >= POOL_MAX) break;
+    const key = h + ":443"; if (!seen.has(key)) seen.set(key, { h, p: 443, src: "builtin" });
   }
 
   const pool = [...seen.values()];

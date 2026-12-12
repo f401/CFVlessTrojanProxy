@@ -1,7 +1,7 @@
 import { ISOLATE } from "../core/state";
 // 子请求预算：一轮 cron 给「准入探活」多少次 connect()，以及还剩多少 fetch 子请求额度。
 // 这是两笔账，不能混：
-//   ① connect() 探活吃的是「同时打开的 socket」额度（SC.PROBE_CONC = 6），不占 fetch 子请求；
+//   ① connect() 探活吃的是「同时打开的 socket」额度（SC.PROBE_CONC = 4），不占 fetch 子请求；
 //   ② fetch 子请求免费计划一次调用 50 个（SC.SCAN_SUB 取 48 留余量），由各消费者自己的上限
 //      保证：refillPool 最多 6 个源、tfbRound 1 批、dnsRound（DNS_BATCH × DoH 服务数）、pendFlush 1 次、
 //      快照 4 次。把这些固定支出从硬上限里扣掉，剩下来的才是可以自由分配的额度

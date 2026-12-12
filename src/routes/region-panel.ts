@@ -165,7 +165,7 @@ export class RegionsView {
       topN: Number(me?.regionTopN || 3),
       // 已保存的节点：面板按它回填勾选。不带这一项时客户端只能显示「已保存 0 个」，
       // 而保存按钮按勾选重算 nodes/regions ⇒ 点一次保存就把已存配置清空
-      pinned: (me?.pinnedNodes || []).slice(0, 400),
+      pinned: (me?.pinnedNodes || []).slice(0, 24),
     };
     const body = slice.map((r) => [
       r.key,
@@ -322,7 +322,7 @@ export class RegionsView {
     const famProbe = egressFam ? "cache" : "pending";
     // 面板按钮带 json=1：返回结构化结果供前端回填表格对应行，不跳转；文本路径保持不变（兼容旧测试/脚本）
     if (String(f.get("json") || "") === "1") {
-      return Response.json({ ok: true, key, cc, fam: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
+      return Response.json({ ok: true, key, cc, fam: egressFam, family: egressFam, famProbe, other, org: q.org || "", reachable, reachMs: sn.hs || 0, level: String(q.level), kind: String(q.kind), proxy: !!q.proxy, vpn: !!q.vpn, label: tags.join(" / "), badge: levelBadge(String(q.level)), kindHtml: kindLabel(q.kind as IpKind) });
     }
     return new Response(`重探 ${cc}${key}：${tags.join(" / ")}`);
   }
@@ -388,7 +388,7 @@ export class RegionsView {
     const typed = String(f.get("targetHost") || "").trim();
     const targetHost = typed || String(this.c.auth.list.find((x) => x.id === this.c.id)?.targetHost || "");
     const pinnedNodes = nodeField
-      ? [...new Set(nodeField.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 400)
+      ? [...new Set(nodeField.split(",").map((x) => x.trim()).filter(Boolean))].slice(0, 24)
       : f.getAll("pinnedNodes").map(String);
     const chosen = regionConfigList(cur, this.c.id, regions, topN, targetHost, pinnedNodes);
     if (!chosen.ok) return new Response(chosen.err, { status: 404 });

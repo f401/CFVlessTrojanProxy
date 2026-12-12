@@ -102,7 +102,7 @@ interface ScoreParts {
   samples: number; jitMs: number; failMs: number; gate: string;
 }
 
-/** 延迟项：真实首字节与抖动（`jitMs` 是 MAD×1.4826 折出的 σ） */
+/** 延迟项：真实首字节与抖动（`jitMs` 是 MAD×1.2533 折出的 σ） */
 interface LatencyTerm {
   latencyMs: number; jitMs: number;
 }

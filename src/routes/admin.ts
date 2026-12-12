@@ -155,6 +155,9 @@ export class AdminView {
       list = list.map((x) => (x.id === target ? { ...x, enabled: x.enabled === false } : x));
     } else if (op === "reset") {
       list = list.map((x) => (x.id === target ? { ...x, pwd: randomPwd(16) } : x));
+    } else {
+      // 未知操作绝不落盘：过去任何已登录 POST 都走到 saveUsers，把当前表原样回写一遍。
+      return new Response("未知操作", { status: 400 });
     }
     await saveUsers(this.c.env, list);
     // 用 ?k= 打开面板时，操作后的 303 也要带上 k，否则下一跳掉回登录页

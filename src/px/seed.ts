@@ -217,10 +217,12 @@ export class SeedStore {
       const prev = byColo[BUCKET_DEF];
       byColo[BUCKET_DEF] = {
         ts: Date.now(),
-        lastSwitch:
-          (prev && prev.lastSwitch) ||
-          Math.max(SELECTION_MEMORY.switchedAt.lat || 0, SELECTION_MEMORY.switchedAt.tput || 0),
-        nodes: nodes.map((n) => ({ k: n.k, h: n.h, p: n.p, cc: n.cc || "" })),
+        lastSwitch: Math.max(
+          prev && prev.lastSwitch || 0,
+          SELECTION_MEMORY.switchedAt.lat || 0,
+          SELECTION_MEMORY.switchedAt.tput || 0,
+        ),
+        nodes: nodes.map((n) => ({ k: n.k, h: n.h, p: n.p, cc: n.cc || "", q: n.q })),
       };
     }
     if (Object.keys(byColo).length > 7) {
