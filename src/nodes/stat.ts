@@ -119,7 +119,10 @@ export class NodeStatsTable {
     // 收尾时必然调到这里 —— 一并清掉的话，冻结在触发连接结束时就消失，等于从来没有生效过。
     s.streak = 0; s.blackUntil = 0; s.freeUntil = 0;
     // 只有"刚才还在冷却/冻结"才需要打掉候选缓存；每条成功连接都清会让 2 s 过滤缓存永远失效
-    if (wasCool) this.invalidateRank();
+    if (wasCool) {
+      NODE_MEMORY.rankCache.clear();
+      this.invalidateRank();
+    }
     s.at = now;
     if (tcp > 0) s.tcp = s.tcp ? s.tcp * (1 - SC.A) + tcp * SC.A : tcp;
     if (tls > 0) s.tls = s.tls ? s.tls * (1 - SC.A) + tls * SC.A : tls;
@@ -287,7 +290,10 @@ export class NodeStatsTable {
     if (s.cusumSum > SC.CUSUM_H) {
       s.cusumSum = 0;
       s.coolLat = Math.max(s.coolLat || 0, Date.now() + SC.CUSUM_FREEZE);
-      this.invalidateRank(); // 冻结立刻从候选表里消失，不能等 2 s 过滤缓存过期
+      // HOSTS.rank 的缓存只看 30 秒时间戳、不看代际，代际号挡不住它；必须同时清缓存，
+      // 否则冻结的前 30 秒仍会把刚因高延迟冻结的节点派给新连接。
+      NODE_MEMORY.rankCache.clear();
+      this.invalidateRank();
       s.pSum = (s.pSum + ms) / 2;   // 认账：以新水位为基准，否则旧基线会一直报警
       s.msLocal = Math.round(s.pSum);
     }

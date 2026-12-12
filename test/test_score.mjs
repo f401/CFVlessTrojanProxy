@@ -5156,5 +5156,50 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   W.VT_SYNC.pending.clear();
   W.VT_SYNC.sent.clear();
 }
+// —— [490] 第 46 轮：扫描游标 / seed 质量 / switchTo / IPv6 入口 / 排行缓存作废 ——
+{
+  // D366：大池回绕时环形取批，开头节点不能被系统性跳过（结构锁，避开真实 connect）
+  const scan = fs.readFileSync('src/px/scan.ts', 'utf8');
+  ok('[490] 扫描游标按环形下标取批', scan.includes('src[(idx + i) % src.length]'));
+  ok('[490] 游标按实际取到的条数推进', scan.includes('POOL_MEMORY.cursor = (idx + batch.length)'));
+  ok('[490] 不再用截断的 slice 取批', !scan.includes('src.slice(idx, idx + scanN)'));
+  // D367：批量补码搭车写纯 IP 质量，seed 打包必须按 host:port → host 回落读
+  const seedStore = new W.SeedStore();
+  W.QUALITY.note('366.example', { level: 2, at: Date.now() });
+  const packed366 = seedStore.packName('366.example:443');
+  eq('[490] seed 携带纯 IP 键质量', packed366.q && packed366.q.level, 2);
+  W.QUALITY.rows.delete('366.example');
+  // D368：自愈换游标必须走 switchTo（previous / switchedAt 同步更新）
+  const pick366 = new W.SitePick();
+  W.NODE_MEMORY.alive.clear(); W.CANDS.reset();
+  W.SELECTION_MEMORY.current = { lat: 'dead:443', tput: '' };
+  W.SELECTION_MEMORY.previous = { lat: 'older:443', tput: '' };
+  W.SELECTION_MEMORY.switchedAt = { lat: 1, tput: 0 };
+  node('live490:443', { ok: 5 });
+  const cursor366 = pick366.syncCursor('lat');
+  eq('[490] 自愈后的游标', cursor366, 'live490:443');
+  eq('[490] 自愈写入 previous', W.SELECTION_MEMORY.previous.lat, 'dead:443');
+  ok('[490] 自愈刷新 switchedAt', W.SELECTION_MEMORY.switchedAt.lat > 1);
+  // D369：IPv6 字面量不再被 split(':') 拆坏（IPv4 旧输入保持逐字不变，golden 已锁）
+  const n369 = W.loadNodes({ nodes: '[2606:4700::1111]:443:tls:cf' }, 'h.example');
+  eq('[490] 方括号 IPv6 主机', n369[0].host, '2606:4700::1111');
+  eq('[490] 方括号 IPv6 端口', n369[0].port, 443);
+  ok('[490] 方括号 IPv6 tls', n369[0].tls === true);
+  const n369b = W.loadNodes({ nodes: '2606:4700:4700::1111' }, 'h.example');
+  eq('[490] 裸 IPv6 主机', n369b[0].host, '2606:4700:4700::1111');
+  // D370：CUSUM 冻结/解冻必须同时清站点排行缓存（代际号挡不住 30 秒时间戳缓存）
+  const stat = fs.readFileSync('src/nodes/stat.ts', 'utf8');
+  ok('[490] CUSUM 分支清排行缓存', /cusumSum > SC\.CUSUM_H[\s\S]{0,220}NODE_MEMORY\.rankCache\.clear\(\)/.test(stat));
+  ok('[490] 解冻分支清排行缓存', /if \(wasCool\) \{[\s\S]{0,120}NODE_MEMORY\.rankCache\.clear\(\)/.test(stat));
+  reset();
+  node('hz490:443', { tcp: 100, pSum: 100, msLocal: 100 });
+  W.NODE_MEMORY.rankCache.set('x.com|lat', { t: Date.now(), v: [] });
+  W.NodeStatsTable.nsLatency('hz490:443', 400);
+  W.NodeStatsTable.nsLatency('hz490:443', 400);
+  eq('[490] CUSUM 冻结清掉站点排行缓存', W.NODE_MEMORY.rankCache.has('x.com|lat'), false);
+  // D371：族探测摘除存活节点时同步清排行缓存
+  const fam = fs.readFileSync('src/px/relay-family.ts', 'utf8');
+  ok('[490] 族探测摘除清排行缓存', /alive\.delete\(key\);[\s\S]{0,220}rankCache\.clear\(\)/.test(fam));
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

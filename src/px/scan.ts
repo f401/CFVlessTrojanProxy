@@ -105,7 +105,11 @@ export class ScanProbe {
     const live = this.pool.filter((c) => !NODE_MEMORY.alive.has(c.h + ":" + c.p));
     const src = open.length ? open : live.length ? live : this.pool;
     const idx = POOL_MEMORY.cursor % Math.max(src.length, 1);
-    const batch = src.slice(idx, idx + scanN);
+    // 环形取批：slice(idx, idx+scanN) 在回绕处会被数组尾截断，而游标却按完整 scanN 前进，
+    // 于是回绕后开头那批节点每轮都被系统性跳过（大池 4 轮覆盖全池的承诺失效）。
+    const take = Math.min(scanN, src.length);
+    const batch: PoolEntry[] = [];
+    for (let i = 0; i < take; i++) batch.push(src[(idx + i) % src.length]);
     POOL_MEMORY.probeColo = ISOLATE.colo || "cron";
     const rows = await probeBatch(batch.map((c) => c.h + ":" + c.p), this.gate);
     const hits: ProbeHit[] = [];
@@ -119,7 +123,7 @@ export class ScanProbe {
         hits.push(x);
       }
     }
-    POOL_MEMORY.cursor = (idx + scanN) % Math.max(src.length, 1);
+    POOL_MEMORY.cursor = (idx + batch.length) % Math.max(src.length, 1);
     POOL_MEMORY.probes += batch.length;
     POOL_MEMORY.hits += hits.length;
     this.markLaggards(hits);

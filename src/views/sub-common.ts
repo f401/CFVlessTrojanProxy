@@ -1,5 +1,6 @@
 import { ISOLATE } from "../core/state";
 import { secretPwd, probeUrlOf } from "../core/util";
+import { parseNodeLine } from "../core/relay-addr";
 import { IpFamily, IpLevel } from "../core/enums";
 import { AliveBoard } from "../px/alive";
 import { QUALITY, CONN_OBS } from "../px/regions";
@@ -336,12 +337,8 @@ export function loadNodes(env: Env, host: string): SubNode[] {
     const list = raw
       .split(",")
       .map((s) => {
-        const p = s.trim().split(":");
-        const h = p[0];
-        const port = Number(p[1]);
-        const tls = /^(tls|1|true)$/i.test(p[2] || "");
-        const name = p[3] || h;
-        return h && port ? { host: h, port, tls, name } : null;
+        // 一行一个入口：IPv4 的 host:port[:tls[:name]] 与 IPv6 字面量分开解析。
+        return parseNodeLine(s, DEFAULT_PORTS[0][0] as number);
       })
       .filter((x): x is SubNode => !!x);
     // env.nodes 全是坏行时不能返回空：空 proxies / outbounds 会让整份订阅非法

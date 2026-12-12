@@ -55,3 +55,54 @@ export function relayIpOf(node: string): string {
   if (host === raw && raw.includes(":")) cnt("relayKeyAmbiguous");
   return host;
 }
+
+/**
+ * 功能：解析一条 `env.nodes` 记录（host:port[:tls[:name]] / [v6]:port... / 裸 IPv6）。
+ *
+ * 为什么不能统一 split(":")：IPv6 字面量含多个冒号，拆开后 host 会变成第一段、
+ * 端口变成十六进制片段，入口被静默改成错误地址。方括号写法先按 `]` 切开地址与尾段；
+ * 裸 IPv6 用「含 :: 或段数 > 4」识别，只认末尾可选 :tls[:name]，端口用默认值。
+ * @param raw 一条配置记录
+ * @param defPort 没写端口时的默认值
+ * @returns 入口节点；坏行返回 null 由调用方回落默认端口
+ */
+export function parseNodeLine(raw: string, defPort: number): { host: string; port: number; tls: boolean; name: string } | null {
+  // 空行直接拒绝，调用方会把整批坏行回落到默认端口。
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  // 方括号写法：地址在 ] 前，端口/tls/name 在 ] 后。
+  if (text.startsWith("[")) {
+    const br = text.lastIndexOf("]");
+    if (br > 0) {
+      // 尾段第一个若是纯数字就是端口，否则 entry 形如 [v6]:tls:name。
+      const tail = text.slice(br + 1).replace(/^:/, "").split(":");
+      const withPort = /^\d+$/.test(tail[0] || "");
+      const addr = withPort ? text.slice(0, br + 1) + ":" + tail[0] : text.slice(0, br + 1);
+      const [host, port] = splitRelay(addr, defPort);
+      const shift = withPort ? 1 : 0;
+      const tls = /^(tls|1|true)$/i.test(tail[shift] || "");
+      const name = tail[shift + 1] || host;
+      return host && port ? { host, port, tls, name } : null;
+    }
+  }
+  const p = text.split(":");
+  // 含 :: 或超过 4 段 = 裸 IPv6；末段数字可能是地址本身，不能当端口。
+  if (text.includes("::") || p.length > 4) {
+    // 默认整串是主机；只有末尾确实写着 tls/1/true 才剥掉尾部字段。
+    let host = text;
+    let tls = false;
+    let name = text;
+    if (/^(tls|1|true)$/i.test(p[p.length - 1] || "")) {
+      host = p.slice(0, -1).join(":"); tls = true; name = host;
+    } else if (p.length > 2 && /^(tls|1|true)$/i.test(p[p.length - 2] || "")) {
+      host = p.slice(0, -2).join(":"); tls = true; name = p[p.length - 1];
+    }
+    return host ? { host, port: defPort, tls, name } : null;
+  }
+  // IPv4 域名/字面量：端口必须是正数，tls/name 都是可选尾段。
+  const host = p[0];
+  const port = Number(p[1]);
+  const tls = /^(tls|1|true)$/i.test(p[2] || "");
+  const name = p[3] || host;
+  return host && port ? { host, port, tls, name } : null;
+}

@@ -54,7 +54,9 @@ export class SeedStore {
     const [partHost, partPort] = splitRelay(k, 443);
     // IP 质量是跨机房有意义的客观属性，搭 seed 便车传播（不增加 KV 写次数）。
     // 连通性 RTT / 探测新鲜度是实测值，按硬约束留在本 isolate，不写进来。
-    const q = QUALITY.get(k);
+    // 批量补国家码时质量记在纯 IP 键上（getFor 先读 host:port 再回落 host）；
+    // 只看完整键会让已学到的 IP 质量不随 seed 传播到冷 isolate。
+    const q = QUALITY.getFor(partHost, partPort, Date.now());
     return { k, h: a.h || partHost, p: a.p || partPort, cc: a.cc || "", q: q || undefined };
   }
 

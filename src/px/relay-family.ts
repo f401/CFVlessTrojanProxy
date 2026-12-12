@@ -155,6 +155,9 @@ export class RelayFamilyProbe {
             // （族未知、没验过），留在表里会让每条新连接都白烧一次 2.5 秒超时；
             // 摘掉不影响判定表：真正死掉的中继由 `DEAD` 独立记录，下一轮扫描还能重新发现它。
             NODE_MEMORY.alive.delete(key);
+            // 摘除节点也必须作废排行缓存：缓存键按站点存，2 小时内的旧样本会
+            // 把这条已摘除的中继继续留在 rank[0]，直到 30 秒缓存自然过期。
+            NODE_MEMORY.rankCache.clear();
             return 0;
         }
         const fam = familyOfText(out.head);

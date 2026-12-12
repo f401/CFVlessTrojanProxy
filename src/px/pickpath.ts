@@ -136,10 +136,11 @@ export class SitePick {
    */
   private syncCursor(mode: Mode): string {
     let cur = SELECTION_MEMORY.current[mode];
-    // 游标可能是上一代的死地址：它只做面板展示，真正走谁由③抽样决定，换掉才不会拨到名单外。
+    // ④⑤兜底会真实拨游标；必须走 switchTo 同步 previous/switchedAt，
+    // 否则 60 秒回滚窗口与 dwell 驻留时间都按错误的「上任时刻」判断。
     if (!cur || !NODE_MEMORY.alive.has(cur) || isBlack(cur) || isFrozen(cur)) {
       cur = CANDS.best(mode);
-      SELECTION_MEMORY.current[mode] = cur;
+      SELECTION_MEMORY.switchTo(mode, cur, Date.now());
     }
     return cur;
   }
