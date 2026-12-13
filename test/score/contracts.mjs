@@ -3223,14 +3223,14 @@ export async function case193({ fs, ok, W, eq }) {
 /** 顺序由 test_score.mjs 保持；共享夹具显式传入，不在模块加载时执行。 */
 export async function case194({ fs, eq, ok, W }) {
   const aSrc277 = fs.readFileSync("src/proxy/attacher.ts", "utf8");
-  // 结构：两处补救建连都走拨号器，不再自己拼 connect / withTimeout
-  eq("补救建连都走同一个拨号器", (aSrc277.match(/SOCKET_DIALER\.open\(/g) || []).length, 2);
+  // 结构：三处补救建连都走拨号器（7.568 加了「中继回空后补一次直连」），不再自己拼 connect / withTimeout
+  eq("补救建连都走同一个拨号器", (aSrc277.match(/SOCKET_DIALER\.open\(/g) || []).length, 3);
   ok("attacher 不再直接 connect", !aSrc277.includes("connect({") && !aSrc277.includes("Promise.resolve(connect("));
   ok("attacher 不再自带建连超时", !aSrc277.includes("withTimeout(") && !aSrc277.includes("CONNECT_MS"));
   ok("socket 模块只留类型导入", aSrc277.includes('import type { Socket } from "cloudflare:sockets";') && !aSrc277.includes('import { connect } from "cloudflare:sockets"'));
   // 结构：关客户端只剩一处实现，五个放弃点都调它
   eq("关客户端只有一处 close", (aSrc277.match(/clientSocket\.close\(/g) || []).length, 1);
-  eq("六个放弃点都走 endClient", (aSrc277.match(/this\.endClient\(clientSocket,/g) || []).length, 6);
+  eq("七个放弃点都走 endClient", (aSrc277.match(/this\.endClient\(clientSocket,/g) || []).length, 7);
   ok("endClient 是私有方法", aSrc277.includes("private endClient(clientSocket: WebSocketLike, code: number, reason: string): void"));
   // 历史自伤：首包那条注释曾被脚本顶到第 0 列（块内层级读起来是断的）
   ok("没有第 0 列的注释行", !/^\/\//m.test(aSrc277));
@@ -4229,7 +4229,15 @@ export async function case222({ fs, eq, ok, W }) {
       "三个渲染入口",
     );
     // 页面拆分新增四个有独立职责的模块，原有代码预算保持不变。
-    const additions = new Set(["views/format.ts", "views/stats.ts", "views/admin.ts", "route/region-config.ts"]);
+    // 7.570 又把公共 SOCKS5 池从 selector.ts 拆成独立模块（那是撞 560 行上限的直接原因，
+    // 不是「多写了一个文件」）：同样进白名单，预算数字不放宽。
+    const additions = new Set([
+      "views/format.ts",
+      "views/stats.ts",
+      "views/admin.ts",
+      "route/region-config.ts",
+      "px/socks-pool.ts",
+    ]);
     const files311 = fs.readdirSync("src", { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith(".ts"));
     const previous = files311.filter((f) => !additions.has(f));
     ok("原模块预算仍为 122", previous.length <= 122, String(previous.length));

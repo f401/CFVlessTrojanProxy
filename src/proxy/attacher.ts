@@ -12,6 +12,7 @@ import {
   FIRST_BYTE_RESCUE_MS,
   FIRST_BYTE_SUSPECT_MS,
   closeQuietly,
+  errMsg,
   releaseAll,
   WS_OPEN,
 } from "../core/util";
@@ -20,7 +21,7 @@ import { JUDGE } from "../facts/judge";
 import { splitRelay } from "../core/relay-addr";
 import { stamp } from "./channel";
 import { NodeStatsTable } from "../nodes/stat";
-import { SEL } from "../px/selector";
+import { SEL, SOCKS } from "../px/selector";
 import { rosterRelay } from "../px/pool";
 import { kickFlush } from "../store/pend";
 import { checkTarget, expandV6, isV6Literal, parseProxyIp } from "./dial";
@@ -28,6 +29,7 @@ import { dialAnother } from "./fallback";
 import { emptyCloseSuspect } from "../nodes/score";
 import { SOCKET_DIALER } from "./socket-dialer";
 import { isBudgetExhausted } from "../core/budget-ledger";
+import { socks5Open } from "../core/budgeted-io";
 import type { BudgetedIO } from "../core/budgeted-io";
 import { pipeBack } from "./tunnel";
 
@@ -50,7 +52,8 @@ export interface AttachOpts {
 
 /**
  * 上游挂载器（P5-4）：把「首包写入 + 双向搬运 + 0 字节关闭的补救链」收成一个对象。
- * 补救链顺序：中转再试一个 → IPv6 兜底（可选）→ proxyip → 放弃。
+ * 补救链（7.568 起的顺序）：中继回空 → 补一次直连 → 直连也回空则 IPv6（可选）→
+ * 非 CF 目标走公共 SOCKS5 → proxyip（仅 CF 目标）→ 放弃。
  */
 export class Attacher {
   /**
@@ -86,7 +89,9 @@ export class Attacher {
   private firstByteBudget(conn: Connection): number {
     // 直连腿（via 仍是默认的 direct）才给满 10 秒：它要自己做完 DNS 与 TLS 握手；
     // 中继腿与 v6 腿都已经有一跳在客户端侧完成探路了，主机名在首包里，4 秒写不出下行就是黑洞。
-    if (conn.via === "direct") return FIRST_BYTE_MS;
+    // 例外是「中继回空之后补的直连」（`directAfterRelay`，7.568）：那条腿开始时客户端已经等过
+    // 一两跳，再给 10 秒必然撞上它的耐心，所以只给补救窗口（2.5 秒，实测成功请求中位数 1.7 秒）。
+    if (conn.via === "direct") return conn.directAfterRelay ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_MS;
     // 这条中继已被证明「接了连接就回空」（≥5 次尝试、空关闭过半）：不要再给它满窗口，
     // 失败得快一点，客户端才能尽快重连（7.567）。判据与面板共用 `emptyCloseSuspect`。
     if (conn.node && emptyCloseSuspect(conn.node)) return FIRST_BYTE_SUSPECT_MS;
@@ -181,6 +186,32 @@ export class Attacher {
     // 以及 `?node=` / `?s5=` 点名的出口不许被静默换掉（出口 IP 一变用户看不出来）。
     if (!conn.cf) cnt("noRelayNonCf");
     const noRetry = !conn.cf || !!o.pinOnly;
+    // 中继回空之后先补一次直连（7.568）。依据：线上连续 4 轮 x.com 实测里约一半请求死在
+    // 「中继回空」，而同一时段直连是 30/30 通（7.121 配对也是直连 30/30 vs 中继 26/30）；
+    // 而且直连不需要再多一跳，比换第二条中继便宜，所以排在换中继之前。
+    // 两条硬边界：一个连接只补一次（`directAfterRelay`，否则直连再回空会和中继来回换腿），
+    // 以及点名出口（`?s5=` / `?node=`）的连接不许被偷换成直连 —— 出口 IP 一变用户看不出来。
+    if (!conn.directAfterRelay && !o.pinOnly) {
+      conn.directAfterRelay = true;
+      cnt("pxBackDirect");
+      try {
+        const sd = await SOCKET_DIALER.open(o.host, o.port, o.budget);
+        // 直连腿必须把中继名清掉：`node` 留着会让用量记成「中继流量」、热清单也会记错键
+        stamp(conn, { node: "", via: "direct" });
+        // 这一跳现在算直连：再回空要走 directEmpty 派生的兜底链，不是再回本函数
+        conn.retried = false;
+        logErr("relay empty close -> back to direct", o.host);
+        await this.run(o, sd);
+        return;
+      } catch (e) {
+        // 额度耗尽时 connect 根本没发出，不能当「直连不通」，也不能继续往下试
+        if (isBudgetExhausted(e)) {
+          this.endClient(o.clientSocket, 1011, "budget exhausted");
+          return;
+        }
+        logErr("back to direct failed: " + errMsg(e), o.host);
+      }
+    }
     // 同一跳最多换一条中继：换第三跳解决不了「这个站经中转走不通」这件事
     if (!noRetry && (conn.pxTries || 1) < 2) {
       const s2 = await dialAnother(env, conn, o.mode, o.budget, host, region || undefined);
@@ -193,6 +224,9 @@ export class Attacher {
     // 地区钉住的连接失败不等价于「目标不可达」：这里可能只是该地区没别的候选了。
     // 混记进 dead 会让面板上的 dead 同时代表两件事（v7.170 在 session.ts 里分开计，
     // v7.171 把补救链这一处也一起分开）。
+    // 中继换不动了（日志里的 `no alt relay`）：通用出口还没试过就给它一次机会（7.569）。
+    // 放在这里而不是更前面，是因为它和换中继都要花 connect 名额，而中继在 CF 站点上更省一跳。
+    if (await this.trySocks(o)) return;
     cnt(region ? "rgFail" : "dead");
     kickFlush(env, conn.id); // 换节点也不通 → 这个目标走不了中转
     conn.failed = true;
@@ -214,6 +248,10 @@ export class Attacher {
     conn.directFail = true;
     // 第一条兜底成功接手就直接返回：它内部会递归回 run，这里不需要再做别的
     if (await this.tryV6(o)) return;
+    // 公共 SOCKS5 是通用出口，CF 托管站点照样能到 —— 7.568 只让它服务非 CF 目标，等于把
+    // 「直连空关闭 + 中继回空」那一半 CF 站点请求直接判死（线上 x.com 实测：两腿都空关闭时
+    // 没有任何第三条路）。7.569 起不分叉，任何目标在直连不通后都给它一次机会。
+    if (await this.trySocks(o)) return;
     await this.tryProxyip(o);
   }
 
@@ -260,12 +298,23 @@ export class Attacher {
    */
   private async tryProxyip(o: AttachOpts): Promise<void> {
     const { env, clientSocket, conn, host } = o;
+    // 非 CF 托管目标 + 自动选路不该在这里再撞一次必败的中继（7.568）：CF 中继按 SNI 只转发
+    // CF 托管站点（实测 github/gstatic 一律 `SSL alert number 40`），这条兜底以前照样挑一条
+    // 中继去拨，每次白烧一个 connect 名额与 2–3 秒。但手动配了 `proxyip` 时这是用户的明确
+    // 指令（`isCfHost` 对非 auto 配置直接回假），必须照旧走；两种情况共用下面的收尾。
     // 存活表是「本 isolate 扫过一轮」才有的，冷 isolate / 刚部署完时是空的 ——
     // 那时 `SEL.current` 回空串，以前直接判「没有候选」把连接关掉。共享名单里还有名字
     // （只有名字与端口，不传统计），补一条比直接放弃强：直连已经空关闭了，这是唯一的出路。
     // 传请求级额度：冷启动起搏要探活（真实 connect），必须和本次请求共用一套名额
-    let key = await SEL.current(env, o.mode, conn, host, conn.cf, null, o.budget);
-    if (!key) key = rosterRelay("", null, !!conn.cf);
+    const manualIp = env.proxyip !== "auto";
+    let key = "";
+    if (conn.cf || manualIp) {
+      key = await SEL.current(env, o.mode, conn, host, conn.cf, null, o.budget);
+      // 手动 proxyip 下 conn.cf 必为假，这里沿用「按 CF 与否决定名单筛选」的原有入参
+      if (!key) key = rosterRelay("", null, !!conn.cf);
+    } else {
+      cnt("noRelayNonCf");
+    }
     const px = parseProxyIp(key);
     // 这里只判「没有候选」：conn.retried 为真时 onClose 已经走了 viaRelayFailed，
     // 以前写成 `!px || conn.retried` 的那半截条件永远不生效（7.169 删掉）。
@@ -274,7 +323,9 @@ export class Attacher {
       kickFlush(env, conn.id);
       cnt("eCloseD"); // 直连空关闭：目标站的问题，不算节点
       NodeStatsTable.nsEmptyClose(conn.node, false);
-      this.endClient(clientSocket, 1000, "done");
+      // 非 CF 目标走到这里，说明「直连空关闭 + 池里没有能到非 CF 站的公共出口」：中继按
+      // SNI 结构上就转不过去，跟 CF 目标的「done」不是同一件事，理由要分开（7.568）。
+      this.endClient(clientSocket, conn.cf ? 1000 : 1011, conn.cf ? "done" : "non-cf unreachable");
       return;
     }
     conn.retried = true;
@@ -303,6 +354,65 @@ export class Attacher {
       // 池子里能解析、但连不上：必须给这条中继记账，否则选择器会一直把它挑回来
       NodeStatsTable.nsFail(px.host + ":" + px.port);
       this.endClient(clientSocket, 1011, "proxyip failed");
+    }
+  }
+
+  /**
+   * 功能：非 CF 目标直连不通时的「通用出口」兜底 —— 从公共 SOCKS5 池里挑一条实测能到非 CF 站的代理。
+   *
+   * 为什么需要它：CF 中继只按 SNI 转发 CF 托管站点，非 CF 目标在直连被拒之后原本没有任何
+   * 第二条路（唯一兜底 `tryProxyip` 对它是必败路径）。公共 SOCKS5 是通用出口，能把任意
+   * 站点转出去。挑谁由 `SocksPool.best()` 决定：只有 `verify` 用非 CF 靶子
+   * （`www.example.com:80` 的 HTTP 状态行）验过、且没到 TTL 的条目才算数 ——
+   * 否则就是拿「能连上代理」冒充「能到目标站」，这正是 7.567 之前池子里 `ok` 恒等于 0 的原因。
+   * @param {AttachOpts} o 本跳的选项
+   * @returns {Promise<boolean>} true = 已经由 SOCKS5 接手（或已判死关连接），调用方不要再兜底
+   */
+  private async trySocks(o: AttachOpts): Promise<boolean> {
+    const { env, conn, clientSocket, host, port, budget } = o;
+    // 点名出口（`?s5=` / `?node=`）的连接不许被换成池子里的随机代理：出口 IP 变了用户看不出来
+    if (o.pinOnly) return false;
+    // 一条连接只试一次：直连腿和中继腿都走这里，重复试同一条代理只是白烧 connect 名额
+    if (conn.socksTried) return false;
+    conn.socksTried = true;
+    // 池子在 isolate 里可能是空的：生产路径此前没有任何一处抓列表（只有面板 ?refill=1），
+    // 所以第一次用到时「点火」预热 —— 但只挂 waitUntil、不 await：抓一轮是 8 个子请求、
+    // 最慢 1–2 s，挡在用户请求前面会把补救链拖到十几秒。`ensure` 自带 10 分钟冷却，
+    // 所以同一个 isolate 里后续连接会直接挑到条目，不会每条失败连接都点火一次。
+    const row = SOCKS.candidate();
+    if (!row) {
+      if (!conn.socksWarm) {
+        conn.socksWarm = true;
+        conn.ctx.waitUntil(SOCKS.ensure(env, budget));
+      }
+      cnt("s5AutoNone"); // 池子空/没验出可用条目：不是这条连接的问题，单独记一笔好让面板看得出来
+      return false;
+    }
+    const key = row.h + ":" + row.port;
+    const t0 = Date.now();
+    try {
+      const s = await socks5Open(budget, { host: row.h, port: row.port }, { host, port });
+      // 这次请求本身就是这条代理的验证：成功就把它记成「能到非 CF 站」，下一轮直接进 best()
+      SOCKS.markOk(key, Date.now() - t0);
+      cnt("s5Auto");
+      stamp(conn, { node: key, via: "s5" });
+      // 标成「补救跳的出口腿」：它回空时走 viaRelayFailed（换腿失败那一套记账），
+      // 而不是再回 directEmpty —— 后者会重新挑同一条代理，形成回路。
+      conn.retried = true;
+      logErr(`direct empty -> socks5 ${key}`, host);
+      await this.run(o, s);
+      return true;
+    } catch (e) {
+      // 失败要推进冷却（`markFail` 加 fails）：公共代理存活以小时计，同一条十分钟内不该再被试
+      SOCKS.markFail(key);
+      cnt("s5AutoFail");
+      logErr(`socks5 auto fail ${key}: ` + errMsg(e), host);
+      // 额度耗尽时 connect 根本没发出：继续兜底也只是空转，直接判死
+      if (isBudgetExhausted(e)) {
+        this.endClient(clientSocket, 1011, "budget exhausted");
+        return true;
+      }
+      return false;
     }
   }
 

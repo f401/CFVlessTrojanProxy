@@ -213,6 +213,9 @@ export class RegionsView {
 
   /**
    * 功能：公共 SOCKS5 池 —— refill=1 先抓列表，再实测验证若干条（每条一次 connect）。
+   *
+   * 验证口径（7.568 起）：握手成功还不够，必须让代理真的把 `www.example.com` 的 HTTP
+   * 状态行读回来 —— 这才叫「能到非 CF 站」。结果里的成功数因此可以直接当「通用出口条数」看。
    * @param f 表单体
    * @returns 文本结果
    */
@@ -220,7 +223,12 @@ export class RegionsView {
     if (String(f.get("refill") || "") === "1") await SOCKS.refill(this.c.env, this.c.budget);
     if (!SOCKS.snap().n) return new Response("公共代理池为空：请先抓取列表");
     const r = await SOCKS.verify(this.c.budget);
-    return new Response(`公共代理：共 ${SOCKS.snap().n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}`);
+    // 抓完立刻写回共享清单：否则面板这一轮的成果只活在某一个 isolate 的内存里（7.569 的教训）
+    await SOCKS.persist(this.c.env);
+    const s = SOCKS.snap();
+    return new Response(
+      `公共代理：共 ${s.n} 条，本轮验证成功 ${r.ok}、失败 ${r.bad}；当前能到非 CF 站的共 ${s.nonCf} 条`,
+    );
   }
 
   /**

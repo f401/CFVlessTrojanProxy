@@ -13,8 +13,11 @@ export interface Stampable {
 
 /** 要盖的章：只写传入的字段，其余保持原样（避免把 classify 的结果清掉） */
 export interface StampInput {
-    /** 通道类型 */
-    via?: "node" | "v6" | "direct";
+    /**
+     * 通道类型。
+     * `s5` 是 7.568 新增的第四条腿：非 CF 目标直连被拒后改走公共 SOCKS5 通用出口。
+     */
+    via?: "node" | "v6" | "direct" | "s5";
     /** 中继键 */
     node?: string;
     /** 目标是否 CF 托管 */

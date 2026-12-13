@@ -219,10 +219,8 @@ export const TICK_BYTES = 2 * 1024 * 1024;
  * 改造前每个 64KB chunk 要读 3 次 bufferedAmount、取 1 次时钟；
  * 4MB/s 下就是每秒 192 次跨边界调用。现在降到每秒 8 次。
  *
- * 这个类现在只管「连接持有状态 + 热路径」：
- * · 关连接时的结算流水线在 `./conn-settle.ts`（要碰六张表）；
- * · 采样窗口的边界与间隔在 `./sample-window.ts`（每 5 秒 / 60 秒各一套）；
- * · 客户端背压与「谁先走了」的归因在 `./client-flow.ts`（唯一读 bufferedAmount 的地方）。
+ * 这个类现在只管「连接持有状态 + 热路径」：关连接时的结算流水线在 `./conn-settle.ts`（要碰六张表），
+ * 采样窗口 `SampleWindow` 与客户端背压 `ClientFlow` 都已并进本文件（7.310）。
  */
 
 export class Connection {
@@ -303,6 +301,9 @@ export class Connection {
   /** 调试用：`?rx=<ip>` 强制这一条连接走指定中继（只给诊断脚本用，正常流量留空） */
   forceRelayIp = "";
   directFail = false; // 直连阶段 0 字节关闭过（用于"直连对照"）
+  directAfterRelay = false; // 中继腿 0 字节关闭后是否已补过一次直连（7.568）：只补一次，避免与中继来回换腿
+  socksTried = false; // 是否已试过公共 SOCKS5（7.569）：直连腿与中继腿共用一次机会，不重复烧 connect
+  socksWarm = false; // 是否已为 SOCKS 池点过火（7.569）：预热只挂 waitUntil，一条连接最多点一次
 
   // —— 身份与上下文 ——
   /** 连接建立时刻（算总寿命；结算与断流取证都用它） */

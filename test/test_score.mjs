@@ -2024,7 +2024,7 @@ ok("ustall 已登记（否则计数会被静默丢掉）", srcState211.includes(
 ok("泵里改调 upWrite", srcSess211.includes("st.upWrite(chunk instanceof Uint8Array ? chunk : toU8(chunk))"));
 ok("泵里不再直接写 writer", srcSess211.includes("w.write(chunk)") === false);
 ok("首包写也走 upWrite", srcAtt211.includes("await conn.upWrite(payload, ") && srcAtt211.includes("_MS : FIRST_UP_MS);"));
-ok("补救跳的读等待比首跳短", srcAtt211.includes("if (conn.via === \"direct\") return FIRST_BYTE_MS;") && srcAtt211.includes("FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
+ok("补救跳的读等待比首跳短", srcAtt211.includes('if (conn.via === "direct") return conn.directAfterRelay ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_MS;') && srcAtt211.includes("FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
 ok("首字节上限随重试递减", srcAtt211.includes("private firstByteBudget(conn: Connection): number") && srcAtt211.includes("this.firstByteBudget(conn)") && srcAtt211.includes("(conn.pxTries || 0) >= 2 ? FIRST_BYTE_RESCUE_MS : FIRST_BYTE_RETRY_MS"));
 ok("blackhole 的超时消息可辨认", srcConn211.includes("withTimeout(p, ms, \"up stall\")"));
 try {
@@ -3891,7 +3891,7 @@ try {
 eq("额度用完时 DNS 取号被拒", dnsDenied, true);
 
 // [430] 7.491：抓源与国码查询也要取号，并把它变成机械门禁
-const selSrc491 = fs.readFileSync("src/px/selector.ts", "utf8");
+const selSrc491 = fs.readFileSync("src/px/socks-pool.ts", "utf8"); // SOCKS 池 7.570 起独立成文件
 const probeSrc491 = fs.readFileSync("src/px/probe.ts", "utf8");
 const aliveSrc491 = fs.readFileSync("src/px/alive.ts", "utf8");
 const scanSrc491 = fs.readFileSync("src/px/scan.ts", "utf8");
@@ -4208,7 +4208,7 @@ ok("不再用返回 0 的空 catch", dialerSrc509.includes("qualSnapGet(env).cat
 ok("qualSnapThrow 已登记", W.COUNTER.keys.includes("qualSnapThrow"), "check-wire 要求登记后才能写入");
 
 // [449] 7.510：SOCKS 池刷新不能把「额度用完/源全挂」写成「池子是空的」
-const selSrc510 = fs.readFileSync("src/px/selector.ts", "utf8");
+const selSrc510 = fs.readFileSync("src/px/socks-pool.ts", "utf8"); // 同上：refill 的额度/保留旧表逻辑在这里
 ok("额度耗尽中止刷新并留痕", selSrc510.includes('cnt("s5Budget")') && selSrc510.includes("return this.rows.size;"),
   "残表覆盖线上池子 + 无痕迹");
 ok("一个源都没读成时保留旧表", selSrc510.includes('cnt("s5RefillSkipped")'), "读不到 不等于 池子空");
@@ -4537,7 +4537,7 @@ eq("[470] 成功一次立刻清空计数", W.SOURCES.cooling(srcStat470), false)
 // ---- [471] 公共 SOCKS 池：刷新必须合并验证结论，验证必须轮转游标，pick() 已无调用者 ----
 // 假预算对象：refill 只调 budget.fetch(src)，返回一段「ip:port」文本即可（不碰网络）。
 const socksSrc471 = (txt) => ({ fetch: async () => new Response(txt) });
-const selSrc471 = fs.readFileSync("src/px/selector.ts", "utf8");
+const selSrc471 = fs.readFileSync("src/px/socks-pool.ts", "utf8"); // 验证游标属于 SOCKS 池
 const list471 = "1.2.3.4:1080\n5.6.7.8:1080";
 const socks471 = new W.SocksPool();
 const n471 = await socks471.refill({}, socksSrc471(list471));
@@ -5205,6 +5205,96 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   // D387/D388：注释漂移（抖动折算系数、探活并发数）与真值保持一致
   ok('[491] MAD 注释 1.2533', score491.includes('MAD×1.2533') && !/MAD×1\.4826/.test(score491));
   ok('[491] PROBE_CONC 注释 4', budget491.includes('SC.PROBE_CONC = 4'));
+}
+{
+  // [492] 7.568：SOCKS 池改用「能到非 CF 站」当验证口径，并成为非 CF 目标直连不通后的自动出口
+  const selSrc492 = fs.readFileSync('src/px/selector.ts', 'utf8');
+  const poolSrc492 = fs.readFileSync('src/px/socks-pool.ts', 'utf8'); // 池子本体（7.570 拆出去的那个文件）
+  const attSrc492 = fs.readFileSync('src/proxy/attacher.ts', 'utf8');
+  // 源表：只留实测存活率高的四家 + 四条老牌兜底；行数巨大的死池一条都不许留
+  eq('[492] SOCKS 源表 8 条', W.SOCKS_SOURCES.length, 8);
+  ok(
+    '[492] 含高存活新源',
+    ['hproxy-com', 'iplocate', 'KangProxy', 'proxy-scraper.de'].every((k) => W.SOCKS_SOURCES.some((u) => u.includes(k))),
+  );
+  ok(
+    '[492] 死池已剔除',
+    ['hookzof', 'MuRongPIG', 'roosterkid', 'vakhov', 'proxifly'].every((k) => !W.SOCKS_SOURCES.some((u) => u.includes(k))),
+    '这几家的行数是负收益：存活率 1–2.5% 且占用子请求与解析 CPU',
+  );
+  // 验证口径：CONNECT 成功还不够，必须读到 HTTP 状态行
+  ok('[492] 验证靶子是非 CF 站点', poolSrc492.includes('host: "www.example.com", port: 80'));
+  ok('[492] 验证读状态行', poolSrc492.includes('readStatusLine') && poolSrc492.includes('HTTP\\/1\\.'));
+  const s492 = new W.SocksPool();
+  eq('[492] 空池 best 为 null', s492.best(), null);
+  const t492 = Date.now();
+  s492.rows.set('1.1.1.1:1080', { h: '1.1.1.1', port: 1080, src: 'x', at: t492, okAt: t492, rttMs: 600, fails: 0, nonCf: false });
+  s492.rows.set('2.2.2.2:1080', { h: '2.2.2.2', port: 1080, src: 'x', at: t492, okAt: t492, rttMs: 200, fails: 0, nonCf: true });
+  s492.rows.set('3.3.3.3:1080', { h: '3.3.3.3', port: 1080, src: 'x', at: t492, okAt: t492, rttMs: 100, fails: 0, nonCf: true });
+  eq('[492] best 只挑能到非 CF 站的', s492.best().h, '3.3.3.3');
+  eq('[492] best 取握手最快的一条', s492.best().rttMs, 100);
+  eq('[492] snap 单独统计 nonCf', s492.snap().nonCf, 2);
+  s492.rows.get('3.3.3.3:1080').fails = 3;
+  eq('[492] 失败够多的不进 best', s492.best().h, '2.2.2.2');
+  s492.rows.get('2.2.2.2:1080').okAt = t492 - 7 * 3600e3;
+  eq('[492] 验证结论过期不进 best', s492.best(), null);
+  // 数据面接线：非 CF 目标「直连空关闭 → SOCKS5」，且不再去撞结构上必败的 CF 中继
+  // 7.569：通用出口不再按 conn.cf 分叉 —— CF 托管站点「直连空关闭 + 中继回空」时也需要第三条路
+  ok('[492] 直连空关闭转 SOCKS（不分目标）', attSrc492.includes('if (await this.trySocks(o)) return;'));
+  ok(
+    '[492] 中继换不动也给通用出口一次机会',
+    /no alt relay[\s\S]{0,400}?if \(await this\.trySocks\(o\)\) return;/.test(attSrc492),
+  );
+  ok('[492] 一条连接只试一次 SOCKS', attSrc492.includes('if (conn.socksTried) return false;'));
+  ok(
+    '[492] 生产路径按需抓取 SOCKS 列表',
+    attSrc492.includes('SOCKS.ensure(env, budget)') && poolSrc492.includes('async ensure('),
+  );
+  ok('[492] 未验证条目也能上场（用户请求即验证）', attSrc492.includes('SOCKS.candidate()'));
+  ok(
+    '[492] 预热只挂 waitUntil、不挡用户请求',
+    attSrc492.includes('conn.ctx.waitUntil(SOCKS.ensure(env, budget))'),
+  );
+  ok(
+    '[492] 数据面成功即记成可用条目',
+    attSrc492.includes('SOCKS.markOk(key, Date.now() - t0)') &&
+      poolSrc492.includes('markOk(key: string, rttMs: number)') &&
+      poolSrc492.includes('candidate(): SocksRow | null'),
+  );
+  ok(
+    '[492] ensure 有冷却与常量',
+    poolSrc492.includes('export const SOCKS_REFILL_MS') &&
+      poolSrc492.includes('private ensureAt = 0;') &&
+      poolSrc492.includes('async ensure('),
+  );
+  // [493] 7.570：池子跨 isolate 共享 —— 地址走 KV（`s5:pool`），统计仍只在内存
+  const pool493 = fs.readFileSync('src/px/socks-pool.ts', 'utf8');
+  ok('[493] SOCKS 池已独立成文件', !selSrc492.includes('class SocksPool') && pool493.includes('export class SocksPool'));
+  ok('[493] selector 仍导出 SOCKS', selSrc492.includes('export * from "./socks-pool"'));
+  const panelSrc493 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+  ok("[493] 面板抓取也写共享清单", panelSrc493.includes("SOCKS.persist("), "只 refill 不写回 = 白抓一轮");
+  ok("[493] 写回只有一条路径", (pool493.match(/kvPut\(env\.STATS, SOCKS_KV_KEY/g) || []).length === 1, "两处各写一份必然漂移");
+  ok(
+    '[493] 共享清单只有地址端口',
+    pool493.includes('export const SOCKS_KV_KEY = "s5:pool"') &&
+      pool493.includes('map((r): [string, number] => [r.h, r.port])') &&
+      !/kvPut[\s\S]{0,200}(rttMs|nonCf|fails)/.test(pool493),
+  );
+  ok('[493] 冷 isolate 先读共享清单', /kvGet<\{ rows\?: Array<\[string, number\]> \}>\(env, SOCKS_KV_KEY\)/.test(pool493));
+  ok('[493] 抓完写回并登记失败', pool493.includes('cnt("s5KvFail")') && pool493.includes('cnt("s5KvHit"'));
+  ok(
+    '[493] cron 每轮播种 SOCKS',
+    fs.readFileSync('src/routes/cron.ts', 'utf8').includes('await this.socksSeed();') &&
+      fs.readFileSync('src/routes/cron.ts', 'utf8').includes('SOCKS.ensure(this.env, this.gate)'),
+  );
+  ok('[492] 非 CF 不再撞中继', /if \(conn\.cf \|\| manualIp\) \{[\s\S]{0,400}?\} else \{\s*cnt\("noRelayNonCf"\);/.test(attSrc492));
+  ok('[492] 手动 proxyip 不受非 CF 判死影响', attSrc492.includes('const manualIp = env.proxyip !== "auto";'));
+  // 中继回空 → 补一次直连（只补一次，且点名出口不许偷换）
+  ok('[492] 中继回空补一次直连', attSrc492.includes('if (!conn.directAfterRelay && !o.pinOnly)'));
+  ok('[492] 补直连的看门狗走补救窗口', attSrc492.includes('conn.via === "direct") return conn.directAfterRelay'));
+  ok('[492] 点名出口不偷换直连', attSrc492.includes('if (o.pinOnly) return false;'));
+  // 面板要把「能到非 CF 站」的条数说清楚，否则「验过」还会被当成「能用」
+  ok('[492] 面板汇总 nonCf', fs.readFileSync('src/routes/region-panel.ts', 'utf8').includes('当前能到非 CF 站的共'));
 }
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

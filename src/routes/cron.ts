@@ -18,7 +18,7 @@ import { runTfb } from "../route/tfb";
 import { TFB } from "../facts/tfbbook";
 import { DNS } from "../facts/dnsfacts";
 import { probeFam } from "../proxy/dial";
-import { SEL } from "../px/selector";
+import { SEL, SOCKS } from "../px/selector";
 import { flushSnap, kvSet, PEND, qualSnapWrite, restorePick, restoreUsage, usageSnapGet, usageSnapWrite } from "../store/index";
 import { loadUsers } from "../proxy/protocol";
 import { vtLoad } from "../store/verdictsync";
@@ -102,6 +102,7 @@ export class CronRound {
       await this.scanPool();
       await this.familyFacts();
       await this.hotList();
+      await this.socksSeed();
       await this.qualSnapshot();
       await this.siteFacts();
     } catch (e) {
@@ -137,6 +138,23 @@ export class CronRound {
       else if (!famRound.learned) logErr(`fam round tried ${famRound.tried} learned 0`);
     } catch (e) {
       logErr(`fam probe: ${errMsg(e)}`);
+    }
+  }
+
+  /**
+   * 功能：给公共 SOCKS5 池播种 —— 抓一次列表写进 KV 共享清单（`s5:pool`）。
+   *
+   * 为什么必须由 cron 做：池子按 isolate 存内存，而每个 WS 连接几乎都落在自己的 isolate 上，
+   * 「等某条失败连接顺手预热」实测永远等不到（7.570 前线上 `socks5` 日志一行都没有）。
+   * cron 每 30 分钟最多 8 个子请求，抓到的地址写回 KV 后，任何 isolate 一次读就有货。
+   * @returns 无
+   */
+  private async socksSeed(): Promise<void> {
+    try {
+      cnt("s5Seed", await SOCKS.ensure(this.env, this.gate));
+    } catch (e) {
+      // 播种失败不影响本轮其它动作：下一轮还会再试，冷却也由 `ensure` 自己压住
+      logErr(`socks seed: ${errMsg(e)}`);
     }
   }
 
