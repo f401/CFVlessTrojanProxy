@@ -88,6 +88,7 @@ tsc → check-arch → doc-audit → bundle → mk_test → test_v3 / smoke / te
 ```
 
 - `obf/pre.js` and `obf/obf_mid.js` are **two stages**. Running only `obf_mid.js` deploys a bundle whose version number never changed — this has bitten us before.
+- **Do not re-enable `stringArrayRotate` / `stringArrayShuffle`.** Their bootstrap (`while(!![]){ … c.push(c.shift()) }`) runs at module evaluation and eats startup CPU on a 1.5 MB bundle ⇒ every request dies with `1101`, uncatchable by `try/catch`. Keep them `false` in `obf/obf_mid.js`; `check-obf` still passes. See `docs/LIMITS.md` §R for the bisection and for the second trap (a corrupt script record answers `1101` to even a one-line module — only delete-and-recreate fixes it).
 - Deploy only when the user asks, when the change touches runtime limits, or on a version bump. Default to local gates only.
 - After deploying, check `/health` for `version` and `关键字残留: 无`.
 

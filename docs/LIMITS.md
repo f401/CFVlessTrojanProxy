@@ -612,3 +612,50 @@ Q6 上游腿结论一致：**断流没有固定大小门槛，是「上游腿寿
 （1.3 秒就 `1011 fw err`），量大文件请用独立主机（OVH/Hetzner 这类静态文件）而不是 CF 自家测速域。
 
 
+
+## R. 混淆器的「轮转引导」会把 2 MB 包打成 1101；脚本级损坏的唯一出路是删建（12-13 事故复盘）
+
+**现象**：线上整站 500，页面是 Cloudflare 的 `Error 1101 Worker threw exception`，任何路径（包括
+`/nonexistent-xyz`）、包括面板与订阅，全部一样。
+
+**不是业务代码**。二分结果（每条都是独立脚本 + 独立路由，20 秒后再探）：
+
+| 探针内容 | 结果 |
+|---|---|
+| 静态 `import` 一个 2 MB 哑模块并读属性 | 200 |
+| 1.5 MB、两万个小函数 | 200 |
+| `import "./混淆产物.js"` **只做副作用、不碰导出** | **1101** |
+| 同一套混淆配置、源只有一行字符串（产物几 KB） | 200 |
+
+⇒ 挂在混淆产物**模块求值阶段**，体积越大越明显。真正的元凶是 javascript-obfuscator 的
+`stringArrayRotate` / `stringArrayShuffle` 生成的「自校验轮转引导」：
+
+```js
+(function (a, b) { const c = a(); while (!![]) { try { /* 累加校验和 ≈ b 就 break，否则 c.push(c.shift()) */ }
+                                            catch (e) { c.push(c.shift()) } } })(解码表, 票数)
+```
+
+它在模块顶层跑，本包三万余次 `a_0x()` 访问、1.5 MB 规模下在 workerd 里跑不完，启动 CPU 被吃光。
+**它不在 JS 异常路径上**：`try { await import(...) } catch {}` 一层都抓不到，所以只能靠「极小包对比」定位。
+
+**处置**：`obf/obf_mid.js` 把这两个开关改成 `false`（字符串数组仍 base64 编码、下标不偏移、不洗牌）。
+`check-obf` 仍然过（`a_0x=37784 ≥ 100`、明文 `class Meter` 无、严格关键字无），产物 1,566,150 B。
+
+**第二层坑：脚本记录本身也会坏**，与产物无关。同一份 1.5 MB 产物：
+- 装进新脚本 `probe-p2`（18 个绑定）→ `/`、`/<uuid>/debug` 全 200，正常出 JSON；
+- 装进老脚本 `proxyx` → **连一行 `export default { fetch() { return new Response("OK") } }` 都 1101**。
+
+`proxyx` 换绑定、换内容、去掉 `METER`、换主机（apex / mail 两侧）都是 1101，而同主机上新脚本 200 ⇒
+坏的是这个脚本的版本/DO 迁移记录。任何脚本只要 `script_name` 指向它（跨脚本 DO 绑定）也一起 1101；
+但用 `namespace_id` 直接绑它那块存储反而能起来 —— 说明坏的是「脚本级 Class 导出/迁移状态」这一层。
+
+**唯一出路是删脚本重建**（与 AGENTS §5 记的 `10074/10061/10064` 互锁一致）：
+`DELETE /scripts/{name}?force=true` 会连 sqlite DO 命名空间一起删；重建时必须
+`migrations: { new_tag, new_sqlite_classes: ["Meter"] }` 且**不写 `namespace_id`**，
+然后重新 `PUT /accounts/{acc}/workers/domains` 绑自定义域、`PUT /scripts/{name}/schedules`
+（body 必须是**顶层数组**）写 cron。12-13 按此清掉 26 个本项目脚本后，`/health` 立刻回到 200（7.567），
+面板 17 494 B、Clash 23 137 B、sing-box 13 184 B 全部正常。
+
+**代价与教训**：DO 里的 users/用量随命名空间一起没了（登录仍靠 `uuid`/`pwd`/`kek` 三个 env）。
+所以「部署后 1101」要分两步判：先怀疑产物（用极小模块 + 极小混淆包对照），
+再用**新脚本装同一份产物**判脚本记录 —— 后者一旦坏，改代码和改混淆参数都不会好。

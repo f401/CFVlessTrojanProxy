@@ -20,8 +20,14 @@ const options = {
   stringArray: true,
   stringArrayThreshold: 1,               // 100% 字符串进数组：0.7 会让 30% 的字面量随机留在明文里
   stringArrayEncoding: ["base64"],
-  stringArrayRotate: true,
-  stringArrayShuffle: true,
+  // 12-13 线上事故（1101 Worker threw exception）：这两个开关会生成「自校验轮转引导」——
+  //   (function(a,b){const c=a();while(!![]){try{ ... if (校验和===b) break; else c.push(c.shift()) } catch(e){ c.push(c.shift()) }} })(解码表, 票数)
+  // 它在**模块求值阶段**运行：包越大（本包 1.3–2.0 MB、三万余次 a_0x 访问）这个循环在
+  // workerd 里跑不完，启动 CPU 被吃光，运行时直接判 1101（不是 JS 异常 ⇒ 任何 try/catch 都抓不到，
+  // 只有「只 import 不调用」的探针也照样 1101）。实测：同配置只关这两项 → 200。
+  // 关掉后字符串数组仍然 base64 编码、下标不偏移、不洗牌，check-obf 的 a_0x 计数仍远大于 100。
+  stringArrayRotate: false,
+  stringArrayShuffle: false,
   stringArrayWrappersCount: 2,
   stringArrayWrappersType: "variable",
   stringArrayWrappersChainedCalls: true,
