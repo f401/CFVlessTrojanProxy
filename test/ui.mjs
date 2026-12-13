@@ -16,8 +16,6 @@ function check(label, condition) {
 // 文档 IP 不触发外部国家码查询；45 个节点稳定覆盖两页和两种国家。
 const userId = 'fixture-user';
 const keys = Array.from({ length: 45 }, (_, i) => `203.0.113.${i + 1}:443`);
-// 字典序分页中 .9 位于第二页，不能把 .45 误当作末页节点。
-const offPageKey = keys[8];
 W.NODE_MEMORY.alive.clear();
 W.POOL_MEMORY.rows = keys.map(key => ({ h: key.split(':')[0], p: 443 }));
 W.SEED_STORE.document = { v: 7, ts: 1, poolGen: 1, poolN: 45, builtAt: 1, byColo: {
@@ -26,6 +24,13 @@ W.SEED_STORE.document = { v: 7, ts: 1, poolGen: 1, poolN: 45, builtAt: 1, byColo
 } };
 W.REGION_CACHE.rows = null;
 W.REGION_CACHE.json = null;
+W.REGION_CACHE.order = null;
+// 名次表的签名带「存活数」：先让存活表落地，否则第一页请求会重建名次表，页码边界跟着动。
+await W.aliveList({});
+// 名次顺序由等级/存活/国家码决定，不按 IP 字典序（7.574 起 GET 只取切片，排序假设不能写死）。
+// 这里直接问第二页首行要一个「当前页之外」的键：契约测的是跨页保留，而不是某条排序规则。
+const page2Rows = (await W.buildPanelPage(undefined, 40, 5)).rows;
+const offPageKey = page2Rows[0].key;
 const me = { id: userId, pwd: 'fixture-only', enabled: true, managed: true,
   regions: ['US', 'JP', 'ZZ'], regionTopN: 3, targetHost: '', pinnedNodes: [keys[0], offPageKey] };
 const auth = { ok: true, list: [me], uuids: new Set([userId]), pwds: new Set() };
@@ -73,7 +78,8 @@ W.ISOLATE.colo = 'FIXTURE';
 W.CONN_OBS.note('FIXTURE', keys[0], 'fixture.test', 200, 123, W.IpFamily.IPv4, Date.now());
 const siteData = await (await W.regions(context('?format=json&site=fixture.test'))).json();
 check('site projection includes measured RTT', siteData.nodes.find(row => row.key === keys[0]).rtt === 123);
-check('site projection leaves shared base row unchanged', W.REGION_CACHE.rows.rows.find(row => row.key === keys[0]).rtt === null);
+// 7.572 起 GET 只材料化本页，不再把全表写回 `REGION_CACHE.rows`；这里直接问建表层要基础行
+check('site projection leaves shared base row unchanged', W.buildPanelRows().find(row => row.key === keys[0]).rtt === null);
 me.targetHost = 'fixture.test';
 const defaultSite = await (await W.regions(context('?data=1'))).json();
 check('saved site drives RTT as well as the form', defaultSite.cfg.targetHost === me.targetHost &&

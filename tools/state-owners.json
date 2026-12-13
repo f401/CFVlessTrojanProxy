@@ -303,12 +303,24 @@
     "legacyField": "regionRowsCache",
     "owner": "REGION_CACHE",
     "member": "rows",
-    "module": "src/route/read-models.ts"
+    "module": "src/route/panel-rows.ts"
   },
   {
     "legacyField": "regionJsonCache",
     "owner": "REGION_CACHE",
     "member": "json",
-    "module": "src/route/read-models.ts"
+    "module": "src/route/panel-rows.ts"
+  },
+  {
+    "legacyField": "panelOrderCache",
+    "owner": "REGION_CACHE",
+    "member": "order",
+    "module": "src/route/panel-rows.ts"
+  },
+  {
+    "legacyField": "regionPageCache",
+    "owner": "REGION_CACHE",
+    "member": "page",
+    "module": "src/route/panel-rows.ts"
   }
 ]

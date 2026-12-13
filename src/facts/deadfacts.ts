@@ -113,6 +113,16 @@ export class DeadFacts extends FactTable<DeadRow, DeadWire> {
   }
 
   /**
+   * 功能：按 IP 取判死整行（展示要连续失败次数与判定时间）。
+   * @param ip 中继 IP
+   * @param now 当前时间
+   * @returns 判死行；没结论或已过期返回 null
+   */
+  rowOf(ip: string, now = Date.now()): DeadRow | null {
+    return this.get(ip, now);
+  }
+
+  /**
    * 功能：这条中继现在是否不可用（连续失败 ≥ 2 且未过复活期）。
    * @param {string} ip 中继 IP
    * @param {number} now 当前时间
@@ -138,4 +148,3 @@ export class DeadFacts extends FactTable<DeadRow, DeadWire> {
 
 /** 进程内唯一的「连不上」事实表 */
 export const DEAD = new DeadFacts();
-

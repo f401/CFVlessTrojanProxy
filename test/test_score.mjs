@@ -4272,9 +4272,9 @@ const dialSrc515 = fs.readFileSync("src/proxy/dialer.ts", "utf8");
 ok("零事实时不把中继当默认（7.515 回退）", dialSrc515.includes("blindCf") === false, "7.514 实测：把快速 403 换成 8–10 秒超时，成功率反而下降");
 // [454] 面板数据契约：?data=1 分段返回紧凑数组（一次 1600 行会被 1102 杀掉）
 const rpSrc454 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
-const rmSrc454 = fs.readFileSync("src/route/read-models.ts", "utf8");
+const rmSrc454 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
 ok("面板有 ?data=1 分支", rpSrc454.includes('searchParams.get("data") === "1"'), "客户端渲染必须有数据端点");
-ok("数据端点分段返回", rpSrc454.includes("rows.slice(from, from + n)"), "必须切片，不能一次给全量");
+ok("数据端点分段返回", rpSrc454.includes("buildPanelPage(this.c.env, want, n)"), "必须只材料化本段，不能一次给全量");
 await regionPages({ W, ok, eq });
 ok("紧凑行按数组返回", rpSrc454.includes("r.egFamily || 0") && rpSrc454.includes("r.deadCount || 0"), "行用数组省键名");
 ok("未测与已测分开", rmSrc454.includes("levelKnown: !!(q?.level || detLevel)"), "未测不许写成 normal");
@@ -5036,7 +5036,7 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
 /* [488] 第 43 轮：tfb 连通观测按 host:port 写（面板/订阅读同形）；缓存注释口径；首帧僵尸字段退场 */
 {
   const tfb488 = fs.readFileSync("src/route/tfb.ts", "utf8");
-  const rm488 = fs.readFileSync("src/route/read-models.ts", "utf8");
+  const rm488 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
   const sub488 = fs.readFileSync("src/views/sub-common.ts", "utf8");
   const proto488 = fs.readFileSync("src/proxy/protocol.ts", "utf8");
   const sess488 = fs.readFileSync("src/proxy/session.ts", "utf8");
@@ -5296,5 +5296,110 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   // 面板要把「能到非 CF 站」的条数说清楚，否则「验过」还会被当成「能用」
   ok('[492] 面板汇总 nonCf', fs.readFileSync('src/routes/region-panel.ts', 'utf8').includes('当前能到非 CF 站的共'));
 }
-console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
+// ---------------------------------------------------------------------------
+// [496] 7.571 —— /regions 的 1102 优化：页面缓存、行缓存寿命、冷路径剖面、回填不进首屏
+//
+// 1102 是 Worker 超资源上限：线上 8 并发第一轮 2/8 拿到 503（body 是
+// 'Worker exceeded resource limits'），第二轮起全 200 —— 冷的那个 isolate 只有一次机会。
+// 所以这里锁四件事：同一个人重复访问不重算、不同页/不同配置不会串、回填不占首屏、
+// 探测完能看到新结论。
+{
+  const rmSrc496 = fs.readFileSync('src/route/panel-rows.ts', 'utf8');
+  const rpSrc496 = fs.readFileSync('src/routes/region-panel.ts', 'utf8');
+  const cache496 = new W.RegionPageCache();
+  eq('[496] 空缓存不命中页面', cache496.freshPage('k', 1000), null);
+  cache496.savePage('k', 1000, '<html>');
+  eq('[496] 寿命内命中页面', cache496.freshPage('k', 20000), '<html>');
+  eq('[496] 键不同不串页', cache496.freshPage('other', 20000), null);
+  eq('[496] 过期后不命中', cache496.freshPage('k', 31001), null);
+  ok('[496] 行缓存寿命 90 秒', rmSrc496.includes('now - this.rows.t < 90000'), '冷隔离建 1600 行只需 2.33ms，但每个请求都建没必要');
+  ok('[496] 每行只查一次出口族',
+    rmSrc496.includes('const egFam = EG.famOf(ip, now);') && rmSrc496.includes('egFamily: egFam'),
+    'probed 与 egFamily 问的是同一条事实，查两遍等于把查表量翻倍');
+  ok('[496] 有冷路径剖面端点',
+    rpSrc496.includes('searchParams.get("prof") === "1"') && rpSrc496.includes('marks.buildMs'),
+    '线上只看总耗时分不清是建表、补码还是渲染');
+  ok('[496] 国家码回填不进首屏', rpSrc496.includes('waitUntil(ensureIsoCountries(this.c.budget))'),
+    '一次 ip-api 往返 4.6s，只影响「未知地区」一列');
+  ok('[496] 页面缓存键含配置摘要',
+    rpSrc496.includes('cfg.pinned.join(",")') && rpSrc496.includes('REGION_CACHE.savePage(pkey, nowPage, text)'),
+    '配置一改键就变，不需要另写失效逻辑');
+  ok('[496] 探测后页面缓存先失效', rpSrc496.includes('REGION_CACHE.page = null;'),
+    '否则点完探测 303 回来还是旧结论（≤30s）');
+}
+
+
+// 第 497 组：/regions 抗 1102 的后半段 —— 名次表跨 isolate 共享、请求只材料化本页（7.572）
+{
+  const prSrc497 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
+  const rpSrc497 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+  const crSrc497 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  const cwSrc497 = fs.readFileSync("src/core/counter.ts", "utf8");
+  eq("[497] 名次表 KV 键", W.PANEL_ORDER_KEY, "panel:order");
+  eq("[497] 名次表 KV 寿命 40 分钟", W.PANEL_ORDER_TTL_S, 2400);
+  eq("[497] 名次表内存寿命 10 分钟", W.PANEL_ORDER_MS, 600000);
+  ok("[497] 名次表只存四列", prSrc497.includes("interface PanelRank {") &&
+    prSrc497.includes("alive: number;") && prSrc497.includes("rank: number;"),
+    "多存一列展示字段就等于把 1600 行的材料化搬到 cron 里");
+  ok("[497] 共享清单写回 KV", prSrc497.includes("kvSet(env, PANEL_ORDER_KEY") &&
+    prSrc497.includes("expirationTtl: PANEL_ORDER_TTL_S"), "别的 isolate 要读得到，只能靠 KV");
+  ok("[497] 冷 isolate 先读共享清单", prSrc497.includes("kvGet<{ at?: number; list?: PanelRank[] }>(env, PANEL_ORDER_KEY)"),
+    "现算 1600 行名次就是冷启动 1102 的那一步");
+  ok("[497] 名次表带签名", prSrc497.includes("function orderSig(): string {") &&
+    prSrc497.includes("this.order.sig === sig"), "池子一换名次必须重算，否则页面少掉新节点");
+  ok("[497] cron 每轮预建名次表", crSrc497.includes("await this.panelSeed();") &&
+    crSrc497.includes("await refreshPanelOrder(this.env);"), "请求侧不该现算");
+  ok("[497] 池子空时不写空名次表", crSrc497.includes("if (!POOL_MEMORY.rows.length) return;"),
+    "写空表比旧表更糟：页面会突然只剩存活节点");
+  ok("[497] 三段计数已登记", ["panelOrderKv", "panelOrderBuild", "panelOrderCron"]
+    .every((n) => cwSrc497.includes('"' + n + '"')), "没登记就是静默丢数");
+  ok("[497] 请求侧不再建全表", !rpSrc497.includes("buildPanelRows()") &&
+    rpSrc497.includes("buildPanelPage(this.c.env, (page - 1) * size, size)"),
+    "建 1600 行只用 40 行，正是 1102 的形态");
+  ok("[497] 分段视图夹紧偏移", rpSrc497.includes("const from = Math.min(pg.total, want);"),
+    "越界要报总数与空页，客户端靠它判断到底");
+  // 行为面：材料化只给本页，总数仍是全表
+  const saved497 = { rows: W.POOL_MEMORY.rows, seed: W.SEED_STORE.document, alive: new Map(W.NODE_MEMORY.alive), order: W.REGION_CACHE.order };
+  const keys497 = Array.from({ length: 305 }, (_, i) => `203.0.113.9:${2000 + i}`);
+  W.NODE_MEMORY.alive.clear();
+  W.SEED_STORE.document = { v: 7, byColo: { US: { nodes: keys497.map((k, i) => ({ k, h: "203.0.113.9", p: 2000 + i, cc: "US" })) } } };
+  W.POOL_MEMORY.rows = keys497.map((_, i) => ({ h: "203.0.113.9", p: 2000 + i }));
+  W.REGION_CACHE.order = null;
+  W.REGION_CACHE.rows = null;
+  const pg497 = await W.buildPanelPage({}, 300, 40);
+  eq("[497] 全表总数", pg497.total, 305);
+  eq("[497] 只材料化本页", pg497.rows.length, 5);
+  eq("[497] 本页首行是国家码行", pg497.rows[0] && pg497.rows[0].key.startsWith("203.0.113.9:"), true);
+  // 签名不符要重建：直接把内存里的签名改掉，再问一次
+  W.REGION_CACHE.order = { t: Date.now(), sig: "stale", list: [{ k: "x:1", p: 1, alive: 1, rank: 0, c: "US" }] };
+  eq("[497] 签名不符不命中", W.REGION_CACHE.freshOrder(Date.now(), "fresh"), null);
+  eq("[497] 寿命内且签名相符才命中", (W.REGION_CACHE.freshOrder(Date.now(), "stale") || []).length, 1);
+  W.POOL_MEMORY.rows = saved497.rows;
+  W.SEED_STORE.document = saved497.seed;
+  W.NODE_MEMORY.alive.clear();
+  for (const [k, v] of saved497.alive) W.NODE_MEMORY.alive.set(k, v);
+  W.REGION_CACHE.order = saved497.order;
+  W.REGION_CACHE.rows = null;
+}
+
+// 第 498 组：读路径只靠「名次行 + 逐键事实」，不碰池子/存活表/种子表（7.573 起，7.574 彻底）
+{
+  const prSrc498 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
+  const rpSrc498 = fs.readFileSync("src/routes/region-panel.ts", "utf8");
+  ok("[498] 展示行从名次行出发", prSrc498.includes("export function rowFromRank(rank: PanelRank, now: number): RegionNodeRow {"),
+    "名次行已带 p/alive/rank/c 四列，其余全是按键查表");
+  ok("[498] 分页不再建全表索引", !/buildPanelPage[\s\S]{0,400}panelInputs\(now\)/.test(prSrc498),
+    "名次表命中 KV 时也不该碰全表");
+  ok("[498] 分页不扫池子", !/buildPanelPage[\s\S]{0,500}POOL_MEMORY\.rows/.test(prSrc498),
+    "为渲染几行读整池就是线上 503 的来源");
+  ok("[498] 判死行按键直取", prSrc498.includes("DEAD.rowOf(ip, now)") &&
+    fs.readFileSync("src/facts/deadfacts.ts", "utf8").includes("rowOf(ip: string, now = Date.now()): DeadRow | null {"),
+    "展示要 deadCount/deadAt，不能整表 snap");
+  ok("[498] 读路径不预载名单与整池", rpSrc498.includes("let order = await panelOrder(this.c.env);") &&
+    rpSrc498.includes("if (!order.length && this.c.env) {"),
+    "只有名次表为空时才回退载一次");
+  ok("[498] prof 冷路径要显式 cold=1", rpSrc498.includes('searchParams.get("cold") === "1"') &&
+    rpSrc498.indexOf('searchParams.get("cold") === "1"') < rpSrc498.indexOf("REGION_CACHE.order = null;"),
+    "点两下 prof 不该自己制造 1102");
+}console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

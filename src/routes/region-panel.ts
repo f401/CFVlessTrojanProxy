@@ -5,7 +5,7 @@
  */
 import { RELAY_FAMILY } from "../px/relay-family";
 import { EG } from "../facts/egfacts";
-import { REGION_CACHE, buildPanelRows, decoratePanelRows } from "../route/read-models";
+import { REGION_CACHE, buildPanelPage, decoratePanelRows, panelOrder } from "../route/read-models";
 import { POOL_MEMORY } from "../px/pool-memory";
 import { ISOLATE } from "../core/state";
 import { SEED_STORE } from "../px/seed";
@@ -123,12 +123,63 @@ export class RegionsView {
     return new Response(text, { headers: { "content-type": "application/json;charset=utf-8" } });
   }
 
-  /** 功能：渲染自助面板 HTML；@param rows 展示行；@param cfg 本次配置快照；@returns HTML 响应 */
-  private htmlView(rows: RegionNodeRow[], cfg: RegionConfig, page: number, pages: number, total: number): Response {
+  /**
+   * 功能：渲染自助面板 HTML 文本（不含响应头，便于整体进缓存）。
+   * @param rows 本页展示行
+   * @param cfg 本次配置快照
+   * @param page 当前页（1 起）
+   * @param pages 总页数
+   * @param total 截断前的总行数
+   * @returns HTML 文本
+   */
+  private pageText(rows: RegionNodeRow[], cfg: RegionConfig, page: number, pages: number, total: number): string {
     // 页面表单和行投影使用同一站点，避免漏传查询参数时只回显站点却不显示已有延迟。
-    return html(renderRegionsPage({ rows: decoratePanelRows(rows, cfg.targetHost), target: cfg.targetHost,
+    return renderRegionsPage({ rows: decoratePanelRows(rows, cfg.targetHost), target: cfg.targetHost,
       page, pages, total, userId: this.c.id, pageKey: this.c.pageKey || "", regions: cfg.regions,
-      pinnedNodes: cfg.pinned, topN: cfg.topN }));
+      pinnedNodes: cfg.pinned, topN: cfg.topN });
+  }
+
+  /**
+   * 功能：`?prof=1` —— 把 GET 的每一步单独计时，回答「1102 到底是哪一步吃满 CPU」。
+   *
+   * 为什么需要它：免费版只有几十毫秒 CPU，`/regions` 的冷路径要建 1600 行表再渲染 90 KB
+   * 页面；只看总耗时分不清是建表、补国家码（网络）还是渲染（字符串）。这个端点把四步
+   * 分别打点，并且**刻意清掉行缓存**，测的就是冷 isolate 的真实成本。
+   * @returns 分步耗时 JSON
+   */
+  private async profile(): Promise<Response> {
+    const clock = () => performance.now();
+    const marks: Record<string, number> = {};
+    let t0 = clock();
+    if (this.c.env) await aliveList(this.c.env);
+    marks.aliveMs = Math.round(clock() - t0);
+    t0 = clock();
+    if (this.c.env) await ensurePool(this.c.env);
+    marks.poolMs = Math.round(clock() - t0);
+    t0 = clock();
+    // `&cold=1` 才清内存缓存：默认测的是「线上真实形态」（重复访问命中缓存），
+    // 清了测的永远是第一次 —— 而 7.572 的复测发现「点两下 prof 反而全 503」就是这个原因
+    if (this.c.url.searchParams.get("cold") === "1") {
+      REGION_CACHE.rows = null;
+      REGION_CACHE.order = null;
+    }
+    const order = await panelOrder(this.c.env);
+    marks.orderMs = Math.round(clock() - t0);
+    marks.orderRows = order.length;
+    t0 = clock();
+    const rows = (await buildPanelPage(this.c.env, 0, 40)).rows;
+    marks.buildMs = Math.round(clock() - t0);
+    const cfg = regionConfig(this.c.auth.list.find((x) => x.id === this.c.id), "");
+    t0 = clock();
+    // 单独量一次「补站点相关列」的成本；下面 pageText 内部还会再补一次（renderMs 因此含它）
+    const slice = decoratePanelRows(rows, cfg.targetHost);
+    marks.decoratedRows = slice.length;
+    marks.decorateMs = Math.round(clock() - t0);
+    t0 = clock();
+    const text = this.pageText(rows.slice(0, 40), cfg, 1, Math.max(1, Math.ceil(rows.length / 40)), rows.length);
+    marks.renderMs = Math.round(clock() - t0);
+    return Response.json({ ok: true, rows: rows.length, alive: NODE_MEMORY.alive.size,
+      pool: POOL_MEMORY.rows.length, htmlBytes: text.length, marks });
   }
 
   /**
@@ -143,16 +194,19 @@ export class RegionsView {
    * - `level` 只有 `probed` 为真时才有意义，`0` 表示未测（页面必须显示「未测」）；
    * - `reach` 1=可用 / -1=不通 / 0=未测；`blk` >1 表示封锁代价倍数。
    *
-   * @param rows 全量展示行（已按可用度排好序）
    * @param cfg 本次配置快照（含用于显示延迟的目标站）
-   * @returns 紧凑 JSON 段
+   * @returns 紧凑 JSON 段（total 是全表行数，rows 只含本次这一段）
    */
-  private dataView(rows: RegionNodeRow[], cfg: RegionConfig): Response {
+  private async dataView(cfg: RegionConfig): Promise<Response> {
     const q = this.c.url.searchParams;
-    const from = Math.min(rows.length, Math.max(0, Math.trunc(Number(q.get("from"))) || 0));
+    const want = Math.max(0, Math.trunc(Number(q.get("from"))) || 0);
     const n = Math.min(300, Math.max(1, Math.trunc(Number(q.get("n"))) || 200));
-    // 先切页再补站点数据，不为本段以外的节点重复查表。末段 n 必须报告实际返回数。
-    const slice = decoratePanelRows(rows.slice(from, from + n), cfg.targetHost);
+    // 只材料化这一段：过去是先建 1600 行再 slice，客户端每滚一段目录都让服务端重算全表
+    const pg = await buildPanelPage(this.c.env, want, n);
+    // 偏移超过总数要报「总数、空页」，客户端靠这个判断已经到底了
+    const from = Math.min(pg.total, want);
+    // 再补站点数据，不为本段以外的节点重复查表。末段 n 必须报告实际返回数。
+    const slice = decoratePanelRows(pg.rows, cfg.targetHost);
     const body = slice.map((r) => [
       r.key,
       r.country,
@@ -170,7 +224,7 @@ export class RegionsView {
       r.vpn ? 1 : 0,
       r.alive ? 1 : 0,
     ]);
-    return Response.json({ total: rows.length, from, n: slice.length, cfg, rows: body });
+    return Response.json({ total: pg.total, from, n: slice.length, cfg, rows: body });
   }
 
   /** 功能：POST 手动探测，指定网站走 runTfb、逐节点走质量重探；@returns 结果文本或等待提示 */
@@ -367,6 +421,8 @@ export class RegionsView {
   private async post(): Promise<Response> {
     const f = await this.c.request.formData();
     // 探测类 POST 不改用户配置，也不依赖用户表可读性；单独分派
+    // 页面上刚渲染的探测结论马上就会过期：先失效页面缓存，否则 303 回来看到的是旧结论（≤30 s）
+    REGION_CACHE.page = null;
     const opRaw = String(f.get("op") || "");
     if (opRaw === "probe" || opRaw === "fam" || opRaw === "requality" || opRaw === "socks" || opRaw === "sitecheck" || opRaw.startsWith("nodecheck:")) return this.probe(f);
     const cur = this.c.auth;
@@ -384,21 +440,35 @@ export class RegionsView {
    * @returns 响应
    */
   async run(): Promise<Response> {
+    // ?prof=1 自己按顺序跑每一步并计时，不能被下面的懒载入抢先污染（否则 aliveMs/poolMs 恒 0）
+    if (this.c.url.searchParams.get("prof") === "1") return this.profile();
     // 有些只读探针只给 url/id、不带 request；缺 request 一律按 GET 处理
     if (this.c.request && this.c.request.method === "POST") {
       // 不在 POST 入口清整表缓存：重建 1600 行会累积触发 1102；四个站点相关列本就渲染时补算，节点列表/静态列靠 30 秒 TTL 自然过期。
       return this.post();
     }
-    // 冷 isolate 先载名单再渲染，否则面板恒空；aliveList 自带 30 分钟缓存，暖 isolate 几乎零成本
-    if (this.c.env && !NODE_MEMORY.alive.size && !(SEED_STORE.document.byColo && Object.keys(SEED_STORE.document.byColo).length)) {
-      await aliveList(this.c.env);
+    // 读路径**不预载**名单与整池：7.573 线上串行实测 `?data=1&n=5` 也 503，说明「为渲染几行去读整池」
+    // 本身就是超限来源。名次表（KV `panel:order`，cron 每 30 分钟预建）为空时才回退载一次，
+    // 那是「刚部署 / 池子刚换代」的兜底，不是常态。
+    // 名单（px:seed）只读一次 KV、几毫秒，且名次表的「来源完整性」依赖它；池子 35 块密文才是贵的
+    if (this.c.env && !SEED_STORE.readAt) await aliveList(this.c.env);
+    let order = await panelOrder(this.c.env);
+    if (!order.length && this.c.env) {
+      await ensurePool(this.c.env);
+      order = await panelOrder(this.c.env);
     }
-    if (this.c.env && !POOL_MEMORY.rows.length) await ensurePool(this.c.env); // 冷 isolate 池空则载入，否则「列全池」只剩 alive
     // JSON 只回原始行、不带补码出来的国家名：冷 isolate 上这张表要发一次 ip-api 子请求（实测 3 并发 42% 吃 503）
     const wantJson = this.c.url.searchParams.get("format") === "json";
-    if (!wantJson) await ensureIsoCountries(this.c.budget);
+    // 国家码回填不进首屏关键路径：线上冷 isolate 首次 GET 要 4.6 s，大头就是这次 ip-api 往返，
+    // 而它只影响「未知地区」这一列的显示。有 ctx 就放到响应之后，本轮请求先出页面。
+    if (!wantJson) {
+      if (this.c.ctx) this.c.ctx.waitUntil(ensureIsoCountries(this.c.budget));
+      else await ensureIsoCountries(this.c.budget);
+    }
     const target = (this.c.url.searchParams.get("site") || "").trim().slice(0, 253);
-    const rows = buildPanelRows(); // 建表与排序；站点相关列交给 decorate() 只补切片
+    // 名次表（内存 → KV 共享 → 现算）只回答「有多少行、顺序是什么」，不材料化 1600 行：
+    // 冷 isolate 上「现算」是唯一贵的一步，算完进 KV 后别的 isolate 只付一次网络等待，不吃 CPU
+    const totalRows = order.length;
     // 面板走这条：分段取回紧凑数组，客户端自己分组/筛选/渲染（一次给 1600 行实测被 1102 杀掉，见下）
     if (this.c.url.searchParams.get("geocc") === "1") {
       // 16 次子请求 + 一次全池 KV 提交：不是普通用户点一下面板该付的代价
@@ -424,15 +494,16 @@ export class RegionsView {
       const rawLimit = this.c.url.searchParams.get("limit");
       // 仅显式的 0 请求全量。空白、负数和非数字沿用默认页长，避免无意生成超大响应。
       const limit = rawLimit === "0" ? 0 : rawLimit && /^[1-9]\d*$/.test(rawLimit)
-        ? Math.min(rows.length || 1, Number(rawLimit)) : 200;
-      const jkey = target + "|" + limit + "|" + rows.length;
+        ? Math.min(totalRows || 1, Number(rawLimit)) : 200;
+      const jkey = target + "|" + limit + "|" + totalRows;
       const nowJson = Date.now();
       const hitJson = REGION_CACHE.freshJson(jkey, nowJson);
       // 序列化结果同样缓存 30 秒：行缓存省掉了重建，但 650 KB 的 stringify 与覆盖率统计每次都要重算
       if (hitJson !== null) {
         return new Response(hitJson, { headers: { "content-type": "application/json;charset=utf-8" } });
       }
-      const respJson = this.jsonView(decoratePanelRows(limit > 0 ? rows.slice(0, limit) : rows, target), target, rows.length);
+      const pg = await buildPanelPage(this.c.env, 0, limit);
+      const respJson = this.jsonView(decoratePanelRows(pg.rows, target), target, pg.total);
       const bodyJson = await respJson.text();
       REGION_CACHE.json = { t: nowJson, key: jkey, text: bodyJson };
       return new Response(bodyJson, { headers: respJson.headers });
@@ -441,10 +512,20 @@ export class RegionsView {
     // 全量要显式 `?limit=0` —— 响应里的 total/limitedTo/truncated 就是给调用方看的截断证据
     const me = this.c.auth.list.find((x) => x.id === this.c.id);
     const cfg = regionConfig(me, target);
-    if (data) return this.dataView(rows, cfg);
-    const size = 40, pages = Math.max(1, Math.ceil(rows.length / size));
+    if (data) return this.dataView(cfg);
+    const size = 40, pages = Math.max(1, Math.ceil(totalRows / size));
     const page = Math.min(pages, Math.max(1, Math.trunc(Number(this.c.url.searchParams.get("page"))) || 1));
-    return this.htmlView(rows.slice((page - 1) * size, page * size), cfg, page, pages, rows.length);
+    // 页面缓存键：用户 + 页 + 站点 + 配置摘要。配置一改键就变，不用另写失效逻辑。
+    const pkey = [this.c.id, page, cfg.targetHost, cfg.regions.join(","), cfg.pinned.join(","), cfg.topN,
+      this.c.pageKey || ""].join("|");
+    const nowPage = Date.now();
+    const hitPage = REGION_CACHE.freshPage(pkey, nowPage);
+    if (hitPage !== null) return html(hitPage);
+    // 一页只有 40 行：材料化 40 行而不是 1600 行，是这次抗 1102 的核心（40× 工作量差）
+    const pg = await buildPanelPage(this.c.env, (page - 1) * size, size);
+    const text = this.pageText(pg.rows, cfg, page, pages, pg.total);
+    REGION_CACHE.savePage(pkey, nowPage, text);
+    return html(text);
   }
 }
 

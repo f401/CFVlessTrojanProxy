@@ -64,7 +64,9 @@ export { USAGE_MEMORY, UsageMemory } from "./store/usage-memory";
 export { METER_CLIENT, MeterClientState } from "./store/meter-client";
 export { KV_WRITES, KvWriteState } from "./store/kv";
 export { FACT_SWITCHES, FactSwitches } from "./facts/factflags";
-export { REGION_CACHE, RegionPageCache, DebugTables } from "./route/read-models";
+export { REGION_CACHE, RegionPageCache, DebugTables, buildPanelRows, decoratePanelRows } from "./route/read-models";
+// 7.572 名次表与分页材料化：单测要能直接验「只材料化本页」与「签名不符就重建」
+export { PANEL_ORDER_KEY, PANEL_ORDER_MS, PANEL_ORDER_TTL_S, buildPanelPage, panelOrder, refreshPanelOrder } from "./route/panel-rows";
 export { EMPTY_CLOSE_BAD, NodeStatsTable, TEN_MB, ZERO_STAT } from "./nodes/stat";
 export { SC } from "./core/const";
 export { SEL, Selector } from "./px/selector";

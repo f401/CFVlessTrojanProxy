@@ -15,6 +15,9 @@ export const regionsSource = () => [
   'src/routes/region-panel.ts',
   // 数据装配在 route 层读模型里，源码锁要跟着看
   'src/route/read-models.ts',
+  // 7.572 把建表/名次/分页材料化搬成独立模块（原文件撞 560 行上限），
+  // 断言锁的是行为，不该逼实现写回同一个文件
+  'src/route/panel-rows.ts',
   'src/views/regions.ts',
 ].map(file => fs.readFileSync(file, 'utf8')).join('\n');
 

@@ -13,6 +13,7 @@ import { cronScan, flushPx } from "../px/pool";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { hotSave } from "../px/alive";
 import { DNS_BATCH, planRound } from "../route/budget";
+import { refreshPanelOrder } from "../route/read-models";
 import type { Plan } from "../route/budget";
 import { runTfb } from "../route/tfb";
 import { TFB } from "../facts/tfbbook";
@@ -103,6 +104,7 @@ export class CronRound {
       await this.familyFacts();
       await this.hotList();
       await this.socksSeed();
+      await this.panelSeed();
       await this.qualSnapshot();
       await this.siteFacts();
     } catch (e) {
@@ -112,6 +114,26 @@ export class CronRound {
     await this.seedBackfill();
     await this.usageBackfill();
     await this.flushSnapshot();
+  }
+
+  /**
+   * 功能：在 cron 里预建面板名次表，让冷 isolate 读到 KV 里的现成名次。
+   *
+   * 为什么要在 cron 做：`/regions` 的 1102 来自「冷 isolate 现算 1600 行名次」——
+   * 请求侧已经改成只材料化本页，但名次本身仍要算一次；把这唯一贵的一步挪到 cron，
+   * 用户请求就只剩读表和 40 行材料化。池子为空时**不刷新**：那会写出近乎空的名次表，
+   * 比旧表更糟（页面会突然只剩存活节点）。
+   * @returns 无
+   */
+  private async panelSeed(): Promise<void> {
+    if (!POOL_MEMORY.rows.length) return;
+    try {
+      const list = await refreshPanelOrder(this.env);
+      cnt("panelOrderCron", list.length);
+    } catch (e) {
+      // 名次表刷新失败不算故障：请求侧会自己补算，只是那一轮要多吃一次 CPU
+      logErr(`panel order: ${errMsg(e)}`);
+    }
   }
 
   /**

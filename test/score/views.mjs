@@ -901,13 +901,16 @@ export async function case282({ regionsSource, readView, fs, ok, eq, W }) {
   const regionsTpl378 = readView("src/views/html/regions.html") + readView("src/views/client/regions.js");
   const regionsSrc378 = fs.readFileSync("src/px/regions.ts", "utf8");
   // 结构：事实列（纯内存查表）已在 rows() 里读取五张表
-  ok("[378] rows 读出口族事实", tools378.includes("egFamily: EG.famOf(ip, now)"));
+  // 7.571 起每行只查一次出口族事实：probed 与 egFamily 共用同一个值，查两遍等于把 1600 行的查表量翻倍
+  ok("[378] rows 读出口族事实",
+    tools378.includes("const egFam = EG.famOf(ip, now);") && tools378.includes("egFamily: egFam"));
   ok("[378] rows 读成功率事实", tools378.includes("psOk: target ? PS.okOf(target, ip, now)"));
   ok("[378] rows 读判死事实", tools378.includes("dead: DEAD.isDead(ip, now)"));
   ok("[378] rows 读封锁事实", tools378.includes("blkPenalty: target ? BLK.penOf(target, ip, now)"));
   ok("[378] rows 读 DNS 事实", tools378.includes("const v6 = target ? DNS.v6Of(target, now)"));
   // 已探优先 + 未探测单独分组（用户口径）
-  ok("[378] 已探优先排序", tools378.includes("Number(b.probed) - Number(a.probed)"));
+  // 7.572 排序口径进了 `compareRanks`（名次表四列），锁「已探测优先」这一档
+  ok("[378] 已探优先排序", tools378.includes("return b.p - a.p || b.alive - a.alive"));
   ok("[378] 组级也按已探优先", tools378.includes("a[1].some((r) => r.probed) ? 1 : 0"));
   // 探测按钮：指定网站（runTfb）+ 逐节点质量重探（qualityOf），且都限流
   ok("[378] 指定网站探测复用 tfb", tools378.includes("runTfb({ env: this.c.env }, site, n, list"));
@@ -1006,6 +1009,7 @@ export async function case283({ W, eq, ok }) {
   };
   W.REGION_CACHE.rows = null;
 W.REGION_CACHE.json = null; // JSON 结果缓存与行缓存同寿命，一起清
+  W.REGION_CACHE.order = null; // 7.574 起 GET 不再预载名单：名次表为空才会回退载一次，这里要测的正是该回退
   const resp379 = await W.regions(ctx379);
   eq("[379] 冷 isolate 请求成功", resp379.status, 200);
   const body379 = await resp379.json();
@@ -1280,8 +1284,9 @@ export async function case299({ regionsSource, ok, eq, W }) {
     ok("[397] probe 路径惰性载入国家码表",
       tl397.includes("POST 可能落到没 GET 过的 isolate") &&
       tl397.includes("await aliveList(this.c.env)"));
-    // 惰性载入出现两处（GET run + POST probe）
-    eq("[397] aliveList 惰性载入两处", (tl397.split("await aliveList(this.c.env)").length - 1), 2);
+    // 惰性载入出现三处（GET run + POST probe + ?prof=1 的冷路径剖面；剖面在 run() 最前面返回，
+    // 走不到下面的懒载入，只能自己载一次）
+    eq("[397] aliveList 惰性载入三处", (tl397.split("await aliveList(this.c.env)").length - 1), 3);
     // 行为：countryOf 从 seed byColo 查到国家码（探测结果每行靠它标 [CC]）
     const seedBackup397 = W.SEED_STORE.document && W.SEED_STORE.document.byColo ? W.SEED_STORE.document.byColo : null;
     try {
@@ -1377,7 +1382,8 @@ export async function case302({ regionsSource, readView, ok, W, eq }) {
   ok("[400] probed 认质量徽章", rs.includes("probed: !!cov || !!q"));
   ok("[400] 表格行带 data-probed", rs.includes("data-probed=\"${r.probed ? 1 : 0}\""));
   ok("[400] 服务端分页 size=40", rs.includes("const size = 40"));
-  ok("[400] 分页切片", rs.includes("rows.slice((page - 1) * size"));
+  // 分页不再「建全表再切片」：只材料化本页那 40 行（1102 的主因就是建 1600 行）
+  ok("[400] 分页切片", rs.includes("buildPanelPage(this.c.env, (page - 1) * size, size)"));
   ok("[400] page 由查询串取", rs.includes('searchParams.get("page")'));
   ok("[400] 无脚本模式有完整分页变量", ["pageInfo", "prevLink", "nextLink"].every(name => rs.includes(name + ":") && rh.includes("{{" + name + "}}")));
   ok("[400] 客户端分页条", ["prevPage", "nextPage", "pageText"].every(name => rh.includes('id="' + name + '"')));
@@ -1483,7 +1489,9 @@ export async function case307({ ok, W, regionsSource }) {
   ok("[406] target 四列补算", tools406.includes("CONN_OBS.rttOf(coloNow") && tools406.includes("PS.okOf(target") && tools406.includes("BLK.penOf(target") && tools406.includes("DNS.v6Of(target"), "四列未渲染时补算");
   const cache406 = new W.RegionPageCache();
   cache406.rows = { t: 1000, rows: [] };
-  ok("[406] 缓存 30 秒过期", cache406.freshRows(30999) !== null && cache406.freshRows(31000) === null, "TTL 不是 30 秒");
+  // 7.571：寿命从 30 s 放到 90 s —— 行表只是「有哪些节点」的静态投影，站点相关四列渲染时才补算，
+  // 陈旧的代价只是展示，而每次冷重建都要把 1600 行重新算一遍（线上 1102 的一半来源）
+  ok("[406] 缓存 90 秒过期", cache406.freshRows(90999) !== null && cache406.freshRows(91000) === null, "TTL 不是 90 秒");
   ok("[406] 写回缓存", tools406.includes("REGION_CACHE.rows = { t: now, rows }"), "未写回");
   ok("[406] POST 不清整表缓存", tools406.includes("不在 POST 入口清整表缓存") && !tools406.includes("REGION_CACHE.rows = null; // 探测/写配置"), "POST 清缓存会累积触发 1102");
   // 行为：用 ctx 走真实 routes() 两次；第一次填充缓存、第二次同 URL 命中（不重建），换 site 重建
@@ -1492,7 +1500,9 @@ export async function case307({ ok, W, regionsSource }) {
   const ctx406 = { url: new URL("https://edge.example.com/regions?format=json"), env: {}, id: "u406" };
   await W.regions(ctx406);
   const c1 = W.REGION_CACHE.rows;
-  ok("[406] GET 后缓存已填充", !!c1 && c1.rows.length > 0, `rows=${c1 && c1.rows.length}`);
+  // 7.572 起 GET 不再材料化全表，改由名次表承担缓存：名次表必须已填充
+  const o1 = W.REGION_CACHE.order;
+  ok("[406] GET 后名次表已填充", !!o1 && o1.list.length > 0, `order=${o1 && o1.list.length}`);
   await W.regions(ctx406);
   ok("[406] 同 target 命中缓存不重建", W.REGION_CACHE.rows === c1, "缓存被重建");
   const ctx406b = { url: new URL("https://edge.example.com/regions?format=json&site=other.test"), env: {}, id: "u406" };
@@ -1626,7 +1636,7 @@ export async function case315({ fs, regionsSource, ok, eq, W }) {
   ok("[414] client gone 立刻推 DO", tun414.includes("await PEND.flush(st.env, true, 1)"));
   ok("[414] PEND 与 pendAdd 已导入", tun414.includes('import { PEND, pendAdd } from "../store/pend";'));
   // ?limit= 收窄 JSON（默认仍全量）
-  ok("[414] json 支持 limit", tools414.includes('searchParams.get("limit")') && tools414.includes("limit > 0 ? rows.slice(0, limit) : rows"));
+  ok("[414] json 支持 limit", tools414.includes('searchParams.get("limit")') && tools414.includes("buildPanelPage(this.c.env, 0, limit)"));
   const ctx414 = {
     url: new URL("https://edge.example.com/regions?format=json&limit=2"),
     request: { method: "GET" },
@@ -1665,7 +1675,7 @@ export async function case317({ ok, W, regionsSource }) {
   const tools417 = regionsSource();
   ok("[417] 命中缓存就不再序列化", tools417.includes("REGION_CACHE.freshJson(jkey, nowJson)") && tools417.includes("hitJson !== null"));
   // 键里还要带池子总数：total 进了响应体，池子变了而键不变就会把旧的 total/truncated 发出去
-  ok("[417] 缓存键含站点、条数上限与池子总数", tools417.includes("const jkey = target + \"|\" + limit + \"|\" + rows.length;"));
+  ok("[417] 缓存键含站点、条数上限与池子总数", tools417.includes("const jkey = target + \"|\" + limit + \"|\" + totalRows;"));
   ok("[417] 序列化后写回缓存", tools417.includes("REGION_CACHE.json = { t: nowJson, key: jkey, text: bodyJson };"));
   ok("[417] body 读掉后用同 headers 重新组装", tools417.includes("return new Response(bodyJson, { headers: respJson.headers });"));
 }

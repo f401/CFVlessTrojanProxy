@@ -4237,6 +4237,8 @@ export async function case222({ fs, eq, ok, W }) {
       "views/admin.ts",
       "route/region-config.ts",
       "px/socks-pool.ts",
+      // 7.572：面板建表拆成独立模块（read-models.ts 撞 560 行上限，同样不是「多写一个文件」）
+      "route/panel-rows.ts",
     ]);
     const files311 = fs.readdirSync("src", { recursive: true }).map((f) => String(f).replaceAll("\\", "/")).filter((f) => f.endsWith(".ts"));
     const previous = files311.filter((f) => !additions.has(f));
