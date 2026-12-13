@@ -142,24 +142,28 @@ export class RegionsView {
   /**
    * 功能：`?prof=1` —— 把 GET 的每一步单独计时，回答「1102 到底是哪一步吃满 CPU」。
    *
-   * 为什么需要它：免费版只有几十毫秒 CPU，`/regions` 的冷路径要建 1600 行表再渲染 90 KB
-   * 页面；只看总耗时分不清是建表、补国家码（网络）还是渲染（字符串）。这个端点把四步
-   * 分别打点，并且**刻意清掉行缓存**，测的就是冷 isolate 的真实成本。
+   * 为什么需要它：免费版每请求只有约 10 ms CPU，`/regions` 的冷路径要读整池、建 1600 行表、
+   * 再渲染 90 KB 页面；只看总耗时分不清是哪一步吃满预算。这个端点把各步分别打点。
+   *
+   * 两种口径：默认测**线上真实形态**（不读池子、不清缓存，与 `run()` 今天的读路径一致）；
+   * 加 `&cold=1` 才模拟冷 isolate（读存活表 + 读整池 + 清掉行缓存与名次表）。
+   * 之所以要分开：7.574 复测发现「点两下 prof 就全 503」——prof 自己在跑 GET 已经不跑的
+   * `ensurePool`/`aliveList`，测的是已经不存在的成本。
    * @returns 分步耗时 JSON
    */
   private async profile(): Promise<Response> {
     const clock = () => performance.now();
     const marks: Record<string, number> = {};
+    const cold = this.c.url.searchParams.get("cold") === "1";
     let t0 = clock();
-    if (this.c.env) await aliveList(this.c.env);
+    // 只有冷口径才去读池子与存活表：它们是 7.574 从 GET 里删掉的固定成本
+    if (cold && this.c.env) await aliveList(this.c.env);
     marks.aliveMs = Math.round(clock() - t0);
     t0 = clock();
-    if (this.c.env) await ensurePool(this.c.env);
+    if (cold && this.c.env) await ensurePool(this.c.env);
     marks.poolMs = Math.round(clock() - t0);
     t0 = clock();
-    // `&cold=1` 才清内存缓存：默认测的是「线上真实形态」（重复访问命中缓存），
-    // 清了测的永远是第一次 —— 而 7.572 的复测发现「点两下 prof 反而全 503」就是这个原因
-    if (this.c.url.searchParams.get("cold") === "1") {
+    if (cold) {
       REGION_CACHE.rows = null;
       REGION_CACHE.order = null;
     }
