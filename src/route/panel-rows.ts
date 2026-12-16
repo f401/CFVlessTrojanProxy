@@ -396,7 +396,7 @@ export function buildPanelRows(): RegionNodeRow[] {
 }
 
 /**
- * 功能：取名次表 —— 内存 → KV 共享 → 现算并回写 KV。
+ * 功能：取名次表 —— 内存 → KV 共享 → 现算。
  *
  * 冷 isolate 上「现算」是唯一贵的一步（1600 行 × 5 次查表），所以算完就进 KV：
  * 别的 isolate 读一次 KV（网络等待，不吃 CPU）就能直接材料化自己那 40 行。
@@ -409,10 +409,13 @@ export async function panelOrder(env: Env | undefined, now = Date.now()): Promis
   const mem = REGION_CACHE.freshOrder(now, sig);
   if (mem) return mem;
   if (env) {
-    const shared = await kvGet<{ at?: number; list?: PanelRank[] }>(env, PANEL_ORDER_KEY);
+    const shared = await kvGet<{ at?: number; list?: PanelRank[]; full?: boolean }>(env, PANEL_ORDER_KEY);
     const list = shared?.list;
-    // 只信任形状对得上的共享表：残缺的名次表比没有更糟（会静默少掉节点）
-    if (Array.isArray(list) && list.length && list.every((x) => typeof x?.k === "string")) {
+    // 只信任「完整」的共享表：7.575 之前请求侧 isolate 的池子为空（GET 不再预载整池），
+    // panelInputs 只剩 alive∪seed（约 8 行），却把这份残缺名次写进了 KV，所有 isolate 都
+    // 只看得到 8 行（线上面板「只剩 8 个」的根因）。`full` 是 7.576 加的完整性标记，
+    // 旧条目没有它一律不信任，宁可现算。
+    if (shared?.full === true && Array.isArray(list) && list.length && list.every((x) => typeof x?.k === "string")) {
       // 跨 isolate 的共享表不做签名比对：代际是各 isolate 自己的，比了只会把 cron 的好表全判死
       REGION_CACHE.order = { t: shared?.at || now, sig, list };
       cnt("panelOrderKv");
@@ -423,18 +426,23 @@ export async function panelOrder(env: Env | undefined, now = Date.now()): Promis
 }
 
 /**
- * 功能：重算名次表并回写 KV（cron 与冷 isolate 都用它）。
+ * 功能：重算名次表；只有池子已载入（完整表）时才进内存缓存并回写 KV。
+ *
+ * 为什么必须判完整：请求侧 isolate 为了躲 1102 不再预载整池，此时能看到的只有
+ * alive∪seed 的 8 行；把它当名次表写进 KV/内存，所有 isolate 会一起只显示 8 行。
+ * 不完整就只返回本轮渲染用的临时表，不缓存、不回写。
  * @param env 环境（可缺省，单测只走内存）
  * @param now 当前时间
  * @returns 新的名次表
  */
 export async function refreshPanelOrder(env: Env | undefined, now = Date.now()): Promise<PanelRank[]> {
   const list = rankList(panelInputs(now), now);
-  REGION_CACHE.order = { t: now, sig: orderSig(), list };
   cnt("panelOrderBuild");
+  if (!POOL_MEMORY.rows.length) return list;
+  REGION_CACHE.order = { t: now, sig: orderSig(), list };
   // 没有 KV 绑定时只写内存：单测与本地仿真拿不到 STATS，不该让页面因此 500
   // （`kvGet` 自己已经挡住了读，写这边得自己判，7.572 首次跑测试就是在这里抛的）
-  if (env?.STATS) await kvSet(env, PANEL_ORDER_KEY, { at: now, list }, { expirationTtl: PANEL_ORDER_TTL_S });
+  if (env?.STATS) await kvSet(env, PANEL_ORDER_KEY, { at: now, list, full: true }, { expirationTtl: PANEL_ORDER_TTL_S });
   return list;
 }
 

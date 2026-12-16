@@ -738,3 +738,24 @@ CF 中继的出口大多在 x.com 的拒绝名单里，换协议/换源都绕不
 留待观察：KV 里的名次行带 `alive`/`p` 两列（它们是各 isolate 自己的观测），跨 isolate 读到的这份只是「cron 那次看到的」，
 展示列因此有最多 10 分钟的口径滞后；要彻底分开就得让展示列一律走本地事实（`NODE_MEMORY.alive.has` / `QUALITY`），
 名次行只决定顺序 —— 代价是每行多两次按键查表，等真实流量证明「列不准」成为问题时再做。
+
+
+## §S4 名次表被空池毒化（7.575 面板「只剩 8 行」）
+
+线上现象（2026-12-17）：`/<uuid>/regions?format=json&limit=0` 返回 `rows=8 total=8`，HTML 只有 8 个 `data-node`；
+`/<uuid>/logs` 里 2026-12-16 09:00–16:00 每小时一条 `cron: budget exhausted: connect`，没有 `panel order` 报错。
+
+根因（两条叠加）：
+1. 7.574 起 GET 为躲 1102 不再预载整池，请求 isolate 里 `POOL_MEMORY.rows` 为空；`panelOrder` 在 KV
+   `panel:order` 过期/缺失时回落 `refreshPanelOrder`，`panelInputs` 只剩 alive∪seed，把这 8 行**无条件**写进
+   内存缓存与 KV（40 min），所有 isolate 从此只看到 8 行（`order.length>0` 也不会触发回退载池）。
+2. `CronRound.run()` 用一个 try 包住 scanPool…siteFacts 七段：`scanPool` 在预算耗尽时抛
+   `budget exhausted: connect`，`panelSeed` 永远被跳过，KV 名次表在 40 min 过期后只能由请求 isolate 用空池重建。
+
+修法（7.576）：`full: true` 完整性标记（空池不写、读端只认带标记）；cron 七段各自 try/catch
+（`stage(name, fn)`，日志前缀仍是 `cron: `）；`panelSeed` 先 `ensurePool` 再判空。测试 `[499]` 十条。
+
+部署后验证（2026-12-17 01:31 +08，部署 01:02）：下一个 `*/30` cron（`cron:last` at=17:31:00Z）写出
+`panel:order`（明文 124710 B、`full:true`、`listLen:1600`）；随后 `regions?format=json&limit=0` → `rows=1600 total=1600`、
+`?format=json` 200 行、`?data=1&n=200` 200 行、HTML 40 个 `data-node`，全部 200。
+注意：部署（新代码）到下一次 cron 之间最多 30 分钟仍只显示 alive∪seed 的 8 行 —— 这是「读路径不碰整池」的已知代价。

@@ -5284,7 +5284,7 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   ok('[493] 抓完写回并登记失败', pool493.includes('cnt("s5KvFail")') && pool493.includes('cnt("s5KvHit"'));
   ok(
     '[493] cron 每轮播种 SOCKS',
-    fs.readFileSync('src/routes/cron.ts', 'utf8').includes('await this.socksSeed();') &&
+    fs.readFileSync('src/routes/cron.ts', 'utf8').includes('await this.stage("socksSeed", () => this.socksSeed());') &&
       fs.readFileSync('src/routes/cron.ts', 'utf8').includes('SOCKS.ensure(this.env, this.gate)'),
   );
   ok('[492] 非 CF 不再撞中继', /if \(conn\.cf \|\| manualIp\) \{[\s\S]{0,400}?\} else \{\s*cnt\("noRelayNonCf"\);/.test(attSrc492));
@@ -5343,11 +5343,11 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
     "多存一列展示字段就等于把 1600 行的材料化搬到 cron 里");
   ok("[497] 共享清单写回 KV", prSrc497.includes("kvSet(env, PANEL_ORDER_KEY") &&
     prSrc497.includes("expirationTtl: PANEL_ORDER_TTL_S"), "别的 isolate 要读得到，只能靠 KV");
-  ok("[497] 冷 isolate 先读共享清单", prSrc497.includes("kvGet<{ at?: number; list?: PanelRank[] }>(env, PANEL_ORDER_KEY)"),
+  ok("[497] 冷 isolate 先读共享清单", prSrc497.includes("kvGet<{ at?: number; list?: PanelRank[]; full?: boolean }>(env, PANEL_ORDER_KEY)"),
     "现算 1600 行名次就是冷启动 1102 的那一步");
   ok("[497] 名次表带签名", prSrc497.includes("function orderSig(): string {") &&
     prSrc497.includes("this.order.sig === sig"), "池子一换名次必须重算，否则页面少掉新节点");
-  ok("[497] cron 每轮预建名次表", crSrc497.includes("await this.panelSeed();") &&
+  ok("[497] cron 每轮预建名次表", crSrc497.includes('await this.stage("panelSeed", () => this.panelSeed());') &&
     crSrc497.includes("await refreshPanelOrder(this.env);"), "请求侧不该现算");
   ok("[497] 池子空时不写空名次表", crSrc497.includes("if (!POOL_MEMORY.rows.length) return;"),
     "写空表比旧表更糟：页面会突然只剩存活节点");
@@ -5401,5 +5401,74 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   ok("[498] prof 冷路径要显式 cold=1", rpSrc498.includes('searchParams.get("cold") === "1"') &&
     rpSrc498.indexOf('searchParams.get("cold") === "1"') < rpSrc498.indexOf("REGION_CACHE.order = null;"),
     "点两下 prof 不该自己制造 1102");
-}console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
+}
+// 第 499 组：名次表完整性标记（7.576）—— 空池 isolate 不许把 8 行残缺名次写进 KV/内存；cron 各段异常互相隔离
+{
+  const prSrc499 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
+  const crSrc499 = fs.readFileSync("src/routes/cron.ts", "utf8");
+  // 源码锁：完整表的写入口必须带 full:true，读入口必须要求 full===true；空池直接返回不缓存
+  ok("[499] 共享表写回带完整标记", prSrc499.includes("list, full: true"), "否则读端无法区分 8 行残缺表与 1600 行完整表");
+  ok("[499] 读端要求完整标记", prSrc499.includes("shared?.full === true"), "7.575 的毒化条目不鉴别就会继续被信任");
+  ok("[499] 空池不缓存不回写", prSrc499.includes("if (!POOL_MEMORY.rows.length) return list;"), "只有 alive∪seed 的 8 行不是名次表");
+  ok("[499] cron 各段独立隔离", crSrc499.includes("private async stage(name: string, fn: () => Promise<void>): Promise<void> {") &&
+    crSrc499.includes('await this.stage("panelSeed", () => this.panelSeed());'),
+    "scanPool 预算耗尽曾把 panelSeed 彻底跳过");
+  ok("[499] panelSeed 自己确保池子已读", crSrc499.includes("if (!POOL_MEMORY.rows.length) await ensurePool(this.env);"),
+    "scanPool 在前一段退出时 POOL_MEMORY 可能是空的");
+
+  // 行为面：先备份现场
+  const saved499 = {
+    rows: W.POOL_MEMORY.rows, seed: W.SEED_STORE.document,
+    alive: new Map(W.NODE_MEMORY.alive), order: W.REGION_CACHE.order,
+  };
+  const key499 = "203.0.113.9:443";
+  const rank499 = [{ k: key499, p: 0, alive: 1, rank: 3, c: "US" }];
+  W.POOL_MEMORY.rows = [];
+  W.NODE_MEMORY.alive.clear();
+  W.SEED_STORE.document = { v: 7, byColo: { US: { nodes: [{ k: key499, h: "203.0.113.9", p: 443, cc: "US" }] } } };
+
+  // (a) 空池现算：只返回临时行，不设内存缓存、不写 KV
+  W.REGION_CACHE.order = null;
+  let puts499 = 0;
+  const envDrain = { STATS: { get: async () => null, put: async () => { puts499++; } } };
+  const tmp499 = await W.refreshPanelOrder(envDrain, Date.now());
+  eq("[499] 空池现算仍给本轮渲染行", tmp499.length, 1);
+  eq("[499] 空池不写 KV", puts499, 0);
+  eq("[499] 空池不设名次内存缓存", W.REGION_CACHE.order, null);
+
+  // (b) KV 里是 7.575 写的无 full 标记 8 行表：必须拒收并回落到现算
+  W.REGION_CACHE.order = null;
+  const poison499 = JSON.stringify({ at: Date.now(), list: rank499 });
+  const envPoison = { STATS: { get: async (k) => (k === W.PANEL_ORDER_KEY ? poison499 : null), put: async () => {} } };
+  const gotPoison = await W.panelOrder(envPoison, Date.now());
+  eq("[499] 无 full 标记的共享表被忽略", gotPoison.length, 1);
+  eq("[499] 拒收后不留内存缓存", W.REGION_CACHE.order, null);
+
+  // (c) full:true 的共享表可读（且不被本地空池现算覆盖）
+  const good499 = JSON.stringify({ at: Date.now(), list: rank499, full: true });
+  W.REGION_CACHE.order = null;
+  const envGood = { STATS: { get: async (k) => (k === W.PANEL_ORDER_KEY ? good499 : null), put: async () => {} } };
+  const gotGood = await W.panelOrder(envGood, Date.now());
+  eq("[499] 带完整标记的共享表可读", gotGood.length, 1);
+  eq("[499] 读到完整表后进内存缓存", !!(W.REGION_CACHE.order && W.REGION_CACHE.order.list.length === 1), true);
+
+  // (d) 池子已载入：refreshPanelOrder 写内存并回写 KV，payload 带 full:true
+  W.REGION_CACHE.order = null;
+  W.POOL_MEMORY.rows = [{ h: "203.0.113.9", p: 443, cc: "US" }];
+  let saved499Body = null;
+  const envFull = { STATS: { get: async () => null, put: async (_k, v) => { saved499Body = v; } } };
+  const full499 = await W.refreshPanelOrder(envFull, Date.now());
+  ok("[499] 池子已载入时回写带 full 标记", !!saved499Body && JSON.parse(saved499Body).full === true && full499.length === 1,
+    "payload=" + String(saved499Body).slice(0, 120));
+  ok("[499] 池子已载入时设备内存缓存", !!(W.REGION_CACHE.order && W.REGION_CACHE.order.list.length === 1), "");
+
+  // 还原现场
+  W.POOL_MEMORY.rows = saved499.rows;
+  W.SEED_STORE.document = saved499.seed;
+  W.NODE_MEMORY.alive.clear();
+  for (const [k, v] of saved499.alive) W.NODE_MEMORY.alive.set(k, v);
+  W.REGION_CACHE.order = saved499.order;
+  W.REGION_CACHE.rows = null;
+}
+console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

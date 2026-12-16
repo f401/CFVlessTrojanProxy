@@ -9,7 +9,7 @@ import { BudgetLedger } from "../core/budget-ledger";
 import { BudgetedIO } from "../core/budgeted-io";
 import { cnt } from "../core/counter";
 import { CRON_LOCK } from "../core/lock";
-import { cronScan, flushPx } from "../px/pool";
+import { cronScan, ensurePool, flushPx } from "../px/pool";
 import { RELAY_FAMILY } from "../px/relay-family";
 import { hotSave } from "../px/alive";
 import { DNS_BATCH, planRound } from "../route/budget";
@@ -97,23 +97,37 @@ export class CronRound {
    * @returns 无
    */
   async run(): Promise<void> {
-    // 前四段（探活 / 族探测 / 热清单 / 事实快照）共用一份 gate，任何一段抛错都只废掉后续的网络动作，
-   // 但持久化的三段（待上报 / seed / 用量快照）必须照跑 —— 它们才是「这一轮有没有留下东西」的证据。
-    try {
-      await this.scanPool();
-      await this.familyFacts();
-      await this.hotList();
-      await this.socksSeed();
-      await this.panelSeed();
-      await this.qualSnapshot();
-      await this.siteFacts();
-    } catch (e) {
-      logErr(`cron: ${errMsg(e)}`);
-    }
+    // 前四段（探活 / 族探测 / 热清单 / 事实快照）共用一份 gate，但每段各自隔离异常：
+    // 曾经这里是一个大 try —— scanPool 在预算耗尽时抛 BudgetExhausted，后面的 socksSeed /
+    // panelSeed / qualSnapshot / siteFacts 全被跳过。线上日志每小时一条 `cron: budget exhausted: connect`，
+    // 名次表因此永远没有被 cron 刷新过（7.575 面板「只剩 8 行」的另一半根因）。
+    // 一段失败只记日志，下一段照跑；持久化的三段（待上报 / seed / 用量快照）仍必须照跑。
+    await this.stage("scanPool", () => this.scanPool());
+    await this.stage("familyFacts", () => this.familyFacts());
+    await this.stage("hotList", () => this.hotList());
+    await this.stage("socksSeed", () => this.socksSeed());
+    await this.stage("panelSeed", () => this.panelSeed());
+    await this.stage("qualSnapshot", () => this.qualSnapshot());
+    await this.stage("siteFacts", () => this.siteFacts());
     await this.flushPending();
     await this.seedBackfill();
     await this.usageBackfill();
     await this.flushSnapshot();
+  }
+
+  /**
+   * 功能：跑一段 cron 子任务，异常只记一行日志，不影响后面的段。
+   * @param name 段名（写进日志 tag，便于定位是哪一段失败）
+   * @param fn 要跑的子任务
+   * @returns 无
+   */
+  private async stage(name: string, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+    } catch (e) {
+      // 保留原来的日志前缀 `cron: `，既有日志检索与线上证据口径不变
+      logErr(`cron: ${errMsg(e)}`, name);
+    }
   }
 
   /**
@@ -126,6 +140,9 @@ export class CronRound {
    * @returns 无
    */
   private async panelSeed(): Promise<void> {
+    // scanPool 可能在前一段就因预算耗尽退出（POOL_MEMORY 没载入），所以这里自己确保池子已读：
+    // ensurePool 只读 KV 里的 px:pool:<gen>，不建连、不吃 connect 额度
+    if (!POOL_MEMORY.rows.length) await ensurePool(this.env);
     if (!POOL_MEMORY.rows.length) return;
     try {
       const list = await refreshPanelOrder(this.env);
