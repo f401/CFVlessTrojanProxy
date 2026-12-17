@@ -776,3 +776,18 @@ cron 每 30 分钟写一次、KV TTL 40 分钟 ⇒ 写后第 10 分钟起每个 
 修法（7.577）：`t: now`，缓存寿命从「本 isolate 读到」起算；共享表内容与签名比对逻辑不变。测试 `[500]` 五条
 （源码锁 `t: now` 且不含 `shared.at`；20 分钟前写入的 KV 条目仍可读，但 `REGION_CACHE.order.t === now`，
 9 分钟后 `freshOrder` 仍命中）。
+
+### S5 追记：7.577 部署触发 1101，脚本记录损坏须删建（12-18）
+
+7.577 上传（17:30:30Z）后约 80 秒整站变为 500 `Error 1101 Worker threw exception`。排查排除代码与绑定：
+用 deployments API 把此前正常运行的 v11 设回 100% 仍 1101；把 7.576（`9c9c425`）在干净 worktree 重建并上传仍 1101；
+版本元数据、18 个绑定、KV 密封/KV 解密全正常；同账号另一 Worker 正常。
+决定性判据（同 §R）：把一行 `export class Meter { … }` + `export default { fetch() { return new Response("OK-MINI") } }`
+装进老脚本 `proxyx` 仍 1101 —— 坏的是脚本记录，不是产物。
+处置：`DELETE /workers/scripts/proxyx?force=true` → 按备份 18 个绑定重建（DO 绑定不带 `namespace_id`，
+`migrations: { new_tag: "v1", new_sqlite_classes: ["Meter"] }`）并上传重新 preflight 的 7.577 混淆包 →
+`PUT /workers/domains`（nanlianqing.ccwu.cc → proxyx）、workers route `nanlianqing.ccwu.cc/*`、
+`PUT /schedules`（顶层数组）→ `/health` 200（`version: 7.577`）。代价：DO 命名空间一起被删，DO 内 users/用量清零（KV 仍在）。
+教训：任何「部署后 1101」先做「一行模块 → 老脚本」判据；命中就不要再改代码或混淆参数，直接删建。
+另：本账号 Workers Logs / Tail 不可用（PATCH script-settings 开 observability 后 telemetry query 仍 count 0；
+`tail.developers.workers.dev` 与 `*.workers.dev` 在本机网络不可达），拿不到异常栈。
