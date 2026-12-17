@@ -759,3 +759,20 @@ CF 中继的出口大多在 x.com 的拒绝名单里，换协议/换源都绕不
 `panel:order`（明文 124710 B、`full:true`、`listLen:1600`）；随后 `regions?format=json&limit=0` → `rows=1600 total=1600`、
 `?format=json` 200 行、`?data=1&n=200` 200 行、HTML 40 个 `data-node`，全部 200。
 注意：部署（新代码）到下一次 cron 之间最多 30 分钟仍只显示 alive∪seed 的 8 行 —— 这是「读路径不碰整池」的已知代价。
+
+## §S5 名次表内存缓存起点错用 KV 写入时刻（7.577 面板间歇 1102）
+
+线上现象（2026-12-18 00:20 +08，用户「现在地区界面又 1102 了」）：8 并发打 `/<uuid>/regions` 各路径，
+cron（每 30 分钟 `*/30`，如 01:00:59 写出 `panel:order`）写完 10 分钟内实测全 200（`scale.mjs 8` 9 条路径 24×9 全 200，
+p50 240–365 ms），**一过写后 10 分钟**（01:10:56 实测）几乎全灭：`data=1&n=1` 23/24、`n=20` 15/24、`n=40` 10/24、
+`n=80` 2/24、`n=200` 3/24、`format=json&limit=1` 1/24、`limit=40` 0/24、默认 2/24、`page=1` 3/24（503 响应体均为
+`Worker exceeded resource limits`）。
+
+根因：`panelOrder()` 把 KV 条目里的 `at`（cron 写入时刻）当作内存缓存的起点：
+`REGION_CACHE.order = { t: shared?.at || now, sig, list }`，而 `freshOrder(now, sig)` 要求 `now - t < PANEL_ORDER_MS`（600000）。
+cron 每 30 分钟写一次、KV TTL 40 分钟 ⇒ 写后第 10 分钟起每个 isolate 的每次请求都判定内存缓存过期，
+重新 `kvGet` + `unseal` 125 KB 密文（明文 JSON 93 KB、1600 行）+ `list.every(...)` 校验；并发一高就撞 10 ms CPU。
+
+修法（7.577）：`t: now`，缓存寿命从「本 isolate 读到」起算；共享表内容与签名比对逻辑不变。测试 `[500]` 五条
+（源码锁 `t: now` 且不含 `shared.at`；20 分钟前写入的 KV 条目仍可读，但 `REGION_CACHE.order.t === now`，
+9 分钟后 `freshOrder` 仍命中）。

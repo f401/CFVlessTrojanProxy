@@ -417,7 +417,9 @@ export async function panelOrder(env: Env | undefined, now = Date.now()): Promis
     // 旧条目没有它一律不信任，宁可现算。
     if (shared?.full === true && Array.isArray(list) && list.length && list.every((x) => typeof x?.k === "string")) {
       // 跨 isolate 的共享表不做签名比对：代际是各 isolate 自己的，比了只会把 cron 的好表全判死
-      REGION_CACHE.order = { t: shared?.at || now, sig, list };
+      // 内存缓存的起点是「本 isolate 读到它的时刻」，不是 KV 里的写入时刻：cron 每 30 分钟写一次、
+      // 用 shared.at 会让写后第 10–30 分钟的每个请求都当缓存过期，反复解密 93 KB 名次表（7.577）
+      REGION_CACHE.order = { t: now, sig, list };
       cnt("panelOrderKv");
       return list;
     }

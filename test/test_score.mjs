@@ -5470,5 +5470,27 @@ ok("[483] PS_BATCH 注释不再声称与子请求预算有关", pss483.includes(
   W.REGION_CACHE.order = saved499.order;
   W.REGION_CACHE.rows = null;
 }
+
+// 第 500 组：名次表内存缓存的寿命从「本 isolate 读到」起算，不是 KV 写入时刻（7.577）
+{
+  const prSrc500 = fs.readFileSync("src/route/panel-rows.ts", "utf8");
+  ok("[500] 读 KV 后按读到时刻起算寿命", prSrc500.includes("REGION_CACHE.order = { t: now, sig, list };"),
+    "t: shared?.at 拿 cron 写入时刻当起点，精确地错一个周期");
+  ok("[500] 不再拿 KV 的 at 当内存缓存起点", !prSrc500.includes("shared?.at || now"),
+    "写入时刻只代表那次落盘，不代表本 isolate 何时读到");
+
+  const saved500 = { order: W.REGION_CACHE.order };
+  const now500 = Date.now();
+  const rank500 = [{ k: "203.0.113.9:443", p: 0, alive: 1, rank: 3, c: "US" }];
+  W.REGION_CACHE.order = null;
+  // KV 里这份表是 20 分钟前 cron 写的：仍值得读一次，但内存寿命要从「现在」重新起算
+  const body500 = JSON.stringify({ at: now500 - 20 * 60e3, list: rank500, full: true });
+  const env500 = { STATS: { get: async () => body500, put: async () => {} } };
+  const got500 = await W.panelOrder(env500, now500);
+  eq("[500] 共享表照常可读", got500.length, 1);
+  eq("[500] 内存缓存起点=读到时刻", W.REGION_CACHE.order && W.REGION_CACHE.order.t, now500);
+  eq("[500] 9 分钟后仍在缓存寿命内", (W.REGION_CACHE.freshOrder(now500 + 9 * 60e3, W.REGION_CACHE.order.sig) || []).length, 1);
+  W.REGION_CACHE.order = saved500.order;
+}
 console.log(`\n评分/选择单测：通过 ${pass}，失败 ${fail}`);
 process.exit(fail ? 1 : 0);

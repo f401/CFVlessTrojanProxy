@@ -1,4 +1,4 @@
-- 线上 **7.576**｜仓库 **7.576**（名次表只在池子已载入时写入并带 `full` 标记，空池 isolate 不再毒化 `panel:order`；cron 七段各自 try/catch、`panelSeed` 自己 `ensurePool`；共 401 个缺陷皆已修复）：两者差 0 个版本
+- 线上 **7.576**｜仓库 **7.577**（名次表内存缓存的起点改为读到时刻 `t: now`，不再用 KV 写入时刻 `shared.at`：写后 10–30 分钟不再每请求重读解密 93 KB 名次表；共 402 个缺陷皆已修复）：两者差 1 个版本
 
 # AGENTS.md
 
@@ -133,7 +133,7 @@ Account-level traps (all have happened):
 
 ## 9. Current state
 
-- Repo **7.576**; **live 7.576**
+- Repo **7.577**; **live 7.576**
 - The regions page groups alive ∪ seed nodes by country. The scripted page loads the catalog in 200-row chunks. A separate form supports server pagination without JavaScript. `?format=json` defaults to 200 rows and `limit=0` requests the full list. `src/route/region-config.ts` owns `regionConfig()` and `regionConfigList()`. Both admin and self-service forms preserve missing fields. Only self-service can change pinned nodes. Templates, styles and browser scripts live under `src/views/{html,assets,client}/`.
 - Use `tools/check-arch.js`, `tools/doc-audit.mjs` and `tools/check-singletons.mjs` for current counts. `docs/ARCHITECTURE.md` describes class ownership. `docs/命名约定.md` holds naming rules and the singleton admission list.
 - Deliberately not done: merging the six fact tables (`VT`/`PS`/`EG`/`DNS`/`DEAD`/`BLK`) behind one root object. They appear ~540 times in `tests/` and `tools/`; the only gain is one less global. Rationale is recorded in `docs/命名约定.md`.
